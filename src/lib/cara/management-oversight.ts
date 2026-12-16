@@ -19,14 +19,17 @@
 // nothing waiting on a human disappears into a list that no one reads.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { db } from "@/lib/db/store";
 import {
   CARA_SUGGESTED_RECORD_LABELS,
   type ManagerOversightItem,
   type ManagerOversightQueue,
   type ManagerOversightSeverity,
 } from "@/types/cara-studio";
-import { isSafeguardingSensitiveRecordType } from "@/lib/cara/cara-suggested-records";
+import { isSafeguardingSensitiveRecordType } from "@/lib/cara/cara-sensitive-record-types";
+import {
+  loadSuggestedRecords,
+  loadAllCommittedRecords,
+} from "@/lib/cara/cara-suggested-records";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -48,14 +51,17 @@ function severityRank(s: ManagerOversightSeverity): number {
   return s === "high" ? 0 : s === "medium" ? 1 : 2;
 }
 
-export function loadOversightQueue(homeId: string): ManagerOversightQueue {
+export async function loadOversightQueue(homeId: string): Promise<ManagerOversightQueue> {
   const nowMs = Date.now();
   const items: ManagerOversightItem[] = [];
 
+  const [allSuggested, committed] = await Promise.all([
+    loadSuggestedRecords(homeId),
+    loadAllCommittedRecords(homeId),
+  ]);
+
   // 1) Pending suggested records
-  const pending = db.caraSuggestedRecords
-    .findAll(homeId)
-    .filter((r) => r.status === "pending");
+  const pending = allSuggested.filter((r) => r.status === "pending");
   for (const r of pending) {
     const sensitive = isSafeguardingSensitiveRecordType(r.record_type);
     const ageHours = ageHoursSince(r.generated_at, nowMs);
@@ -77,7 +83,6 @@ export function loadOversightQueue(homeId: string): ManagerOversightQueue {
   }
 
   // 2) Amendments flagged for manager review and not yet acknowledged
-  const committed = db.caraCommittedRecords.findAll(homeId);
   for (const c of committed) {
     if (!c.amendment_requires_manager_review) continue;
     if (c.amendment_acknowledged_at) continue;
@@ -103,14 +108,12 @@ export function loadOversightQueue(homeId: string): ManagerOversightQueue {
   }
 
   // 3) Recently rejected/returned suggestions (last 24h) for follow-up visibility
-  const recentlyReturned = db.caraSuggestedRecords
-    .findAll(homeId)
-    .filter(
-      (r) =>
-        r.status === "rejected" &&
-        r.decided_at !== null &&
-        ageHoursSince(r.decided_at, nowMs) <= 24,
-    );
+  const recentlyReturned = allSuggested.filter(
+    (r) =>
+      r.status === "rejected" &&
+      r.decided_at !== null &&
+      ageHoursSince(r.decided_at, nowMs) <= 24,
+  );
   for (const r of recentlyReturned) {
     const sensitive = isSafeguardingSensitiveRecordType(r.record_type);
     items.push({

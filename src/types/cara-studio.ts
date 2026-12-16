@@ -925,7 +925,8 @@ export type CaraSuggestedRecordType =
   | "behaviour_note"
   | "risk_update"
   | "care_plan_update"
-  | "incident_summary";
+  | "incident_summary"
+  | "exploitation_screening";
 
 export type CaraSuggestedRecordStatus =
   | "pending"
@@ -941,6 +942,7 @@ export const CARA_SUGGESTED_RECORD_LABELS: Record<CaraSuggestedRecordType, strin
   risk_update: "Risk assessment update",
   care_plan_update: "Care plan update",
   incident_summary: "Incident summary",
+  exploitation_screening: "Exploitation screening prompt",
 };
 
 export interface CaraSuggestedSourceRef {

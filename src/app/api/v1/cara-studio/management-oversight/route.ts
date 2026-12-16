@@ -8,18 +8,31 @@
 // Permission: cara.view_audit_logs for read; cara.approve_outputs for
 // acknowledging amendments (since acknowledgement closes a manager-review
 // loop on a committed safeguarding-sensitive record).
+//
+// On a live tenant the queue is computed from the persisted suggested/committed
+// records; a storage failure surfaces as 503.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
 import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
 import { loadOversightQueue } from "@/lib/cara/management-oversight";
-import { acknowledgeAmendment } from "@/lib/cara/cara-committed-amendments";
+import {
+  acknowledgeAmendment,
+  getCommittedRecordById,
+} from "@/lib/cara/cara-committed-amendments";
 import { readJsonBody } from "@/lib/http/read-json";
 
 const DEFAULT_HOME_ID = tenantHomeId();
+
+function storageUnavailable(where: string, err: unknown): NextResponse {
+  console.error(`[cara-studio/management-oversight] ${where} live error:`, err);
+  return NextResponse.json(
+    { error: "Oversight storage is unavailable", storage_unavailable: true },
+    { status: 503 },
+  );
+}
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -32,7 +45,11 @@ export async function GET(req: NextRequest) {
   });
   if (!guard.ok) return guard.response;
 
-  return NextResponse.json({ data: loadOversightQueue(homeId) });
+  try {
+    return NextResponse.json({ data: await loadOversightQueue(homeId) });
+  } catch (err) {
+    return storageUnavailable("GET", err);
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -54,46 +71,50 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const existing = db.caraCommittedRecords.findById(recordId);
-  if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  try {
+    const existing = await getCommittedRecordById(recordId);
+    if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const guard = await requireCaraStudioPermission(req, body, {
-    permission: "cara.approve_outputs",
-    homeId: existing.home_id,
-    childId: existing.child_id,
-    intent: `acknowledge amendment:${existing.record_type}`,
-    isSafeguardingSensitive: true,
-  });
-  if (!guard.ok) return guard.response;
+    const guard = await requireCaraStudioPermission(req, body, {
+      permission: "cara.approve_outputs",
+      homeId: existing.home_id,
+      childId: existing.child_id,
+      intent: `acknowledge amendment:${existing.record_type}`,
+      isSafeguardingSensitive: true,
+    });
+    if (!guard.ok) return guard.response;
 
-  const result = acknowledgeAmendment(recordId, guard.actor.userId);
-  if ("code" in result) {
-    if (result.code === "not_found") {
-      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    const result = await acknowledgeAmendment(recordId, guard.actor.userId);
+    if ("code" in result) {
+      if (result.code === "not_found") {
+        return NextResponse.json({ error: "Not found" }, { status: 404 });
+      }
+      if (result.code === "not_review_required") {
+        return NextResponse.json(
+          { error: "This record does not require manager review" },
+          { status: 409 },
+        );
+      }
+      if (result.code === "already_acknowledged") {
+        return NextResponse.json({ data: result.record });
+      }
     }
-    if (result.code === "not_review_required") {
-      return NextResponse.json(
-        { error: "This record does not require manager review" },
-        { status: 409 },
-      );
-    }
-    if (result.code === "already_acknowledged") {
-      return NextResponse.json({ data: result.record });
-    }
+
+    const acknowledged = result as Exclude<typeof result, { code: string }>;
+    await appendCaraAudit({
+      homeId: existing.home_id,
+      actorId: guard.actor.userId,
+      actionType: "artifact_approved",
+      artifactId: acknowledged.id,
+      summary: `Acknowledged amendment v${acknowledged.version} on ${existing.record_type}`,
+      after: {
+        acknowledged_by: acknowledged.amendment_acknowledged_by,
+        acknowledged_at: acknowledged.amendment_acknowledged_at,
+      },
+    });
+
+    return NextResponse.json({ data: acknowledged });
+  } catch (err) {
+    return storageUnavailable("POST", err);
   }
-
-  const acknowledged = result as Exclude<typeof result, { code: string }>;
-  await appendCaraAudit({
-    homeId: existing.home_id,
-    actorId: guard.actor.userId,
-    actionType: "artifact_approved",
-    artifactId: acknowledged.id,
-    summary: `Acknowledged amendment v${acknowledged.version} on ${existing.record_type}`,
-    after: {
-      acknowledged_by: acknowledged.amendment_acknowledged_by,
-      acknowledged_at: acknowledged.amendment_acknowledged_at,
-    },
-  });
-
-  return NextResponse.json({ data: acknowledged });
 }
