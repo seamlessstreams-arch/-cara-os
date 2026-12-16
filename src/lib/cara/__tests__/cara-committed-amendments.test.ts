@@ -1,5 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Cara Committed Record Amendments — engine tests (Milestone 13)
+//
+// Run without Supabase configured, so the lib takes its in-memory-store branch.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { describe, it, expect, beforeEach } from "vitest";
@@ -12,6 +14,7 @@ import {
   amendCommittedRecord,
   loadCommittedVersionHistory,
 } from "@/lib/cara/cara-committed-amendments";
+import type { CaraCommittedRecord } from "@/types/cara-studio";
 
 const HOME_ID = "home_amend_test";
 
@@ -31,8 +34,10 @@ function clearAll() {
   }
 }
 
-function commitOne(recordType: "behaviour_note" | "reflection") {
-  const sug = proposeSuggestedRecord({
+async function commitOne(
+  recordType: "behaviour_note" | "reflection",
+): Promise<CaraCommittedRecord> {
+  const sug = await proposeSuggestedRecord({
     homeId: HOME_ID,
     childId: "yp_alex",
     recordType,
@@ -40,7 +45,7 @@ function commitOne(recordType: "behaviour_note" | "reflection") {
     suggestedBody: "Original body content.",
     generatedBy: "u_cara",
   });
-  const result = commitSuggestedRecord(sug.id, "u_manager", null);
+  const result = await commitSuggestedRecord(sug.id, "u_manager", null);
   if (!result) throw new Error("commit failed");
   return result.committed;
 }
@@ -48,17 +53,17 @@ function commitOne(recordType: "behaviour_note" | "reflection") {
 describe("cara-committed-amendments engine", () => {
   beforeEach(() => clearAll());
 
-  it("first commit has version 1, is current and has no previous_version_id", () => {
-    const c = commitOne("reflection");
+  it("first commit has version 1, is current and has no previous_version_id", async () => {
+    const c = await commitOne("reflection");
     expect(c.version).toBe(1);
     expect(c.is_current_version).toBe(true);
     expect(c.previous_version_id).toBeNull();
     expect(c.amended_at).toBeNull();
   });
 
-  it("amend creates v2, preserves v1 and chains correctly", () => {
-    const c = commitOne("reflection");
-    const result = amendCommittedRecord({
+  it("amend creates v2, preserves v1 and chains correctly", async () => {
+    const c = await commitOne("reflection");
+    const result = await amendCommittedRecord({
       recordId: c.id,
       newBody: "Corrected wording after manager review.",
       amendmentReason: "Typo and clarity correction",
@@ -75,9 +80,9 @@ describe("cara-committed-amendments engine", () => {
     expect(result.diff.title_changed).toBe(false);
   });
 
-  it("safeguarding-sensitive amendments are flagged for manager review", () => {
-    const c = commitOne("behaviour_note");
-    const result = amendCommittedRecord({
+  it("safeguarding-sensitive amendments are flagged for manager review", async () => {
+    const c = await commitOne("behaviour_note");
+    const result = await amendCommittedRecord({
       recordId: c.id,
       newBody: "Updated narrative",
       amendmentReason: "Additional context from key worker",
@@ -87,9 +92,9 @@ describe("cara-committed-amendments engine", () => {
     expect(result.current.amendment_requires_manager_review).toBe(true);
   });
 
-  it("non-sensitive amendments do NOT require manager review", () => {
-    const c = commitOne("reflection");
-    const result = amendCommittedRecord({
+  it("non-sensitive amendments do NOT require manager review", async () => {
+    const c = await commitOne("reflection");
+    const result = await amendCommittedRecord({
       recordId: c.id,
       newBody: "Updated reflection",
       amendmentReason: "Tone tweak",
@@ -99,9 +104,9 @@ describe("cara-committed-amendments engine", () => {
     expect(result.current.amendment_requires_manager_review).toBe(false);
   });
 
-  it("refuses amendment without reason", () => {
-    const c = commitOne("reflection");
-    const result = amendCommittedRecord({
+  it("refuses amendment without reason", async () => {
+    const c = await commitOne("reflection");
+    const result = await amendCommittedRecord({
       recordId: c.id,
       newBody: "x",
       amendmentReason: "   ",
@@ -110,9 +115,9 @@ describe("cara-committed-amendments engine", () => {
     expect("code" in result && result.code).toBe("reason_required");
   });
 
-  it("refuses amendment with no actual changes", () => {
-    const c = commitOne("reflection");
-    const result = amendCommittedRecord({
+  it("refuses amendment with no actual changes", async () => {
+    const c = await commitOne("reflection");
+    const result = await amendCommittedRecord({
       recordId: c.id,
       amendmentReason: "Just for fun",
       actorId: "u_manager",
@@ -120,16 +125,16 @@ describe("cara-committed-amendments engine", () => {
     expect("code" in result && result.code).toBe("no_changes");
   });
 
-  it("refuses amending a non-current version", () => {
-    const c = commitOne("reflection");
-    const r1 = amendCommittedRecord({
+  it("refuses amending a non-current version", async () => {
+    const c = await commitOne("reflection");
+    const r1 = await amendCommittedRecord({
       recordId: c.id,
       newBody: "v2 body",
       amendmentReason: "first amendment",
       actorId: "u_manager",
     });
     if ("code" in r1) throw new Error("expected success");
-    const r2 = amendCommittedRecord({
+    const r2 = await amendCommittedRecord({
       recordId: c.id, // the now-superseded v1
       newBody: "should fail",
       amendmentReason: "trying to edit old version",
@@ -138,16 +143,16 @@ describe("cara-committed-amendments engine", () => {
     expect("code" in r2 && r2.code).toBe("not_current");
   });
 
-  it("multi-step amendments chain correctly", () => {
-    const c = commitOne("reflection");
-    const r1 = amendCommittedRecord({
+  it("multi-step amendments chain correctly", async () => {
+    const c = await commitOne("reflection");
+    const r1 = await amendCommittedRecord({
       recordId: c.id,
       newTitle: "Title v2",
       amendmentReason: "first",
       actorId: "u_manager",
     });
     if ("code" in r1) throw new Error("expected success");
-    const r2 = amendCommittedRecord({
+    const r2 = await amendCommittedRecord({
       recordId: r1.current.id,
       newBody: "Body v3",
       amendmentReason: "second",
@@ -157,18 +162,18 @@ describe("cara-committed-amendments engine", () => {
     expect(r2.current.version).toBe(3);
     expect(r2.current.previous_version_id).toBe(r1.current.id);
 
-    const history = loadCommittedVersionHistory(c.id);
+    const history = await loadCommittedVersionHistory(c.id);
     expect(history.map((h) => h.version)).toEqual([1, 2, 3]);
     expect(history[2].is_current_version).toBe(true);
     expect(history[0].is_current_version).toBe(false);
     expect(history[1].is_current_version).toBe(false);
   });
 
-  it("parent suggestion's committed_record_id re-points to the new head", () => {
-    const c = commitOne("reflection");
+  it("parent suggestion's committed_record_id re-points to the new head", async () => {
+    const c = await commitOne("reflection");
     const sug = db.caraSuggestedRecords.findById(c.suggested_record_id);
     expect(sug?.committed_record_id).toBe(c.id);
-    const r = amendCommittedRecord({
+    const r = await amendCommittedRecord({
       recordId: c.id,
       newBody: "v2",
       amendmentReason: "tighten wording",
@@ -179,8 +184,8 @@ describe("cara-committed-amendments engine", () => {
     expect(sug2?.committed_record_id).toBe(r.current.id);
   });
 
-  it("returns not_found for unknown record id", () => {
-    const result = amendCommittedRecord({
+  it("returns not_found for unknown record id", async () => {
+    const result = await amendCommittedRecord({
       recordId: "acom_does_not_exist",
       newBody: "x",
       amendmentReason: "y",

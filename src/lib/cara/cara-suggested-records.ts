@@ -7,11 +7,18 @@
 // CaraCommittedRecord row is written; in production this writes to the
 // appropriate domain table.
 //
+// Persistence: on a live tenant (Supabase configured) these functions read and
+// write the cara_suggested_records / cara_committed_records tables via the live
+// service, so the queue and the committed statutory records survive a restart.
+// Without Supabase (dev, tests) they use the in-memory store. The branch is here,
+// in one place, so every call site is simply `await`.
+//
 // Spec invariant: Cara drafts. Humans decide. Only authorised humans
 // approve and commit to the official record.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { db } from "@/lib/db/store";
+import { createServerClient } from "@/lib/supabase/server";
 import {
   CARA_SUGGESTED_RECORD_LABELS,
   type CaraCommittedRecord,
@@ -20,6 +27,24 @@ import {
   type CaraSuggestedRecordType,
   type CaraSuggestedSourceRef,
 } from "@/types/cara-studio";
+import {
+  proposeSuggestedRecordLive,
+  editSuggestedRecordLive,
+  rejectSuggestedRecordLive,
+  commitSuggestedRecordLive,
+  loadSuggestedRecordsLive,
+  loadCommittedRecordsLive,
+  loadAllCommittedRecordsLive,
+  getSuggestedRecordByIdLive,
+  findExistingSuggestionForCareEventLive,
+} from "@/lib/cara-studio/suggested-records.service";
+
+// Single source of truth lives in a dependency-free module (keeps the live
+// service import-cycle-free). Re-exported here so existing importers are unchanged.
+export {
+  SAFEGUARDING_SENSITIVE_RECORD_TYPES,
+  isSafeguardingSensitiveRecordType,
+} from "@/lib/cara/cara-sensitive-record-types";
 
 export interface ProposeSuggestedRecordInput {
   homeId: string;
@@ -33,9 +58,12 @@ export interface ProposeSuggestedRecordInput {
   targetLabel?: string;
 }
 
-export function proposeSuggestedRecord(
+export async function proposeSuggestedRecord(
   input: ProposeSuggestedRecordInput,
-): CaraSuggestedRecord {
+): Promise<CaraSuggestedRecord> {
+  const sb = createServerClient();
+  if (sb) return proposeSuggestedRecordLive(sb, input);
+
   return db.caraSuggestedRecords.create({
     home_id: input.homeId,
     child_id: input.childId ?? null,
@@ -63,10 +91,13 @@ export interface SuggestedRecordEdits {
   suggestedFields?: Record<string, string | number | boolean | null>;
 }
 
-export function editSuggestedRecord(
+export async function editSuggestedRecord(
   id: string,
   edits: SuggestedRecordEdits,
-): CaraSuggestedRecord | null {
+): Promise<CaraSuggestedRecord | null> {
+  const sb = createServerClient();
+  if (sb) return editSuggestedRecordLive(sb, id, edits);
+
   const existing = db.caraSuggestedRecords.findById(id);
   if (!existing) return null;
   if (existing.status !== "pending") return existing;
@@ -79,11 +110,14 @@ export function editSuggestedRecord(
   });
 }
 
-export function rejectSuggestedRecord(
+export async function rejectSuggestedRecord(
   id: string,
   actorId: string,
   note: string | null,
-): CaraSuggestedRecord | null {
+): Promise<CaraSuggestedRecord | null> {
+  const sb = createServerClient();
+  if (sb) return rejectSuggestedRecordLive(sb, id, actorId, note);
+
   const existing = db.caraSuggestedRecords.findById(id);
   if (!existing) return null;
   if (existing.status !== "pending") return existing;
@@ -101,11 +135,14 @@ export interface CommitResult {
   committed: CaraCommittedRecord;
 }
 
-export function commitSuggestedRecord(
+export async function commitSuggestedRecord(
   id: string,
   actorId: string,
   note: string | null,
-): CommitResult | null {
+): Promise<CommitResult | null> {
+  const sb = createServerClient();
+  if (sb) return commitSuggestedRecordLive(sb, id, actorId, note);
+
   const existing = db.caraSuggestedRecords.findById(id);
   if (!existing) return null;
   if (existing.status !== "pending") return null;
@@ -146,35 +183,63 @@ export function commitSuggestedRecord(
   return { suggestion: suggestion!, committed };
 }
 
-export function loadSuggestedRecords(
+export async function getSuggestedRecordById(
+  id: string,
+): Promise<CaraSuggestedRecord | null> {
+  const sb = createServerClient();
+  if (sb) return getSuggestedRecordByIdLive(sb, id);
+  return db.caraSuggestedRecords.findById(id) ?? null;
+}
+
+/** Find a suggestion already proposed from a given care event for a given
+ *  record_type (idempotency). On live this uses the denormalised
+ *  source_care_event_id column; in memory it scans source_evidence. */
+export async function findExistingSuggestionForCareEvent(
+  homeId: string,
+  careEventId: string,
+  recordType: CaraSuggestedRecordType,
+): Promise<CaraSuggestedRecord | null> {
+  const sb = createServerClient();
+  if (sb) {
+    return findExistingSuggestionForCareEventLive(sb, homeId, careEventId, recordType);
+  }
+  return (
+    db.caraSuggestedRecords.findAll(homeId).find(
+      (r) =>
+        r.record_type === recordType &&
+        r.source_evidence.some((s) => s.type === "care_event" && s.id === careEventId),
+    ) ?? null
+  );
+}
+
+export async function loadSuggestedRecords(
   homeId: string,
   status?: CaraSuggestedRecordStatus,
-): CaraSuggestedRecord[] {
+): Promise<CaraSuggestedRecord[]> {
+  const sb = createServerClient();
+  if (sb) return loadSuggestedRecordsLive(sb, homeId, status);
+
   const rows = status
     ? db.caraSuggestedRecords.findByStatus(homeId, status)
     : db.caraSuggestedRecords.findAll(homeId);
   return [...rows].sort((a, b) => b.generated_at.localeCompare(a.generated_at));
 }
 
-export function loadCommittedRecords(homeId: string): CaraCommittedRecord[] {
+export async function loadCommittedRecords(homeId: string): Promise<CaraCommittedRecord[]> {
+  const sb = createServerClient();
+  if (sb) return loadCommittedRecordsLive(sb, homeId);
+
   return [...db.caraCommittedRecords.findAll(homeId)]
     .filter((c) => c.is_current_version)
     .sort((a, b) => b.committed_at.localeCompare(a.committed_at));
 }
 
-/**
- * Record types that are safeguarding-sensitive and require the stricter
- * approve_outputs RBAC path on commit. (For non-sensitive types, the
- * commit_to_records permission is sufficient.)
- */
-export const SAFEGUARDING_SENSITIVE_RECORD_TYPES: CaraSuggestedRecordType[] = [
-  "risk_update",
-  "incident_summary",
-  "behaviour_note",
-];
-
-export function isSafeguardingSensitiveRecordType(
-  recordType: CaraSuggestedRecordType,
-): boolean {
-  return SAFEGUARDING_SENSITIVE_RECORD_TYPES.includes(recordType);
+/** Every committed row for a home (all versions). The oversight queue needs the
+ *  non-current versions too, to surface amendments awaiting manager review. */
+export async function loadAllCommittedRecords(homeId: string): Promise<CaraCommittedRecord[]> {
+  const sb = createServerClient();
+  if (sb) return loadAllCommittedRecordsLive(sb, homeId);
+  return [...db.caraCommittedRecords.findAll(homeId)].sort((a, b) =>
+    b.committed_at.localeCompare(a.committed_at),
+  );
 }

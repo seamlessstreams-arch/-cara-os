@@ -1,5 +1,8 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Cara Management Oversight Queue — engine tests (Milestone 14)
+//
+// Run without Supabase configured, so the queue is computed from the in-memory
+// store.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { describe, it, expect, beforeEach } from "vitest";
@@ -38,15 +41,15 @@ function clearAll() {
 describe("management oversight queue", () => {
   beforeEach(() => clearAll());
 
-  it("returns an empty queue when nothing needs attention", () => {
-    const q = loadOversightQueue(HOME_ID);
+  it("returns an empty queue when nothing needs attention", async () => {
+    const q = await loadOversightQueue(HOME_ID);
     expect(q.total).toBe(0);
     expect(q.high + q.medium + q.low).toBe(0);
     expect(q.items).toEqual([]);
   });
 
-  it("includes pending suggestions and weights safeguarding-sensitive types as high", () => {
-    proposeSuggestedRecord({
+  it("includes pending suggestions and weights safeguarding-sensitive types as high", async () => {
+    await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: "yp_alex",
       recordType: "incident_summary",
@@ -54,7 +57,7 @@ describe("management oversight queue", () => {
       suggestedBody: "Body",
       generatedBy: "u_cara",
     });
-    proposeSuggestedRecord({
+    await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: "yp_alex",
       recordType: "reflection",
@@ -63,7 +66,7 @@ describe("management oversight queue", () => {
       generatedBy: "u_cara",
     });
 
-    const q = loadOversightQueue(HOME_ID);
+    const q = await loadOversightQueue(HOME_ID);
     expect(q.total).toBe(2);
     expect(q.high).toBeGreaterThanOrEqual(1);
 
@@ -73,8 +76,8 @@ describe("management oversight queue", () => {
     expect(incident.severity).toBe("high");
   });
 
-  it("includes amendments that require manager review and not yet acknowledged", () => {
-    const sug = proposeSuggestedRecord({
+  it("includes amendments that require manager review and not yet acknowledged", async () => {
+    const sug = await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: "yp_alex",
       recordType: "behaviour_note",
@@ -82,13 +85,13 @@ describe("management oversight queue", () => {
       suggestedBody: "Body v1",
       generatedBy: "u_cara",
     });
-    const c = commitSuggestedRecord(sug.id, "u_manager", null)!;
+    const c = (await commitSuggestedRecord(sug.id, "u_manager", null))!;
 
     // Before amendment: only the pending was there (now committed). Queue should be empty.
-    let q = loadOversightQueue(HOME_ID);
+    let q = await loadOversightQueue(HOME_ID);
     expect(q.items.find((i) => i.kind === "amendment_review")).toBeUndefined();
 
-    const r = amendCommittedRecord({
+    const r = await amendCommittedRecord({
       recordId: c.committed.id,
       newBody: "Body v2",
       amendmentReason: "Add detail",
@@ -96,7 +99,7 @@ describe("management oversight queue", () => {
     });
     if ("code" in r) throw new Error("expected success");
 
-    q = loadOversightQueue(HOME_ID);
+    q = await loadOversightQueue(HOME_ID);
     const amendment = q.items.find((i) => i.kind === "amendment_review");
     expect(amendment).toBeDefined();
     expect(amendment!.is_safeguarding_sensitive).toBe(true);
@@ -104,8 +107,8 @@ describe("management oversight queue", () => {
     expect(amendment!.source_id).toBe(r.current.id);
   });
 
-  it("removes acknowledged amendments from the queue", () => {
-    const sug = proposeSuggestedRecord({
+  it("removes acknowledged amendments from the queue", async () => {
+    const sug = await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: "yp_alex",
       recordType: "risk_update",
@@ -113,8 +116,8 @@ describe("management oversight queue", () => {
       suggestedBody: "v1",
       generatedBy: "u_cara",
     });
-    const c = commitSuggestedRecord(sug.id, "u_manager", null)!;
-    const r = amendCommittedRecord({
+    const c = (await commitSuggestedRecord(sug.id, "u_manager", null))!;
+    const r = await amendCommittedRecord({
       recordId: c.committed.id,
       newBody: "v2",
       amendmentReason: "manager ask",
@@ -122,18 +125,18 @@ describe("management oversight queue", () => {
     });
     if ("code" in r) throw new Error("expected success");
 
-    let q = loadOversightQueue(HOME_ID);
+    let q = await loadOversightQueue(HOME_ID);
     expect(q.items.some((i) => i.kind === "amendment_review")).toBe(true);
 
-    const ack = acknowledgeAmendment(r.current.id, "u_manager");
+    const ack = await acknowledgeAmendment(r.current.id, "u_manager");
     expect("code" in ack).toBe(false);
 
-    q = loadOversightQueue(HOME_ID);
+    q = await loadOversightQueue(HOME_ID);
     expect(q.items.some((i) => i.kind === "amendment_review")).toBe(false);
   });
 
-  it("acknowledge refuses on records that don't require review", () => {
-    const sug = proposeSuggestedRecord({
+  it("acknowledge refuses on records that don't require review", async () => {
+    const sug = await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: "yp_alex",
       recordType: "reflection",
@@ -141,13 +144,13 @@ describe("management oversight queue", () => {
       suggestedBody: "v1",
       generatedBy: "u_cara",
     });
-    const c = commitSuggestedRecord(sug.id, "u_manager", null)!;
-    const ack = acknowledgeAmendment(c.committed.id, "u_manager");
+    const c = (await commitSuggestedRecord(sug.id, "u_manager", null))!;
+    const ack = await acknowledgeAmendment(c.committed.id, "u_manager");
     expect("code" in ack && ack.code).toBe("not_review_required");
   });
 
-  it("includes recently rejected/returned suggestions", () => {
-    const sug = proposeSuggestedRecord({
+  it("includes recently rejected/returned suggestions", async () => {
+    const sug = await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: "yp_alex",
       recordType: "reflection",
@@ -155,16 +158,16 @@ describe("management oversight queue", () => {
       suggestedBody: "v1",
       generatedBy: "u_cara",
     });
-    rejectSuggestedRecord(sug.id, "u_manager", "Please rephrase");
+    await rejectSuggestedRecord(sug.id, "u_manager", "Please rephrase");
 
-    const q = loadOversightQueue(HOME_ID);
+    const q = await loadOversightQueue(HOME_ID);
     const returned = q.items.find((i) => i.kind === "returned_record");
     expect(returned).toBeDefined();
     expect(returned!.summary).toContain("Please rephrase");
   });
 
-  it("sorts items by severity (high first), then oldest within severity", () => {
-    proposeSuggestedRecord({
+  it("sorts items by severity (high first), then oldest within severity", async () => {
+    await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: null,
       recordType: "reflection",
@@ -172,7 +175,7 @@ describe("management oversight queue", () => {
       suggestedBody: "x",
       generatedBy: "u_cara",
     });
-    proposeSuggestedRecord({
+    await proposeSuggestedRecord({
       homeId: HOME_ID,
       childId: null,
       recordType: "incident_summary",
@@ -180,7 +183,7 @@ describe("management oversight queue", () => {
       suggestedBody: "x",
       generatedBy: "u_cara",
     });
-    const q = loadOversightQueue(HOME_ID);
+    const q = await loadOversightQueue(HOME_ID);
     expect(q.items[0].severity).toBe("high");
   });
 });

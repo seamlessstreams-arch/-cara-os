@@ -14,7 +14,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
+import { careEventsDb } from "@/lib/db";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
 import {
@@ -53,26 +53,40 @@ export async function POST(req: NextRequest) {
 
   let results: BridgeResult[];
 
-  if (careEventId) {
-    const event = db.careEvents.findById(careEventId);
-    if (!event) {
-      return NextResponse.json({ error: "Care event not found" }, { status: 404 });
-    }
-    if (event.home_id !== homeId) {
-      return NextResponse.json(
-        { error: "Care event does not belong to this home" },
-        { status: 403 },
+  try {
+    if (careEventId) {
+      // Read the event from the DB-backed accessor (same source the verify path
+      // uses) so a manually-triggered bridge works on a live tenant.
+      const event = await careEventsDb.careEvents.findById(careEventId);
+      if (!event) {
+        return NextResponse.json({ error: "Care event not found" }, { status: 404 });
+      }
+      if (event.home_id !== homeId) {
+        return NextResponse.json(
+          { error: "Care event does not belong to this home" },
+          { status: 403 },
+        );
+      }
+      if (event.status !== "verified" && event.status !== "locked") {
+        return NextResponse.json(
+          { error: `Care event must be verified or locked (got '${event.status}')` },
+          { status: 422 },
+        );
+      }
+      results = [await proposeRecordsFromCareEvent(event, guard.actor.userId)];
+    } else {
+      results = await backfillSuggestedRecordsFromCareEvents(
+        homeId,
+        guard.actor.userId,
+        limit,
       );
     }
-    if (event.status !== "verified" && event.status !== "locked") {
-      return NextResponse.json(
-        { error: `Care event must be verified or locked (got '${event.status}')` },
-        { status: 422 },
-      );
-    }
-    results = [proposeRecordsFromCareEvent(event, guard.actor.userId)];
-  } else {
-    results = backfillSuggestedRecordsFromCareEvents(homeId, guard.actor.userId, limit);
+  } catch (err) {
+    console.error("[cara-studio/care-event-bridge] POST live error:", err);
+    return NextResponse.json(
+      { error: "Suggested-records storage is unavailable", storage_unavailable: true },
+      { status: 503 },
+    );
   }
 
   // Audit only the freshly proposed suggestions (not reused).

@@ -312,7 +312,7 @@ export async function PATCH(
       try {
         const verifiedEvent = await careEventsDb.careEvents.findById(id);
         if (verifiedEvent) {
-          const bridge = proposeRecordsFromCareEvent(verifiedEvent, actorId);
+          const bridge = await proposeRecordsFromCareEvent(verifiedEvent, actorId);
           if (bridge.proposed.length > 0) {
             for (const rec of bridge.proposed) {
               appendCaraAudit({

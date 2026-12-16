@@ -8,17 +8,28 @@
 //   2. Preserves the old version (is_current_version = false).
 //   3. Captures an amendment_reason from the human.
 //   4. Flags amendment_requires_manager_review for safeguarding-sensitive
-//      record types (risk_update, incident_summary, behaviour_note).
+//      record types (risk_update, incident_summary, behaviour_note, …).
 //   5. Updates the parent suggestion's committed_record_id to the new
 //      head so consumers always link to the current version.
+//
+// Persistence: on a live tenant these read/write cara_committed_records via the
+// live service; without Supabase they use the in-memory store. The branch is
+// here so call sites simply `await`.
 //
 // Spec invariant: Cara drafts. Humans decide. The original verified
 // record is never overwritten — every version is preserved.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { db } from "@/lib/db/store";
+import { createServerClient } from "@/lib/supabase/server";
 import type { CaraCommittedRecord } from "@/types/cara-studio";
-import { isSafeguardingSensitiveRecordType } from "@/lib/cara/cara-suggested-records";
+import { isSafeguardingSensitiveRecordType } from "@/lib/cara/cara-sensitive-record-types";
+import {
+  amendCommittedRecordLive,
+  loadCommittedVersionHistoryLive,
+  acknowledgeAmendmentLive,
+  getCommittedRecordByIdLive,
+} from "@/lib/cara-studio/suggested-records.service";
 
 export interface AmendCommittedRecordInput {
   recordId: string;
@@ -65,13 +76,26 @@ function diffOf(
   };
 }
 
+/** One committed record by id (any version), or null. Used by routes for the
+ *  preflight read before the permission check. */
+export async function getCommittedRecordById(
+  recordId: string,
+): Promise<CaraCommittedRecord | null> {
+  const sb = createServerClient();
+  if (sb) return getCommittedRecordByIdLive(sb, recordId);
+  return db.caraCommittedRecords.findById(recordId) ?? null;
+}
+
 /**
  * Amend a committed record. Returns the new current version on success
  * or a typed error code on refusal.
  */
-export function amendCommittedRecord(
+export async function amendCommittedRecord(
   input: AmendCommittedRecordInput,
-): AmendCommittedRecordResult | AmendCommittedError {
+): Promise<AmendCommittedRecordResult | AmendCommittedError> {
+  const sb = createServerClient();
+  if (sb) return amendCommittedRecordLive(sb, input);
+
   const previous = db.caraCommittedRecords.findById(input.recordId);
   if (!previous) return { code: "not_found" };
   if (!previous.is_current_version) return { code: "not_current", record: previous };
@@ -134,9 +158,12 @@ export function amendCommittedRecord(
  * Full version history for a committed record (oldest → newest).
  * Accepts the id of any version in the chain.
  */
-export function loadCommittedVersionHistory(
+export async function loadCommittedVersionHistory(
   recordId: string,
-): CaraCommittedRecord[] {
+): Promise<CaraCommittedRecord[]> {
+  const sb = createServerClient();
+  if (sb) return loadCommittedVersionHistoryLive(sb, recordId);
+
   const seed = db.caraCommittedRecords.findById(recordId);
   if (!seed) return [];
 
@@ -158,10 +185,13 @@ export type AcknowledgeAmendmentError =
   | { code: "not_review_required" }
   | { code: "already_acknowledged"; record: CaraCommittedRecord };
 
-export function acknowledgeAmendment(
+export async function acknowledgeAmendment(
   recordId: string,
   actorId: string,
-): CaraCommittedRecord | AcknowledgeAmendmentError {
+): Promise<CaraCommittedRecord | AcknowledgeAmendmentError> {
+  const sb = createServerClient();
+  if (sb) return acknowledgeAmendmentLive(sb, recordId, actorId);
+
   const record = db.caraCommittedRecords.findById(recordId);
   if (!record) return { code: "not_found" };
   if (!record.amendment_requires_manager_review) {

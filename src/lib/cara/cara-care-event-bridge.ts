@@ -26,7 +26,11 @@ import type {
   CaraSuggestedRecordType,
   CaraSuggestedSourceRef,
 } from "@/types/cara-studio";
-import { proposeSuggestedRecord } from "@/lib/cara/cara-suggested-records";
+import {
+  proposeSuggestedRecord,
+  findExistingSuggestionForCareEvent,
+} from "@/lib/cara/cara-suggested-records";
+import { efhSignSpotting } from "@/lib/cara/contextual-safeguarding";
 
 /**
  * Care Event category → which written records Cara should draft on verify.
@@ -96,25 +100,66 @@ function draftTitle(event: CareEvent, recordType: CaraSuggestedRecordType): stri
       return `Care plan update — ${event.title}`;
     case "daily_log_summary":
       return `Daily log summary — ${event.title}`;
+    case "exploitation_screening":
+      return `Possible exploitation indicators — consider screening — ${event.title}`;
   }
 }
 
 /**
- * Find a suggestion already proposed from a given care event for a given
- * record_type. Used for idempotency.
+ * Build the EFH sign-spotting haystack for a care event: title, free-text
+ * content, and any completed evidence-prompt answers. Exploitation cues turn up
+ * in daily logs and keywork notes as readily as in safeguarding records, so
+ * this is deliberately category-agnostic.
  */
-function findExistingForCareEvent(
-  homeId: string,
-  careEventId: string,
-  recordType: CaraSuggestedRecordType,
-): CaraSuggestedRecord | undefined {
-  return db.caraSuggestedRecords.findAll(homeId).find(
-    (r) =>
-      r.record_type === recordType &&
-      r.source_evidence.some(
-        (s) => s.type === "care_event" && s.id === careEventId,
-      ),
+function efhTextForEvent(event: CareEvent): string {
+  return [
+    event.title,
+    event.content,
+    ...(event.evidence_prompts ?? [])
+      .filter((p: EvidencePrompt) => p.completed && p.answer)
+      .map((p: EvidencePrompt) => String(p.answer)),
+  ].join("\n");
+}
+
+/**
+ * Body for an exploitation-screening prompt. Quotes the cue that fired (never
+ * invents), names the context, and holds the guardianship-not-surveillance
+ * framing: these are indicators to screen and disrupt, not proof of wrongdoing.
+ */
+function draftExploitationBody(
+  event: CareEvent,
+  signs: ReturnType<typeof efhSignSpotting>,
+): string {
+  const lines: string[] = [];
+  lines.push(
+    `Cara spotted possible extra-familial / exploitation indicators in verified care event "${event.title}" on ${event.event_date}.`,
   );
+  lines.push("");
+  lines.push("Contexts flagged (cue quoted from the record, never invented):");
+  for (const s of signs) {
+    lines.push(`- ${s.context}: "${s.cue}" — ${s.reflection}`);
+  }
+  lines.push("");
+  lines.push(
+    "This is a prompt to consider whether a contextual / exploitation screening (CSE, CCE, county lines, etc.) is warranted. Cara has NOT created a screening or referral — it surfaces the indicators for a practitioner to judge.",
+  );
+  lines.push("");
+  lines.push(
+    "Guardianship, not surveillance: treat these as constrained choices to understand and disrupt, never as proof a child is dangerous. Cara draft only — manager to confirm and complete any screening or referral before committing to the official record.",
+  );
+  return lines.join("\n");
+}
+
+/** Structured summary of the detected contexts/cues for the suggestion fields. */
+function exploitationFields(
+  signs: ReturnType<typeof efhSignSpotting>,
+): Record<string, string | number | boolean | null> {
+  return {
+    detector: "efhSignSpotting",
+    signal_count: signs.length,
+    contexts: signs.map((s) => s.context).join(", "),
+    cues: signs.map((s) => s.cue).join("; "),
+  };
 }
 
 export interface BridgeResult {
@@ -131,18 +176,30 @@ export interface BridgeResult {
  * @param event       The verified Care Event (or one being verified).
  * @param generatedBy Acting user id (audit trail).
  */
-export function proposeRecordsFromCareEvent(
+export async function proposeRecordsFromCareEvent(
   event: CareEvent,
   generatedBy: string,
-): BridgeResult {
-  const recordTypes = RECORDS_BY_CATEGORY[event.category];
-  if (!recordTypes || recordTypes.length === 0) {
+): Promise<BridgeResult> {
+  const categoryTypes = RECORDS_BY_CATEGORY[event.category] ?? [];
+
+  // Content-based contextual-safeguarding detection runs for ANY category:
+  // the extra-familial-harm cue-spotter is promoted from a passive reflection
+  // into an actionable (human-approved) exploitation-screening prompt. This is
+  // the one record type raised from the event TEXT rather than its category.
+  const efhSigns = efhSignSpotting(efhTextForEvent(event));
+
+  const recordTypes: CaraSuggestedRecordType[] = [...categoryTypes];
+  if (efhSigns.length > 0 && !recordTypes.includes("exploitation_screening")) {
+    recordTypes.push("exploitation_screening");
+  }
+
+  if (recordTypes.length === 0) {
     return {
       careEventId: event.id,
       proposed: [],
       reused: [],
       skipped: true,
-      reason: `No Cara suggested records mapped for category '${event.category}'`,
+      reason: `No Cara suggested records mapped for category '${event.category}' and no contextual-safeguarding markers found`,
     };
   }
 
@@ -156,17 +213,25 @@ export function proposeRecordsFromCareEvent(
   const reused: CaraSuggestedRecord[] = [];
 
   for (const recordType of recordTypes) {
-    const existing = findExistingForCareEvent(event.home_id, event.id, recordType);
+    const existing = await findExistingSuggestionForCareEvent(
+      event.home_id,
+      event.id,
+      recordType,
+    );
     if (existing) {
       reused.push(existing);
       continue;
     }
-    const rec = proposeSuggestedRecord({
+    const isExploitation = recordType === "exploitation_screening";
+    const rec = await proposeSuggestedRecord({
       homeId: event.home_id,
       childId: event.child_id,
       recordType,
       suggestedTitle: draftTitle(event, recordType),
-      suggestedBody: draftBody(event, recordType),
+      suggestedBody: isExploitation
+        ? draftExploitationBody(event, efhSigns)
+        : draftBody(event, recordType),
+      suggestedFields: isExploitation ? exploitationFields(efhSigns) : undefined,
       sourceEvidence: [sourceRef],
       generatedBy,
     });
@@ -186,20 +251,30 @@ export function proposeRecordsFromCareEvent(
  * bridged for any of its mapped record types. Used by the manual
  * "Draft from latest verified care events" trigger.
  */
-export function backfillSuggestedRecordsFromCareEvents(
+export async function backfillSuggestedRecordsFromCareEvents(
   homeId: string,
   generatedBy: string,
   limit = 25,
-): BridgeResult[] {
+): Promise<BridgeResult[]> {
   const events = db.careEvents
     .findAll()
     .filter((e) => e.home_id === homeId)
     .filter((e) => e.status === "verified" || e.status === "locked")
-    .filter((e) => RECORDS_BY_CATEGORY[e.category])
+    .filter(
+      (e) =>
+        (RECORDS_BY_CATEGORY[e.category]?.length ?? 0) > 0 ||
+        efhSignSpotting(efhTextForEvent(e)).length > 0,
+    )
     .sort((a, b) => (a.verified_at ?? a.updated_at) < (b.verified_at ?? b.updated_at) ? 1 : -1)
     .slice(0, limit);
 
-  return events.map((e) => proposeRecordsFromCareEvent(e, generatedBy));
+  // Sequential — a backfill is not latency-critical, and this keeps the write
+  // volume gentle rather than firing dozens of concurrent inserts.
+  const results: BridgeResult[] = [];
+  for (const e of events) {
+    results.push(await proposeRecordsFromCareEvent(e, generatedBy));
+  }
+  return results;
 }
 
 export const CARE_EVENT_BRIDGE_RECORDS_BY_CATEGORY = RECORDS_BY_CATEGORY;

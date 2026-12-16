@@ -1,5 +1,8 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // Cara Suggested Records (commit queue) — engine tests
+//
+// These run without Supabase configured, so the lib functions take their
+// in-memory-store branch; the assertions below exercise that path.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { describe, it, expect, beforeEach } from "vitest";
@@ -47,8 +50,8 @@ describe("Cara Suggested Records", () => {
     clearAll();
   });
 
-  it("propose creates a pending suggestion with defaults", () => {
-    const rec = basePropose();
+  it("propose creates a pending suggestion with defaults", async () => {
+    const rec = await basePropose();
     expect(rec.status).toBe("pending");
     expect(rec.edits_count).toBe(0);
     expect(rec.committed_record_id).toBeNull();
@@ -56,9 +59,9 @@ describe("Cara Suggested Records", () => {
     expect(rec.source_evidence).toHaveLength(1);
   });
 
-  it("edit updates payload and bumps edits_count", () => {
-    const rec = basePropose();
-    const edited = editSuggestedRecord(rec.id, {
+  it("edit updates payload and bumps edits_count", async () => {
+    const rec = await basePropose();
+    const edited = await editSuggestedRecord(rec.id, {
       suggestedTitle: "Updated title",
       suggestedBody: "Manager-rewritten body.",
     });
@@ -67,17 +70,17 @@ describe("Cara Suggested Records", () => {
     expect(edited?.edits_count).toBe(1);
   });
 
-  it("reject sets status=rejected with decision metadata", () => {
-    const rec = basePropose();
-    const rejected = rejectSuggestedRecord(rec.id, "u_manager", "not accurate");
+  it("reject sets status=rejected with decision metadata", async () => {
+    const rec = await basePropose();
+    const rejected = await rejectSuggestedRecord(rec.id, "u_manager", "not accurate");
     expect(rejected?.status).toBe("rejected");
     expect(rejected?.decided_by).toBe("u_manager");
     expect(rejected?.decision_note).toBe("not accurate");
   });
 
-  it("commit creates an immutable committed record and links the suggestion", () => {
-    const rec = basePropose();
-    const result = commitSuggestedRecord(rec.id, "u_manager", "approved");
+  it("commit creates an immutable committed record and links the suggestion", async () => {
+    const rec = await basePropose();
+    const result = await commitSuggestedRecord(rec.id, "u_manager", "approved");
     expect(result).not.toBeNull();
     expect(result!.suggestion.status).toBe("committed");
     expect(result!.suggestion.committed_record_id).toBe(result!.committed.id);
@@ -85,27 +88,27 @@ describe("Cara Suggested Records", () => {
     expect(result!.committed.committed_by).toBe("u_manager");
 
     // Committed record visible via loader
-    const list = loadCommittedRecords(HOME_ID);
+    const list = await loadCommittedRecords(HOME_ID);
     expect(list.find((c) => c.id === result!.committed.id)).toBeTruthy();
   });
 
-  it("non-pending suggestions refuse further edits, rejects and commits", () => {
-    const rec = basePropose();
-    rejectSuggestedRecord(rec.id, "u_manager", "no");
-    const editAttempt = editSuggestedRecord(rec.id, { suggestedTitle: "tampered" });
+  it("non-pending suggestions refuse further edits, rejects and commits", async () => {
+    const rec = await basePropose();
+    await rejectSuggestedRecord(rec.id, "u_manager", "no");
+    const editAttempt = await editSuggestedRecord(rec.id, { suggestedTitle: "tampered" });
     expect(editAttempt?.suggested_title).not.toBe("tampered");
-    const rejectAgain = rejectSuggestedRecord(rec.id, "u_manager", "noo");
+    const rejectAgain = await rejectSuggestedRecord(rec.id, "u_manager", "noo");
     expect(rejectAgain?.status).toBe("rejected");
     expect(rejectAgain?.decision_note).not.toBe("noo");
-    const commitAttempt = commitSuggestedRecord(rec.id, "u_manager", null);
+    const commitAttempt = await commitSuggestedRecord(rec.id, "u_manager", null);
     expect(commitAttempt).toBeNull();
   });
 
-  it("loadSuggestedRecords filters by status and returns newest first", () => {
-    const a = basePropose({ suggestedTitle: "First" });
-    const b = basePropose({ suggestedTitle: "Second" });
-    rejectSuggestedRecord(a.id, "u_manager", null);
-    const pending = loadSuggestedRecords(HOME_ID, "pending");
+  it("loadSuggestedRecords filters by status and returns newest first", async () => {
+    const a = await basePropose({ suggestedTitle: "First" });
+    const b = await basePropose({ suggestedTitle: "Second" });
+    await rejectSuggestedRecord(a.id, "u_manager", null);
+    const pending = await loadSuggestedRecords(HOME_ID, "pending");
     expect(pending.every((r) => r.status === "pending")).toBe(true);
     expect(pending.find((r) => r.id === b.id)).toBeTruthy();
     expect(pending.find((r) => r.id === a.id)).toBeFalsy();
