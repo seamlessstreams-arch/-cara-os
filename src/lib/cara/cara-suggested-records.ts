@@ -216,6 +216,11 @@ export async function loadSuggestedRecords(
   homeId: string,
   status?: CaraSuggestedRecordStatus,
 ): Promise<CaraSuggestedRecord[]> {
+  // An empty/missing home id must never reach the query. The live path filters a
+  // uuid column, where an empty string is a cast error that throws (→ 503); the
+  // in-memory path already yields empty for it. Short-circuit so both agree and
+  // the pre-home-context render that fires home_id="" gets a clean empty list.
+  if (!homeId) return [];
   const sb = createServerClient();
   if (sb) return loadSuggestedRecordsLive(sb, homeId, status);
 
@@ -226,6 +231,7 @@ export async function loadSuggestedRecords(
 }
 
 export async function loadCommittedRecords(homeId: string): Promise<CaraCommittedRecord[]> {
+  if (!homeId) return []; // empty id must not hit the uuid filter — see loadSuggestedRecords
   const sb = createServerClient();
   if (sb) return loadCommittedRecordsLive(sb, homeId);
 
@@ -237,6 +243,7 @@ export async function loadCommittedRecords(homeId: string): Promise<CaraCommitte
 /** Every committed row for a home (all versions). The oversight queue needs the
  *  non-current versions too, to surface amendments awaiting manager review. */
 export async function loadAllCommittedRecords(homeId: string): Promise<CaraCommittedRecord[]> {
+  if (!homeId) return []; // empty id must not hit the uuid filter — see loadSuggestedRecords
   const sb = createServerClient();
   if (sb) return loadAllCommittedRecordsLive(sb, homeId);
   return [...db.caraCommittedRecords.findAll(homeId)].sort((a, b) =>
