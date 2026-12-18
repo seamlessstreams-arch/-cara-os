@@ -6,7 +6,11 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
+import {
+  listEarlyWarnings,
+  findEarlyWarningById,
+  patchEarlyWarningStatus,
+} from "@/lib/cara/cara-safeguarding-patterns";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import type { CaraEarlyWarning } from "@/types/cara-studio";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -25,7 +29,7 @@ export async function GET(req: NextRequest) {
   const status = searchParams.get("status");
   const severity = searchParams.get("severity");
 
-  let items: CaraEarlyWarning[] = db.caraEarlyWarnings.findAll(homeId);
+  let items: CaraEarlyWarning[] = await listEarlyWarnings(homeId);
   if (status) items = items.filter((w) => w.status === status);
   if (severity) items = items.filter((w) => w.severity === severity);
 
@@ -63,7 +67,7 @@ export async function PATCH(req: NextRequest) {
   if (!ALLOWED.includes(status as (typeof ALLOWED)[number])) {
     return NextResponse.json({ error: "Invalid status" }, { status: 400 });
   }
-  const existing = db.caraEarlyWarnings.findById(id);
+  const existing = await findEarlyWarningById(id);
   if (!existing) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -77,7 +81,7 @@ export async function PATCH(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const now = new Date().toISOString();
-  const updated = db.caraEarlyWarnings.patch(id, {
+  const updated = await patchEarlyWarningStatus(id, {
     status: status as CaraEarlyWarning["status"],
     acknowledged_by:
       status === "acknowledged" || status === "escalated"
