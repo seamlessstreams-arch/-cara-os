@@ -14,6 +14,7 @@ import {
   commitSuggestedRecord,
   loadSuggestedRecords,
   loadCommittedRecords,
+  loadAllCommittedRecords,
   isSafeguardingSensitiveRecordType,
 } from "@/lib/cara/cara-suggested-records";
 
@@ -120,5 +121,20 @@ describe("Cara Suggested Records", () => {
     expect(isSafeguardingSensitiveRecordType("behaviour_note")).toBe(true);
     expect(isSafeguardingSensitiveRecordType("daily_log_summary")).toBe(false);
     expect(isSafeguardingSensitiveRecordType("reflection")).toBe(false);
+  });
+});
+
+describe("Cara Suggested Records — empty home id guard", () => {
+  // Regression guard: on a live tenant home_id is a uuid column, so a query with
+  // an empty string is a cast error that throws and surfaces as a 503. The
+  // pre-home-context render fires home_id="", so the list loaders must return an
+  // empty list for a missing home id rather than query at all. (Vitest runs the
+  // in-memory branch, so this locks the lib contract both paths honour; the live
+  // 503 it prevents is not reproducible without Supabase.)
+  it("list loaders return empty for a missing home id and never throw", async () => {
+    await expect(loadSuggestedRecords("")).resolves.toEqual([]);
+    await expect(loadSuggestedRecords("", "pending")).resolves.toEqual([]);
+    await expect(loadCommittedRecords("")).resolves.toEqual([]);
+    await expect(loadAllCommittedRecords("")).resolves.toEqual([]);
   });
 });
