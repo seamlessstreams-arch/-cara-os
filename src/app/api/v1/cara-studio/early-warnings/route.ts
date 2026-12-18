@@ -23,30 +23,48 @@ const SEVERITY_RANK: Record<string, number> = {
   low: 3,
 };
 
-export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
-  const status = searchParams.get("status");
-  const severity = searchParams.get("severity");
-
-  let items: CaraEarlyWarning[] = await listEarlyWarnings(homeId);
-  if (status) items = items.filter((w) => w.status === status);
-  if (severity) items = items.filter((w) => w.severity === severity);
-
-  items = items.slice().sort(
-    (a, b) =>
-      (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) ||
-      b.created_at.localeCompare(a.created_at),
+// A read/write that throws is a storage failure (missing table/column, PostgREST
+// error, lost connection) — surface it as 503 with the underlying code rather
+// than letting it crash the route as a bare 500. Mirrors the suggested-records
+// route's storageUnavailable(). `detail` carries the Postgres/PostgREST code and
+// the engine's own message (no record data), so a genuine outage is diagnosable
+// from the response instead of silently reading as "no warnings".
+function storageUnavailable(where: string, err: unknown): NextResponse {
+  const detail = err instanceof Error ? err.message : String(err);
+  return NextResponse.json(
+    { error: "storage_unavailable", where, detail },
+    { status: 503 },
   );
+}
 
-  return NextResponse.json({
-    data: items,
-    meta: {
-      total: items.length,
-      active: items.filter((w) => w.status === "active").length,
-      critical: items.filter((w) => w.severity === "critical").length,
-    },
-  });
+export async function GET(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+    const status = searchParams.get("status");
+    const severity = searchParams.get("severity");
+
+    let items: CaraEarlyWarning[] = await listEarlyWarnings(homeId);
+    if (status) items = items.filter((w) => w.status === status);
+    if (severity) items = items.filter((w) => w.severity === severity);
+
+    items = items.slice().sort(
+      (a, b) =>
+        (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) ||
+        b.created_at.localeCompare(a.created_at),
+    );
+
+    return NextResponse.json({
+      data: items,
+      meta: {
+        total: items.length,
+        active: items.filter((w) => w.status === "active").length,
+        critical: items.filter((w) => w.severity === "critical").length,
+      },
+    });
+  } catch (err) {
+    return storageUnavailable("GET", err);
+  }
 }
 
 export async function PATCH(req: NextRequest) {
@@ -58,46 +76,51 @@ export async function PATCH(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const id = typeof body.id === "string" ? body.id : null;
-  const status = typeof body.status === "string" ? body.status : null;
-  if (!id || !status) {
-    return NextResponse.json({ error: "id and status are required" }, { status: 400 });
-  }
-  const ALLOWED = ["active", "acknowledged", "escalated", "closed"] as const;
-  if (!ALLOWED.includes(status as (typeof ALLOWED)[number])) {
-    return NextResponse.json({ error: "Invalid status" }, { status: 400 });
-  }
-  const existing = await findEarlyWarningById(id);
-  if (!existing) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
 
-  const guard = await requireCaraStudioPermission(req, body, {
-    permission: "cara.approve_outputs",
-    homeId: existing.home_id,
-    intent: `update early_warning ${status}`,
-    isSafeguardingSensitive: true,
-  });
-  if (!guard.ok) return guard.response;
+  try {
+    const id = typeof body.id === "string" ? body.id : null;
+    const status = typeof body.status === "string" ? body.status : null;
+    if (!id || !status) {
+      return NextResponse.json({ error: "id and status are required" }, { status: 400 });
+    }
+    const ALLOWED = ["active", "acknowledged", "escalated", "closed"] as const;
+    if (!ALLOWED.includes(status as (typeof ALLOWED)[number])) {
+      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+    }
+    const existing = await findEarlyWarningById(id);
+    if (!existing) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
 
-  const now = new Date().toISOString();
-  const updated = await patchEarlyWarningStatus(id, {
-    status: status as CaraEarlyWarning["status"],
-    acknowledged_by:
-      status === "acknowledged" || status === "escalated"
-        ? guard.actor.userId
-        : existing.acknowledged_by,
-    acknowledged_at:
-      status === "acknowledged" || status === "escalated"
-        ? now
-        : existing.acknowledged_at,
-    closed_by: status === "closed" ? guard.actor.userId : existing.closed_by,
-    closed_at: status === "closed" ? now : existing.closed_at,
-    closure_note:
-      typeof body.closure_note === "string"
-        ? body.closure_note
-        : existing.closure_note,
-  });
+    const guard = await requireCaraStudioPermission(req, body, {
+      permission: "cara.approve_outputs",
+      homeId: existing.home_id,
+      intent: `update early_warning ${status}`,
+      isSafeguardingSensitive: true,
+    });
+    if (!guard.ok) return guard.response;
 
-  return NextResponse.json({ data: updated });
+    const now = new Date().toISOString();
+    const updated = await patchEarlyWarningStatus(id, {
+      status: status as CaraEarlyWarning["status"],
+      acknowledged_by:
+        status === "acknowledged" || status === "escalated"
+          ? guard.actor.userId
+          : existing.acknowledged_by,
+      acknowledged_at:
+        status === "acknowledged" || status === "escalated"
+          ? now
+          : existing.acknowledged_at,
+      closed_by: status === "closed" ? guard.actor.userId : existing.closed_by,
+      closed_at: status === "closed" ? now : existing.closed_at,
+      closure_note:
+        typeof body.closure_note === "string"
+          ? body.closure_note
+          : existing.closure_note,
+    });
+
+    return NextResponse.json({ data: updated });
+  } catch (err) {
+    return storageUnavailable("PATCH", err);
+  }
 }
