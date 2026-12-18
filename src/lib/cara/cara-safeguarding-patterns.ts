@@ -13,6 +13,21 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { db } from "@/lib/db/store";
+import { dal } from "@/lib/db/dal";
+import { createServerClient } from "@/lib/supabase/server";
+import type { SB } from "@/lib/supabase/loose-client";
+import {
+  loadPatternsLive,
+  findOpenPatternsLive,
+  findPatternByIdLive,
+  createPatternLive,
+  patchPatternLive,
+  loadWarningsLive,
+  findActiveWarningsLive,
+  findWarningByIdLive,
+  createWarningLive,
+  patchWarningLive,
+} from "@/lib/cara-studio/safeguarding-scan.service";
 import type {
   CaraSafeguardingPattern,
   CaraSafeguardingPatternType,
@@ -20,6 +35,14 @@ import type {
   CaraPatternSeverity,
   CaraEarlyWarning,
 } from "@/types/cara-studio";
+
+// The scan reads its inputs through the DAL (live Supabase on a live tenant, the
+// in-memory store otherwise). Type the detector inputs off the DAL's own return
+// types so they track it exactly rather than being re-declared here.
+type IncidentList = Awaited<ReturnType<typeof dal.incidents.findAll>>;
+type MissingList = Awaited<ReturnType<typeof dal.missingEpisodes.findAll>>;
+type RestraintList = Awaited<ReturnType<typeof dal.restraints.findAll>>;
+type YoungPersonList = Awaited<ReturnType<typeof dal.youngPeople.findAll>>;
 
 const DEFAULT_LOOKBACK_DAYS = 30;
 const MIN_REPEAT_MISSING = 2;
@@ -70,15 +93,14 @@ function detectRepeatMissing(
   homeId: string,
   windowStart: string,
   windowEnd: string,
+  missingEpisodes: MissingList,
 ): DetectedPattern[] {
-  const episodes = db.missingEpisodes
-    .findAll()
-    .filter(
-      (m) =>
-        m.home_id === homeId &&
-        m.date_missing >= windowStart &&
-        m.date_missing <= windowEnd,
-    );
+  const episodes = missingEpisodes.filter(
+    (m) =>
+      m.home_id === homeId &&
+      m.date_missing >= windowStart &&
+      m.date_missing <= windowEnd,
+  );
   const byChild: Record<string, typeof episodes> = {};
   for (const e of episodes) (byChild[e.child_id] ??= []).push(e);
 
@@ -113,14 +135,13 @@ function detectRepeatRestraint(
   homeId: string,
   windowStart: string,
   windowEnd: string,
+  restraints: RestraintList,
+  youngPeople: YoungPersonList,
 ): DetectedPattern[] {
   const childIdsInHome = new Set(
-    db.youngPeople
-      .findAll()
-      .filter((yp) => yp.home_id === homeId)
-      .map((yp) => yp.id),
+    youngPeople.filter((yp) => yp.home_id === homeId).map((yp) => yp.id),
   );
-  const records = db.restraints.findAll().filter((r) => {
+  const records = restraints.filter((r) => {
     if (!childIdsInHome.has(r.child_id)) return false;
     const d = (r.date ?? "").slice(0, 10);
     return d >= windowStart && d <= windowEnd;
@@ -156,15 +177,13 @@ function detectEscalatingSeverity(
   homeId: string,
   windowStart: string,
   windowEnd: string,
+  incidents: IncidentList,
 ): DetectedPattern[] {
-  const incidents = db.incidents
-    .findAll()
-    .filter(
-      (i) =>
-        i.home_id === homeId && i.date >= windowStart && i.date <= windowEnd,
-    );
-  const byChild: Record<string, typeof incidents> = {};
-  for (const i of incidents) (byChild[i.child_id] ??= []).push(i);
+  const scoped = incidents.filter(
+    (i) => i.home_id === homeId && i.date >= windowStart && i.date <= windowEnd,
+  );
+  const byChild: Record<string, typeof scoped> = {};
+  for (const i of scoped) (byChild[i.child_id] ??= []).push(i);
 
   const out: DetectedPattern[] = [];
   for (const [childId, list] of Object.entries(byChild)) {
@@ -209,24 +228,23 @@ function detectNightTimeCluster(
   homeId: string,
   windowStart: string,
   windowEnd: string,
+  incidents: IncidentList,
 ): DetectedPattern[] {
-  const incidents = db.incidents
-    .findAll()
-    .filter(
-      (i) =>
-        i.home_id === homeId &&
-        i.date >= windowStart &&
-        i.date <= windowEnd &&
-        !!i.time,
-    );
-  if (incidents.length < NIGHT_INCIDENT_MIN) return [];
-  const night = incidents.filter((i) => {
+  const withTime = incidents.filter(
+    (i) =>
+      i.home_id === homeId &&
+      i.date >= windowStart &&
+      i.date <= windowEnd &&
+      !!i.time,
+  );
+  if (withTime.length < NIGHT_INCIDENT_MIN) return [];
+  const night = withTime.filter((i) => {
     const hour = parseInt(i.time.split(":")[0] ?? "12", 10);
     return hour >= 21 || hour < 6;
   });
   if (
     night.length < NIGHT_INCIDENT_MIN ||
-    night.length / incidents.length < NIGHT_PROPORTION
+    night.length / withTime.length < NIGHT_PROPORTION
   ) {
     return [];
   }
@@ -234,8 +252,8 @@ function detectNightTimeCluster(
     {
       pattern_type: "night_time_cluster",
       child_id: null,
-      title: `${night.length} of ${incidents.length} incidents at night`,
-      description: `${Math.round((night.length / incidents.length) * 100)}% of incidents in the current window happened between 9pm and 6am. Review night staffing, sleep support and bedtime routines.`,
+      title: `${night.length} of ${withTime.length} incidents at night`,
+      description: `${Math.round((night.length / withTime.length) * 100)}% of incidents in the current window happened between 9pm and 6am. Review night staffing, sleep support and bedtime routines.`,
       severity: "medium",
       evidence_refs: night.slice(0, 5).map((i) => ({
         source_table: "incidents",
@@ -255,18 +273,17 @@ function detectOversightGap(
   homeId: string,
   windowStart: string,
   windowEnd: string,
+  incidents: IncidentList,
 ): DetectedPattern[] {
-  const overdue = db.incidents
-    .findAll()
-    .filter(
-      (i) =>
-        i.home_id === homeId &&
-        i.requires_oversight &&
-        !i.oversight_by &&
-        i.date >= windowStart &&
-        i.date <= windowEnd &&
-        daysBetween(i.date, isoDate(new Date())) >= OVERSIGHT_GAP_DAYS,
-    );
+  const overdue = incidents.filter(
+    (i) =>
+      i.home_id === homeId &&
+      i.requires_oversight &&
+      !i.oversight_by &&
+      i.date >= windowStart &&
+      i.date <= windowEnd &&
+      daysBetween(i.date, isoDate(new Date())) >= OVERSIGHT_GAP_DAYS,
+  );
   if (overdue.length === 0) return [];
   return [
     {
@@ -334,10 +351,53 @@ function recommendedAction(p: DetectedPattern): string {
   }
 }
 
-export function runSafeguardingScan(
+// ── Persistence sink (dual-mode) ──────────────────────────────────────────────
+// The scan's detection logic is identical on both tenants; only where the
+// patterns/warnings are stored differs. A live tenant persists to Supabase (so
+// the Early Warnings page and the acknowledge/dismiss workflow survive a
+// restart); otherwise the in-memory store is used. Both paths share the same
+// find-open → patch-or-create merge, so repeated scans never duplicate.
+interface ScanSink {
+  findOpenPatterns(homeId: string): Promise<CaraSafeguardingPattern[]>;
+  createPattern(
+    data: Omit<CaraSafeguardingPattern, "id">,
+  ): Promise<CaraSafeguardingPattern>;
+  patchPattern(
+    id: string,
+    patch: Partial<CaraSafeguardingPattern>,
+  ): Promise<CaraSafeguardingPattern | null>;
+  findActiveWarnings(homeId: string): Promise<CaraEarlyWarning[]>;
+  createWarning(
+    data: Omit<CaraEarlyWarning, "id" | "created_at">,
+  ): Promise<CaraEarlyWarning>;
+}
+
+const demoSink: ScanSink = {
+  findOpenPatterns: (homeId) =>
+    Promise.resolve(db.caraSafeguardingPatterns.findOpen(homeId)),
+  createPattern: (data) =>
+    Promise.resolve(db.caraSafeguardingPatterns.create(data)),
+  patchPattern: (id, patch) =>
+    Promise.resolve(db.caraSafeguardingPatterns.patch(id, patch)),
+  findActiveWarnings: (homeId) =>
+    Promise.resolve(db.caraEarlyWarnings.findActive(homeId)),
+  createWarning: (data) => Promise.resolve(db.caraEarlyWarnings.create(data)),
+};
+
+function liveSink(sb: SB): ScanSink {
+  return {
+    findOpenPatterns: (homeId) => findOpenPatternsLive(sb, homeId),
+    createPattern: (data) => createPatternLive(sb, data),
+    patchPattern: (id, patch) => patchPatternLive(sb, id, patch),
+    findActiveWarnings: (homeId) => findActiveWarningsLive(sb, homeId),
+    createWarning: (data) => createWarningLive(sb, data),
+  };
+}
+
+export async function runSafeguardingScan(
   homeId: string,
   options: SafeguardingScanOptions = {},
-): SafeguardingScanResult {
+): Promise<SafeguardingScanResult> {
   const lookback = options.lookbackDays ?? DEFAULT_LOOKBACK_DAYS;
   const asOf = options.asOf ? new Date(options.asOf) : new Date();
   const windowEnd = isoDate(asOf);
@@ -345,28 +405,51 @@ export function runSafeguardingScan(
   start.setDate(start.getDate() - lookback);
   const windowStart = isoDate(start);
 
+  // Inputs come through the DAL: real Supabase records on a live tenant, the
+  // in-memory store otherwise. Fetch once; the detectors are pure over the arrays.
+  const [incidents, missingEpisodes, restraints, youngPeople] =
+    await Promise.all([
+      dal.incidents.findAll(),
+      dal.missingEpisodes.findAll(),
+      dal.restraints.findAll(),
+      dal.youngPeople.findAll(),
+    ]);
+
   const detected: DetectedPattern[] = [
-    ...detectRepeatMissing(homeId, windowStart, windowEnd),
-    ...detectRepeatRestraint(homeId, windowStart, windowEnd),
-    ...detectEscalatingSeverity(homeId, windowStart, windowEnd),
-    ...detectNightTimeCluster(homeId, windowStart, windowEnd),
-    ...detectOversightGap(homeId, windowStart, windowEnd),
+    ...detectRepeatMissing(homeId, windowStart, windowEnd, missingEpisodes),
+    ...detectRepeatRestraint(
+      homeId,
+      windowStart,
+      windowEnd,
+      restraints,
+      youngPeople,
+    ),
+    ...detectEscalatingSeverity(homeId, windowStart, windowEnd, incidents),
+    ...detectNightTimeCluster(homeId, windowStart, windowEnd, incidents),
+    ...detectOversightGap(homeId, windowStart, windowEnd, incidents),
   ];
+
+  const sb = createServerClient();
+  const sink: ScanSink = sb ? liveSink(sb) : demoSink;
 
   const persistedPatterns: CaraSafeguardingPattern[] = [];
   const persistedWarnings: CaraEarlyWarning[] = [];
   const detectedAt = new Date().toISOString();
 
+  // Snapshot current open patterns / active warnings once. Each detected pattern
+  // has a unique (type, child), so a create within the loop never affects a later
+  // iteration's match.
+  const openPatterns = await sink.findOpenPatterns(homeId);
+  const activeWarnings = await sink.findActiveWarnings(homeId);
+
   for (const p of detected) {
-    const existing = db.caraSafeguardingPatterns
-      .findOpen(homeId)
-      .find(
-        (e) => e.pattern_type === p.pattern_type && e.child_id === p.child_id,
-      );
+    const existing = openPatterns.find(
+      (e) => e.pattern_type === p.pattern_type && e.child_id === p.child_id,
+    );
 
     let pattern: CaraSafeguardingPattern;
     if (existing) {
-      const updated = db.caraSafeguardingPatterns.patch(existing.id, {
+      const updated = await sink.patchPattern(existing.id, {
         title: p.title,
         description: p.description,
         severity: p.severity,
@@ -377,7 +460,7 @@ export function runSafeguardingScan(
       });
       pattern = updated ?? existing;
     } else {
-      pattern = db.caraSafeguardingPatterns.create({
+      pattern = await sink.createPattern({
         home_id: homeId,
         child_id: p.child_id,
         pattern_type: p.pattern_type,
@@ -399,14 +482,11 @@ export function runSafeguardingScan(
     persistedPatterns.push(pattern);
 
     if (severityToWarning(p.severity)) {
-      const existingWarning = db.caraEarlyWarnings
-        .findActive(homeId)
-        .find(
-          (w) =>
-            w.warning_type === p.pattern_type && w.child_id === p.child_id,
-        );
+      const existingWarning = activeWarnings.find(
+        (w) => w.warning_type === p.pattern_type && w.child_id === p.child_id,
+      );
       if (!existingWarning) {
-        const w = db.caraEarlyWarnings.create({
+        const w = await sink.createWarning({
           home_id: homeId,
           child_id: p.child_id,
           source_pattern_id: pattern.id,
@@ -432,27 +512,19 @@ export function runSafeguardingScan(
 
   void options.detectedBy; // currently audited via route layer
 
-  const inspectedIncidents = db.incidents
-    .findAll()
-    .filter(
-      (i) =>
-        i.home_id === homeId && i.date >= windowStart && i.date <= windowEnd,
-    ).length;
-  const inspectedMissing = db.missingEpisodes
-    .findAll()
-    .filter(
-      (m) =>
-        m.home_id === homeId &&
-        m.date_missing >= windowStart &&
-        m.date_missing <= windowEnd,
-    ).length;
+  const inspectedIncidents = incidents.filter(
+    (i) => i.home_id === homeId && i.date >= windowStart && i.date <= windowEnd,
+  ).length;
+  const inspectedMissing = missingEpisodes.filter(
+    (m) =>
+      m.home_id === homeId &&
+      m.date_missing >= windowStart &&
+      m.date_missing <= windowEnd,
+  ).length;
   const childIdsInHome = new Set(
-    db.youngPeople
-      .findAll()
-      .filter((yp) => yp.home_id === homeId)
-      .map((yp) => yp.id),
+    youngPeople.filter((yp) => yp.home_id === homeId).map((yp) => yp.id),
   );
-  const inspectedRestraints = db.restraints.findAll().filter((r) => {
+  const inspectedRestraints = restraints.filter((r) => {
     if (!childIdsInHome.has(r.child_id)) return false;
     const d = (r.date ?? "").slice(0, 10);
     return d >= windowStart && d <= windowEnd;
@@ -469,6 +541,64 @@ export function runSafeguardingScan(
       window_end: windowEnd,
     },
   };
+}
+
+// ── Read / update helpers (dual-mode) ─────────────────────────────────────────
+// The API routes call these instead of touching the store directly, so the live
+// tenant reads and updates the Supabase tables while the demo tenant stays in
+// memory. The empty-home_id guard mirrors the suggested-records fix: an empty id
+// must never reach the uuid filter (it throws → 503); both paths yield empty.
+
+export async function listSafeguardingPatterns(
+  homeId: string,
+): Promise<CaraSafeguardingPattern[]> {
+  if (!homeId) return [];
+  const sb = createServerClient();
+  if (sb) return loadPatternsLive(sb, homeId);
+  return db.caraSafeguardingPatterns.findAll(homeId);
+}
+
+export async function findSafeguardingPatternById(
+  id: string,
+): Promise<CaraSafeguardingPattern | null> {
+  const sb = createServerClient();
+  if (sb) return findPatternByIdLive(sb, id);
+  return db.caraSafeguardingPatterns.findById(id) ?? null;
+}
+
+export async function patchSafeguardingPatternStatus(
+  id: string,
+  patch: Partial<CaraSafeguardingPattern>,
+): Promise<CaraSafeguardingPattern | null> {
+  const sb = createServerClient();
+  if (sb) return patchPatternLive(sb, id, patch);
+  return db.caraSafeguardingPatterns.patch(id, patch);
+}
+
+export async function listEarlyWarnings(
+  homeId: string,
+): Promise<CaraEarlyWarning[]> {
+  if (!homeId) return [];
+  const sb = createServerClient();
+  if (sb) return loadWarningsLive(sb, homeId);
+  return db.caraEarlyWarnings.findAll(homeId);
+}
+
+export async function findEarlyWarningById(
+  id: string,
+): Promise<CaraEarlyWarning | null> {
+  const sb = createServerClient();
+  if (sb) return findWarningByIdLive(sb, id);
+  return db.caraEarlyWarnings.findById(id) ?? null;
+}
+
+export async function patchEarlyWarningStatus(
+  id: string,
+  patch: Partial<CaraEarlyWarning>,
+): Promise<CaraEarlyWarning | null> {
+  const sb = createServerClient();
+  if (sb) return patchWarningLive(sb, id, patch);
+  return db.caraEarlyWarnings.patch(id, patch);
 }
 
 export function _internal_daysAgoIso(days: number): string {

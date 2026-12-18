@@ -8,8 +8,12 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
-import { runSafeguardingScan } from "@/lib/cara/cara-safeguarding-patterns";
+import {
+  runSafeguardingScan,
+  listSafeguardingPatterns,
+  findSafeguardingPatternById,
+  patchSafeguardingPatternStatus,
+} from "@/lib/cara/cara-safeguarding-patterns";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import type { CaraSafeguardingPattern } from "@/types/cara-studio";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -30,7 +34,7 @@ export async function GET(req: NextRequest) {
   const severity = searchParams.get("severity");
   const childId = searchParams.get("child_id");
 
-  let items: CaraSafeguardingPattern[] = db.caraSafeguardingPatterns.findAll(homeId);
+  let items: CaraSafeguardingPattern[] = await listSafeguardingPatterns(homeId);
   if (status) items = items.filter((p) => p.status === status);
   if (severity) items = items.filter((p) => p.severity === severity);
   if (childId) items = items.filter((p) => p.child_id === childId);
@@ -75,7 +79,7 @@ export async function POST(req: NextRequest) {
   });
   if (!guard.ok) return guard.response;
 
-  const result = runSafeguardingScan(homeId, {
+  const result = await runSafeguardingScan(homeId, {
     lookbackDays,
     asOf,
     detectedBy: guard.actor.userId,
@@ -103,7 +107,7 @@ export async function PATCH(req: NextRequest) {
   if (!ALLOWED.includes(status as (typeof ALLOWED)[number])) {
     return NextResponse.json({ error: "Invalid status" }, { status: 400 });
   }
-  const existing = db.caraSafeguardingPatterns.findById(id);
+  const existing = await findSafeguardingPatternById(id);
   if (!existing) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -116,7 +120,7 @@ export async function PATCH(req: NextRequest) {
   });
   if (!guard.ok) return guard.response;
 
-  const updated = db.caraSafeguardingPatterns.patch(id, {
+  const updated = await patchSafeguardingPatternStatus(id, {
     status: status as CaraSafeguardingPattern["status"],
     acknowledged_by:
       status === "acknowledged" || status === "actioned"
