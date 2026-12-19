@@ -12,6 +12,7 @@ import {
   DE_ESCALATION_STRATEGIES,
   BODY_LOCATIONS,
 } from "@/lib/services/restraint-service";
+import { runPostSaveIntelligence } from "@/lib/cara/post-save-intelligence";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -108,6 +109,30 @@ export async function POST(request: NextRequest) {
         created_by: body.createdBy,
       });
       if (!result.ok) return NextResponse.json({ error: result.error }, { status: 500 });
+
+      // Re-run the structured safeguarding scan so a repeat-restraint pattern and
+      // early warning refresh immediately, rather than only when a manager opens
+      // the Early Warnings page. cs_restraint_records is the table dal.restraints
+      // (and therefore the scan) reads, so this record is visible to the rescan.
+      // Fire-and-forget: a scan failure must never fail the staff member's save.
+      const saved = result.data;
+      if (saved) {
+        runPostSaveIntelligence({
+          homeId: saved.home_id ?? homeId,
+          childId: saved.child_id ?? null,
+          sourceTable: "cs_restraint_records",
+          sourceId: saved.id,
+          title: `Physical intervention — ${saved.restraint_type ?? "restraint"}`,
+          summary:
+            saved.behaviour_description ||
+            saved.outcome ||
+            "Physical intervention recorded.",
+          eventType: "restraint",
+          createdBy: saved.created_by ?? "system",
+          eventDate: saved.incident_date,
+        }).catch(() => {});
+      }
+
       return NextResponse.json({ ok: true, data: result.data }, { status: 201 });
     }
 

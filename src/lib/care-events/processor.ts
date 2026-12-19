@@ -93,8 +93,12 @@ function mirrorChronology(d: Parameters<typeof db.chronology.create>[0]) {
 }
 function mirrorMissingEpisode(d: Parameters<typeof db.missingEpisodes.create>[0]) {
   const e = db.missingEpisodes.create(d);
-  void persistMissingEpisode(e);
-  return e;
+  // Return the write-through promise so the caller can chain work that must run
+  // only AFTER the live missing_episodes row exists — e.g. the safeguarding
+  // rescan, which reads that table through dal.missingEpisodes. In demo the
+  // promise resolves immediately (no Supabase); the in-memory row already exists.
+  const persisted = persistMissingEpisode(e);
+  return { episode: e, persisted };
 }
 function mirrorNotification(d: Parameters<typeof db.notifications.create>[0]) {
   const e = db.notifications.create(d);
@@ -603,7 +607,7 @@ function processMissingEpisode(event: CareEvent, route: CareEventRoute): void {
     return;
   }
 
-  const episode = mirrorMissingEpisode({
+  const { episode, persisted } = mirrorMissingEpisode({
     child_id: event.child_id ?? "",
     home_id: HOME_ID,
     date_missing: event.event_date,
@@ -650,6 +654,19 @@ function processMissingEpisode(event: CareEvent, route: CareEventRoute): void {
     linked_record_table: "missingEpisodes",
     processing_notes: `Missing episode record created: ${episode.reference}`,
   });
+
+  // Refresh the structured safeguarding scan so a repeat-missing pattern and its
+  // early warning update immediately, instead of only when a manager next opens
+  // the Early Warnings page. Chained to `persisted` because the live
+  // missing_episodes write-through is fire-and-forget — running the scan now
+  // would race the INSERT and miss the episode that triggered it. The scan reads
+  // this table via dal.missingEpisodes. Dynamic import avoids a static
+  // processor→scan import cycle; best-effort — a scan failure must never fail
+  // care-event routing or the staff member's save.
+  void persisted
+    .then(() => import("@/lib/cara/cara-safeguarding-patterns"))
+    .then((m) => m.runSafeguardingScan(HOME_ID))
+    .catch(() => {});
 }
 
 // ── Physical Intervention / Restraint ─────────────────────────────────────────
