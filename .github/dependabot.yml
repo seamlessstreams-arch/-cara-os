@@ -38,6 +38,16 @@ updates:
       - dependency-name: "eslint"
         update-types: ["version-update:semver-major"]
 
+      # eslint-config-next 16.5.x narrowed its TypeScript peer to
+      # ">=4.8.4 <6.1.0", which excludes this repo's typescript@^7 (TS 7). Under
+      # strict `npm ci` that is an unresolvable ERESOLVE, so the bump fails every
+      # CI job at the install step before anything compiles — closed PR #1418
+      # (16.4.5 -> 16.5.1) is the instance. Hold the 16.5 series until a release
+      # re-widens the peer to allow TS 7; extend the range if a later minor keeps
+      # the cap. main stays green on 16.4.5.
+      - dependency-name: "eslint-config-next"
+        versions: ["16.5.x"]
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
