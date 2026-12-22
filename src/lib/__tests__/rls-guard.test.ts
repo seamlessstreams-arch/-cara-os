@@ -182,3 +182,101 @@ describe("RLS guard — tables and the escape hatch", () => {
     expect(r.out).toContain("20260918120000_hatch.sql — dynamic DDL reviewed by hand");
   });
 });
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Rules 3–4 (added 2026-12-22). Each fires on nothing in the repo today, so these
+// are the only proof they are not vacuous: a can-fail case and the shapes that
+// must still pass.
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("RLS guard — rule 3: a broad-audience policy must be tenant-scoped", () => {
+  it("flags TO authenticated with a non-true predicate that names no scope", () => {
+    const r = run({
+      "20261201120000_unscoped.sql":
+        TABLE + `create policy "p" on t for select to authenticated using (status = 'active');\n`,
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("no tenant or user scope");
+    expect(r.out).toContain("TO authenticated");
+  });
+
+  it("flags a no-TO (PUBLIC) policy with an unscoped predicate", () => {
+    const r = run({
+      "20261201120000_public.sql": TABLE + `create policy "p" on t for select using (archived = false);\n`,
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("PUBLIC (includes anon)");
+  });
+
+  it("passes a predicate scoped by get_my_home_id()", () => {
+    const r = run({
+      "20261201120000_home.sql":
+        TABLE + `create policy "p" on t for select to authenticated using (home_id = get_my_home_id());\n`,
+    });
+    expect(r.code).toBe(0);
+  });
+
+  it("passes a predicate scoped by auth.uid()", () => {
+    const r = run({
+      "20261201120000_uid.sql":
+        TABLE + `create policy "p" on t for select to authenticated using (owner_id = auth.uid());\n`,
+    });
+    expect(r.code).toBe(0);
+  });
+
+  it("passes a predicate scoped by a subquery", () => {
+    const r = run({
+      "20261201120000_sub.sql":
+        TABLE +
+        `create policy "p" on t for select to authenticated using (exists (select 1 from staff s where s.home_id = t.home_id));\n`,
+    });
+    expect(r.code).toBe(0);
+  });
+
+  it("leaves a specific privileged role alone — it is not a broad audience", () => {
+    const r = run({
+      "20261201120000_role.sql":
+        TABLE + `create policy "p" on t for select to reporting_role using (department = 'x');\n`,
+    });
+    expect(r.code).toBe(0);
+  });
+
+  it("clears an unscoped policy that a later migration drops", () => {
+    const r = run({
+      "20261201120000_unscoped.sql":
+        TABLE + `create policy "p" on t for select to authenticated using (status = 'active');\n`,
+      "20261202120000_fix.sql": `drop policy if exists "p" on t;\n`,
+    });
+    expect(r.code).toBe(0);
+  });
+});
+
+describe("RLS guard — rule 4: views must not bypass RLS", () => {
+  it("flags a view created without security_invoker", () => {
+    const r = run({ "20261201120000_view.sql": `create view v1 as select * from t;\n` });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("security_invoker");
+    expect(r.out).toContain(`view "v1"`);
+  });
+
+  it("passes a view created with (security_invoker = true)", () => {
+    const r = run({
+      "20261201120000_view.sql": `create view v1 with (security_invoker = true) as select 1 as n;\n`,
+    });
+    expect(r.code).toBe(0);
+  });
+
+  it("clears a view dropped by a later migration", () => {
+    const r = run({
+      "20261201120000_view.sql": `create view v1 as select 1 as n;\n`,
+      "20261202120000_drop.sql": `drop view if exists v1;\n`,
+    });
+    expect(r.code).toBe(0);
+  });
+
+  it("flags a materialized view in public — it cannot honour security_invoker", () => {
+    const r = run({ "20261201120000_mv.sql": `create materialized view mv1 as select 1 as n;\n` });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("materialized view");
+  });
+});
