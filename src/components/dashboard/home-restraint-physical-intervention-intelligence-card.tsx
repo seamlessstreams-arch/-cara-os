@@ -62,7 +62,7 @@ export function HomeRestraintPhysicalInterventionIntelligenceCard() {
             <HandMetal className={cn("h-4 w-4", isAlert ? "text-[--cs-risk]" : "text-rose-600")} />
             <span className="text-slate-900 font-bold">Physical Intervention</span>
             <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full border", ratingStyle.bg, ratingStyle.text, ratingStyle.border)}>{ratingStyle.label}</span>
-            {d.restraint_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{d.restraint_score}%</span>}
+            {d.restraint_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.restraint_score)}</span>}
           </CardTitle>
         </div>
         <p className="text-xs text-muted-foreground mt-1">{d.headline}</p>

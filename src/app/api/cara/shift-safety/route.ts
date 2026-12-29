@@ -6,11 +6,12 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor, tenantHomeId } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { checkShiftSafety, type ShiftContext } from "@/lib/cara/shift-safety";
 
 import { londonHour } from "@/lib/utils";
+import { isLiveTenant } from "@/lib/db/live-mode";
 // ── Demo context ────────────────────────────────────────────────────────────
 
 function getDemoContext(): ShiftContext {
@@ -90,9 +91,12 @@ function getDemoContext(): ShiftContext {
 
 export async function GET(req: NextRequest) {
   try {
-    const homeId = req.nextUrl.searchParams.get("homeId") ?? tenantHomeId();
+    const homeId = homeFor(req.nextUrl.searchParams.get("homeId"));
 
-    // For now, always use demo context (live version would pull from rota + child records)
+    // There is only a demo shift to check so far. A real home gets no answer
+    // rather than invented children, medicines and staffing.
+    if (isLiveTenant()) return NextResponse.json({ ok: true, data: null, live_no_data: true });
+
     const ctx = getDemoContext();
     ctx.homeId = homeId;
 

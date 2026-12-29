@@ -13,7 +13,8 @@ export interface FireDrillRecordInput {
   id: string;
   drill_type: string; // "fire_drill"|"evacuation"|"lockdown"|"bomb_threat"|"flood"|"equipment_check"
   result: string; // "satisfactory"|"issues_identified"|"failed"|"not_completed"
-  all_present: boolean;
+  /** null when nobody has said. */
+  all_present: boolean | null;
   children_present_count: number;
   staff_present_count: number;
   evacuation_time_seconds: number | null;
@@ -108,8 +109,8 @@ export function computeFireDrillPreparedness(
   const satisfactory = drills.filter(d => d.result === "satisfactory").length;
   const satisfactoryRate = rate(satisfactory, total);
 
-  const allPresent = drills.filter(d => d.all_present).length;
-  const allPresentRate = rate(allPresent, total);
+  const attendanceKnown = drills.filter(d => d.all_present !== null);
+  const allPresentRate = rate(attendanceKnown.filter(d => d.all_present).length, attendanceKnown.length);
 
   const withEvacTime = drills.filter(d => d.evacuation_time_seconds !== null && d.evacuation_time_seconds > 0);
   const avgEvacTime = withEvacTime.length > 0

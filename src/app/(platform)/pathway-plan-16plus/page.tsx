@@ -38,6 +38,7 @@ function useHomeName(fallback = "This home"): string {
 }
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -279,9 +280,8 @@ export default function PathwayPlan16PlusPage() {
           <div>
             <p className="font-semibold text-blue-900">Continuity-of-care record</p>
             <p className="text-sm text-blue-800 mt-0.5">
-              This page tracks former {homeName} residents now in pathway services. All currently
-              resident young people (Alex, Jordan, Casey) are below 16 and remain on Care Plans
-              (not yet Pathway Plans). Records below relate to former residents under continuing
+              This page tracks former {homeName} residents now in pathway services. {!isLiveTenant() && "All currently resident young people (Alex, Jordan, Casey) are below 16 and remain on Care Plans (not yet Pathway Plans). "}
+              Records below relate to former residents under continuing
               Staying Close arrangements — anonymised where appropriate.
             </p>
           </div>
@@ -504,11 +504,11 @@ export default function PathwayPlan16PlusPage() {
                         <CheckCircle2 className="h-3 w-3" />
                         Plan Version: <strong>{r.plan_version}</strong>
                       </span>
-                      <span className="flex items-center gap-1">
+                      {!isLiveTenant() && <span className="flex items-center gap-1">
                         Maintained by {homeName} continuity record (RM:{" "}
                         <strong>{getStaffName(currentUserId())}</strong>, Senior:{" "}
                         <strong>{getStaffName(SENIOR_ON_RECORD)}</strong>)
-                      </span>
+                      </span>}
                     </div>
                   </CardContent>
                 )}

@@ -119,7 +119,7 @@ export default function OpticiansRecordsPage() {
           <p className="text-xs text-muted-foreground">Active Records</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allRegistered ? "100%" : `${data.filter((r) => r.status === "active_nhs" || r.status === "active_private").length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allRegistered ? "100%" : `${data.filter((r) => r.status === "active_nhs" || r.status === "active_private").length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Registered</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

@@ -346,9 +346,9 @@ export default function EhcpTrackerPage() {
                           No EHCP — SEN Support only
                         </p>
                         <p className="text-xs text-[var(--cs-text-secondary)]">
-                          {getYPName(r.child_id)} does not currently have an EHCP. Educational
-                          needs are met through the school&apos;s graduated SEN Support approach
-                          (assess-plan-do-review). An EHCP needs assessment can be requested by
+                          {getYPName(r.child_id)} does not currently have an EHCP. Without one,
+                          a school supports a pupil through SEN Support
+                          (assess, plan, do, review). An EHCP needs assessment can be requested by
                           the young person, parent, or carer at any time if needs escalate or
                           progress is not made via SEN Support.
                         </p>

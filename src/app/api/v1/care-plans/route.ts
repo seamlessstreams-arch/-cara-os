@@ -1,13 +1,15 @@
-import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import { todayStr } from "@/lib/utils";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 
 export async function GET(req: NextRequest) {
-  const homeId  = req.nextUrl.searchParams.get("home_id") ?? tenantHomeId();
+  const homeId  = homeFor(req.nextUrl.searchParams.get("home_id"));
   const childId = req.nextUrl.searchParams.get("child_id");
 
   const identity = await getRequestIdentity(req);
@@ -16,12 +18,12 @@ export async function GET(req: NextRequest) {
   if (denied) return denied;
 
   if (childId) {
-    const plan = intelligenceDb.carePlans.findByChild(childId);
+    const plan = await intelligenceDal.carePlans.findByChild(childId);
     if (!plan) return NextResponse.json({ data: null });
     return NextResponse.json({ data: plan });
   }
 
-  const plans = intelligenceDb.carePlans.findAll(homeId);
+  const plans = await intelligenceDal.carePlans.findAll(homeId);
 
   // Headline counts must reflect LIVE plans only. An archived plan (child
   // discharged, or a superseded version) keeps its old next_lac_review date —
@@ -45,8 +47,8 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
+export const POST = saving("This care plan", async (req: NextRequest) => {
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
 
@@ -56,8 +58,8 @@ export async function POST(req: NextRequest) {
   // reject an unresolved session rather than attribute it to a seed default.
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
-  const record = intelligenceDb.carePlans.create({
-    home_id:                   body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.carePlans.create({
+    home_id:                   homeFor(body.home_id),
     child_id:                  body.child_id ?? "",
     version:                   body.version ?? 1,
     status:                    "active",
@@ -77,5 +79,6 @@ export async function POST(req: NextRequest) {
     cara_overview:             null,
     created_by:                identity.userId,
   });
+  auditFromRequest(req, { entityType: "care_plan", entityId: record.id, action: "create", performedBy: identity.userId, after: { ...record } });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

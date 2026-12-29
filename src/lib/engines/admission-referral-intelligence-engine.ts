@@ -22,7 +22,7 @@ export type ReferralStatus = "new" | "under_assessment" | "impact_assessment" | 
 export interface ReferralInput {
   id: string;
   child_name: string;
-  age: number;
+  age: number | null;
   gender: string;
   referral_date: string;
   referral_source: ReferralSource;
@@ -65,7 +65,7 @@ export interface PipelineOverview {
 export interface ReferralProfile {
   id: string;
   child_name: string;
-  age: number;
+  age: number | null;
   gender: string;
   status: ReferralStatus;
   source: ReferralSource;
@@ -255,7 +255,7 @@ export function computeAdmissionReferralIntelligence(
   for (const r of emergencyWithoutIA) {
     alerts.push({
       severity: "critical",
-      message: `Emergency referral for ${r.child_name} (age ${r.age}) — impact assessment not yet complete. Reg 12 requires assessment before admission.`,
+      message: `Emergency referral for ${r.child_name} (${r.age === null ? "age not recorded" : `age ${r.age}`}) — impact assessment not yet complete. Reg 12 requires assessment before admission.`,
     });
   }
 

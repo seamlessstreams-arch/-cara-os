@@ -114,7 +114,7 @@ export default function ChildClothingShoppingTripsPage() {
           <p className="text-xs text-muted-foreground">Recent Trips</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildChose ? "100%" : `${data.filter((s) => s.child_chose_all_items).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allChildChose ? "100%" : `${data.filter((s) => s.child_chose_all_items).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Child-Chosen</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

@@ -108,7 +108,7 @@ export function HomeRecordingQualityIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.recording_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.recording_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.recording_score)}</span>
             )}
           </CardTitle>
         </div>

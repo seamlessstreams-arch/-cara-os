@@ -8,7 +8,7 @@
 import React, { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -52,8 +52,11 @@ import { careToast } from "@/lib/toast";
 import { api } from "@/hooks/use-api";
 import type {
   CareEventRoute, CareEventAuditLog, RouteStatus, CareEventJob, JobStatus,
-  CareEvent, VerifyCareEventPayload, ReturnCareEventPayload, AmendCareEventPayload,
+  CareEvent, VerifyCareEventPayload, ReturnCareEventPayload, AmendCareEventPayload, Reg40Decision,
 } from "@/types/care-events";
+import { AWAITING_MANAGER, REG40_DECISION_LABELS, ROUTE_TYPE_LABEL } from "@/types/care-events";
+import { canRetryRouting } from "@/lib/care-events/routing-engine";
+import { CareEventDialog } from "@/components/care-events/care-event-dialog";
 
 import { EmptyState } from "@/components/ui/empty-state";
 // ── Inlined from former hook wrapper: use-care-events (8 of 12 exports) ────
@@ -73,7 +76,11 @@ interface CareEventDetailResponse {
     routing_preview: string[];
     staff_name: string | null;
     child_name: string | null;
+    submitted_by_name: string | null;
     verified_by_name: string | null;
+    reviewed_by_name: string | null;
+    returned_by_name: string | null;
+    amended_by_name: string | null;
     version_history: CareEventVersionHistoryItem[];
   };
 }
@@ -109,19 +116,24 @@ function useCareEvent(id: string | null) {
   });
 }
 
+/** Refresh this page as well as the lists that show the event. */
+function refreshCareEvent(qc: QueryClient) {
+  for (const key of ["care-event", "care-event-audit", "care-events", "dashboard", "reg45-evidence", "annex-a-evidence"]) {
+    void qc.invalidateQueries({ queryKey: [key] });
+  }
+}
+
 function useVerifyCareEvent() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...payload }: { id: string } & VerifyCareEventPayload) =>
-      api.patch<{ data: CareEvent }>(`/care-events/${id}`, { action: "verify", ...payload }),
-    onSuccess: () => {
-      toast.success("Record verified and evidence approved.");
-      qc.invalidateQueries({ queryKey: ["care-events"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-      qc.invalidateQueries({ queryKey: ["reg45-evidence"] });
-      qc.invalidateQueries({ queryKey: ["annex-a-evidence"] });
+      api.patch<{ data: CareEvent; not_updated: string[] }>(`/care-events/${id}`, { action: "verify", ...payload }),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("Your sign-off", not_updated);
+      else toast.success("Record verified and evidence approved.");
+      refreshCareEvent(qc);
     },
-    onError: () => careToast.actionFailed("Verify care event"),
+    onError: (err) => careToast.actionFailed("Verify care event", err),
   });
 }
 
@@ -129,13 +141,13 @@ function useReturnCareEvent() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...payload }: { id: string } & ReturnCareEventPayload) =>
-      api.patch<{ data: CareEvent }>(`/care-events/${id}`, { action: "return", ...payload }),
-    onSuccess: () => {
-      toast.info("Record returned to staff for correction.");
-      qc.invalidateQueries({ queryKey: ["care-events"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      api.patch<{ data: CareEvent; not_updated: string[] }>(`/care-events/${id}`, { action: "return", ...payload }),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("Your decision to return it", not_updated);
+      else toast.info("Record returned to staff for correction.");
+      refreshCareEvent(qc);
     },
-    onError: () => careToast.actionFailed("Return care event"),
+    onError: (err) => careToast.actionFailed("Return care event", err),
   });
 }
 
@@ -148,10 +160,10 @@ function useAmendCareEvent() {
         ...payload,
       }),
     onSuccess: () => {
-      toast.success("New version created. Amendment requires manager review.");
-      qc.invalidateQueries({ queryKey: ["care-events"] });
+      toast.success("Draft created. Make your changes, then submit it for the manager to review.");
+      refreshCareEvent(qc);
     },
-    onError: () => careToast.actionFailed("Amend care event"),
+    onError: (err) => careToast.actionFailed("Amend care event", err),
   });
 }
 
@@ -162,9 +174,9 @@ function useLockCareEvent() {
       api.patch<{ data: CareEvent }>(`/care-events/${id}`, { action: "lock" }),
     onSuccess: () => {
       toast.success("Record locked.");
-      qc.invalidateQueries({ queryKey: ["care-events"] });
+      refreshCareEvent(qc);
     },
-    onError: () => careToast.actionFailed("Lock care event"),
+    onError: (err) => careToast.actionFailed("Lock care event", err),
   });
 }
 
@@ -177,15 +189,11 @@ function useRetryCareEventRouting() {
       }),
     onSuccess: (response) => {
       const { result } = response;
-      if (result?.routes_failed === 0) {
-        toast.success("Routing completed successfully.");
-      } else {
-        toast.warning(`Routing partially failed: ${result?.routes_failed} route(s) still failing.`);
-      }
-      qc.invalidateQueries({ queryKey: ["care-events"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      if (result.routes_failed === 0) toast.success(result.routing_summary_text);
+      else toast.warning(result.routing_summary_text);
+      refreshCareEvent(qc);
     },
-    onError: () => careToast.actionFailed("Retry routing"),
+    onError: (err) => careToast.actionFailed("Retry routing", err),
   });
 }
 
@@ -246,7 +254,7 @@ function useRunCareEventJobs() {
       qc.invalidateQueries({ queryKey: ["reg45"] });
       qc.invalidateQueries({ queryKey: ["annex-a"] });
     },
-    onError: () => careToast.actionFailed("Run background jobs"),
+    onError: (err) => careToast.actionFailed("Run background jobs", err),
   });
 }
 
@@ -285,33 +293,9 @@ const ROUTE_STATUS_CLR: Record<RouteStatus, string> = {
   retry_required: "bg-amber-100 text-amber-700",
 };
 
-const ROUTE_LABELS: Record<string, string> = {
-  daily_log: "Daily running log",
-  child_daily_summary: "Child daily summary",
-  incident: "Incident record",
-  missing_episode: "Missing episode record",
-  physical_intervention: "Physical intervention record",
-  health_record: "Health record",
-  medication_record: "Medication record",
-  education_record: "Education record",
-  family_contact_record: "Family contact record",
-  professional_contact_record: "Professional contact record",
-  complaint_record: "Complaint record",
-  safeguarding_record: "Safeguarding record",
-  risk_assessment_task: "Risk assessment review task",
-  behaviour_plan_task: "Behaviour plan review task",
-  followup_task: "Follow-up task",
-  management_oversight: "Management oversight queue",
-  reg40_triage: "Regulation 40 triage queue",
-  reg44_evidence: "Regulation 44 evidence",
-  reg45_evidence: "Regulation 45 evidence bank",
-  annex_a_evidence: "Annex A evidence bank",
-  filing_cabinet: "Filing cabinet",
-  saved_time: "Saved-time tracker",
-};
-
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   care_event_created: "Event created",
+  care_event_edited: "Draft edited",
   care_event_submitted: "Event submitted",
   care_event_routed: "Routing completed",
   care_event_route_failed: "Route failed",
@@ -322,10 +306,15 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   care_event_locked: "Event locked",
   evidence_prompt_completed: "Evidence prompt completed",
   manager_review_completed: "Manager review completed",
+  reg40_triage_decided: "Regulation 40 decision recorded",
   reg45_evidence_suggested: "Reg 45 evidence suggested",
   reg45_evidence_accepted: "Reg 45 evidence accepted",
   reg45_evidence_rejected: "Reg 45 evidence rejected",
+  reg45_evidence_deferred: "Reg 45 evidence deferred",
   annex_a_evidence_suggested: "Annex A evidence suggested",
+  annex_a_evidence_accepted: "Annex A evidence accepted",
+  annex_a_evidence_rejected: "Annex A evidence rejected",
+  annex_a_evidence_deferred: "Annex A evidence deferred",
   annex_a_snapshot_generated: "Annex A snapshot generated",
   export_generated: "Export generated",
   permission_denied: "Permission denied",
@@ -333,6 +322,32 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
 };
 
 // ── Linked record navigation ───────────────────────────────────────────────────
+
+/** The area names the routing summary uses, and where each one is kept. */
+const AREA_PATH: Record<string, string> = {
+  "Daily log": "/daily-log",
+  "Child daily summary": "/child-daily-summaries",
+  "Incident record": "/incidents",
+  "Safeguarding record": "/safeguarding",
+  "Complaint record": "/complaints",
+  "Missing episode": "/missing-from-care",
+  "Physical intervention": "/restraint-log",
+  "Health record": "/health-records",
+  "Education record": "/education",
+  "Management oversight": "/management-oversight",
+  "Regulation 40 triage": "/regulation-40",
+  "Regulation 44 evidence": "/reg44-actions",
+  "Regulation 45 evidence": "/regulation-45",
+  "Annex A evidence": "/annex-a",
+  "Filing cabinet": "/filing-cabinet",
+};
+
+/** Where a linked record can be read. The chronology belongs to a child, so it
+ *  needs to know whose. */
+function recordPath(table: string, childId: string | null): string | undefined {
+  if (table === "chronology") return childId ? `/young-people/${childId}/chronology` : undefined;
+  return RECORD_TABLE_TO_PATH[table];
+}
 
 const RECORD_TABLE_TO_PATH: Record<string, string> = {
   incidents:                "/incidents",
@@ -344,11 +359,15 @@ const RECORD_TABLE_TO_PATH: Record<string, string> = {
   filing_cabinet:           "/filing-cabinet",
   managementOversightItems: "/management-oversight",
   reg40Queue:               "/regulation-40",
+  reg44_action_records:     "/reg44-actions",
   reg45EvidenceItems:       "/regulation-45",
+  reg45_evidence_queue:     "/regulation-45",
   annexAEvidence:           "/annex-a",
+  annex_a_evidence_queue:   "/annex-a",
   dailyLogEntries:          "/daily-log",
-  chronology:               "/daily-log",
+  daily_log:                "/daily-log",
   childDailySummaries:      "/child-daily-summaries",
+  child_daily_summaries:    "/child-daily-summaries",
 };
 
 // ── Route status icon ──────────────────────────────────────────────────────────
@@ -369,6 +388,7 @@ function ComplianceFlags({
   event: {
     requires_manager_review: boolean;
     requires_reg40_triage: boolean;
+    reg40_decision?: Reg40Decision | null;
     contributes_to_reg45: boolean;
     contributes_to_annex_a: boolean;
     is_safeguarding: boolean;
@@ -384,7 +404,7 @@ function ComplianceFlags({
       )}
       {event.requires_reg40_triage && (
         <span className="inline-flex items-center gap-1 text-xs bg-red-50 text-red-700 border border-red-200 rounded px-2 py-1">
-          <Shield className="w-3 h-3" /> Reg 40 triage
+          <Shield className="w-3 h-3" /> {event.reg40_decision ? `Reg 40: ${REG40_DECISION_LABELS[event.reg40_decision]}` : "Reg 40 triage"}
         </span>
       )}
       {event.contributes_to_reg45 && (
@@ -416,10 +436,13 @@ function ComplianceFlags({
 function RoutingTab({
   routes,
   careEventId,
+  childId,
+  canRetry,
 }: {
   routes: CareEventRoute[];
   careEventId: string;
-  status: string;
+  childId: string | null;
+  canRetry: boolean;
 }) {
   const retryMutation = useRetryCareEventRouting();
 
@@ -427,28 +450,20 @@ function RoutingTab({
     (r) => r.status === "failed" || r.status === "retry_required"
   );
 
-  const handleRetry = () => {
-    retryMutation.mutate(
-      careEventId,
-      {
-        onSuccess: () => toast.success("Routing retry initiated"),
-        onError: () => toast.error("Failed to initiate retry"),
-      }
-    );
-  };
-
   return (
     <div className="space-y-4">
-      {failedRoutes.length > 0 && (
+      {canRetry && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 flex items-start justify-between gap-3">
           <div className="flex items-start gap-2">
             <XCircle className="w-4 h-4 text-red-500 mt-0.5 shrink-0" />
             <div>
               <p className="text-sm font-medium text-red-800">
-                {failedRoutes.length} route{failedRoutes.length !== 1 ? "s" : ""} failed
+                {failedRoutes.length > 0
+                  ? `${failedRoutes.length} area${failedRoutes.length !== 1 ? "s" : ""} could not be updated`
+                  : "Cara did not finish adding this entry to the other records"}
               </p>
               <p className="text-xs text-red-600 mt-0.5">
-                The original event is preserved. Retry to attempt failed routes again.
+                The entry itself is safe. Retry finishes what is missing and leaves everything else alone.
               </p>
             </div>
           </div>
@@ -456,7 +471,7 @@ function RoutingTab({
             size="sm"
             variant="outline"
             className="border-red-300 text-red-700 hover:bg-red-100 shrink-0"
-            onClick={handleRetry}
+            onClick={() => retryMutation.mutate(careEventId)}
             disabled={retryMutation.isPending}
           >
             {retryMutation.isPending ? (
@@ -486,21 +501,28 @@ function RoutingTab({
                 route.status === "processing" && "border-indigo-100 bg-indigo-50/30"
               )}
             >
-              <div className="flex items-center gap-2">
-                <RouteStatusIcon status={route.status} />
-                <span className="text-sm text-slate-700">
-                  {ROUTE_LABELS[route.route_type] ?? route.route_type}
-                </span>
-                {route.time_saved_minutes > 0 && (
-                  <span className="text-xs text-slate-400 ml-1">
-                    +{route.time_saved_minutes} min saved
+              <div className="min-w-0 pr-3">
+                <div className="flex items-center gap-2">
+                  <RouteStatusIcon status={route.status} />
+                  <span className="text-sm text-slate-700">
+                    {ROUTE_TYPE_LABEL[route.route_type] ?? route.route_type}
                   </span>
+                  {route.time_saved_minutes > 0 && (
+                    <span className="text-xs text-slate-400 ml-1">
+                      +{route.time_saved_minutes} min saved
+                    </span>
+                  )}
+                </div>
+                {(route.error_message ?? route.processing_notes) && (
+                  <p className={cn("text-xs mt-0.5 ml-6", route.error_message ? "text-red-700" : "text-slate-500")}>
+                    {route.error_message ?? route.processing_notes}
+                  </p>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                {route.linked_record_id && route.linked_record_table && RECORD_TABLE_TO_PATH[route.linked_record_table] ? (
+              <div className="flex items-center gap-2 shrink-0">
+                {route.linked_record_id && route.linked_record_table && recordPath(route.linked_record_table, childId) ? (
                   <Link
-                    href={RECORD_TABLE_TO_PATH[route.linked_record_table]}
+                    href={recordPath(route.linked_record_table, childId)!}
                     className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 hover:underline"
                   >
                     <ExternalLink className="w-3 h-3" />
@@ -568,6 +590,10 @@ function AuditTab({ entries, failed, onRetry }: { entries: CareEventAuditLog[]; 
               if (d.return_reason)        parts.push(`Reason: "${d.return_reason}"`);
               if (d.amendment_reason)     parts.push(`Reason: "${d.amendment_reason}"`);
               if (d.manager_notes)        parts.push(`Notes: "${d.manager_notes}"`);
+              if (entry.action === "reg40_triage_decided") {
+                parts.push(REG40_DECISION_LABELS[d.decision as Reg40Decision]);
+                if (d.note) parts.push(`Reason: "${d.note}"`);
+              }
               if (d.evidence_approved !== undefined) parts.push(`Evidence approved: ${d.evidence_approved}`);
               if (d.routes_completed !== undefined)  parts.push(`Routes: ${d.routes_completed} completed`);
               if (d.routes_failed !== undefined && Number(d.routes_failed) > 0) parts.push(`${d.routes_failed} failed`);
@@ -771,6 +797,74 @@ function ARIASuggestionsPanel({
   );
 }
 
+// ── Evidence questions and what staff answered ────────────────────────────────
+
+/** Once an entry is submitted an answer can be added but not changed, so only
+ *  the questions nobody has answered get a box. */
+function EvidenceAnswers({ event }: { event: CareEvent }) {
+  const queryClient = useQueryClient();
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const questions = event.evidence_prompts;
+  const given = Object.fromEntries(Object.entries(answers).filter(([, answer]) => answer.trim()));
+
+  const save = useMutation({
+    mutationFn: () => api.patch(`/care-events/${event.id}`, { action: "update_prompts", evidence_answers: given }),
+    onSuccess: () => {
+      setAnswers({});
+      refreshCareEvent(queryClient);
+      toast.success("Answers saved");
+    },
+    onError: (err) => careToast.actionFailed("Saving your answers", err),
+  });
+
+  if (questions.length === 0) return null;
+  const open = AWAITING_MANAGER.includes(event.status);
+  const waiting = questions.some((q) => q.required && !q.answer?.trim());
+
+  return (
+    <Card className={cn(open && waiting && "border-amber-200")}>
+      <CardContent className="p-5">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3">Evidence questions</p>
+        {open && waiting && (
+          <p className="text-xs text-amber-800 bg-amber-50 rounded px-2 py-1.5 mb-3">
+            This can&apos;t be verified until the questions marked * are answered.
+          </p>
+        )}
+        <dl className="space-y-3">
+          {questions.map((q) => {
+            const answer = q.answer?.trim();
+            return (
+              <div key={q.id}>
+                <dt className="text-xs text-slate-500" id={`question-${q.id}`}>{q.question}{q.required && " *"}</dt>
+                <dd className="mt-0.5">
+                  {answer ? <p className="text-sm text-slate-800 whitespace-pre-wrap">{answer}</p>
+                    : open ? (
+                      <Textarea
+                        aria-labelledby={`question-${q.id}`}
+                        value={answers[q.id] ?? ""}
+                        onChange={(e) => setAnswers((all) => ({ ...all, [q.id]: e.target.value }))}
+                        rows={2}
+                        placeholder="Not answered yet"
+                      />
+                    ) : <p className="text-sm text-amber-700">Not answered</p>}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+        {open && questions.some((q) => !q.answer?.trim()) && (
+          <div className="flex items-center justify-between gap-3 mt-4">
+            <p className="text-xs text-slate-500">Answers can&apos;t be changed once they are saved.</p>
+            <Button size="sm" disabled={Object.keys(given).length === 0 || save.isPending} onClick={() => save.mutate()}>
+              {save.isPending ? "Saving…" : "Save answers"}
+            </Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // ── Main page ──────────────────────────────────────────────────────────────────
 
 export default function CareEventDetailPage({
@@ -781,7 +875,7 @@ export default function CareEventDetailPage({
   const { id } = use(params);
   const router = useRouter();
 
-  const { data, isLoading, isError } = useCareEvent(id);
+  const { data, isLoading, isError, dataUpdatedAt } = useCareEvent(id);
   const auditParams = { care_event_id: id, limit: 50 };
   const qs = new URLSearchParams();
   if (auditParams?.care_event_id) qs.set("care_event_id", auditParams.care_event_id);
@@ -793,7 +887,7 @@ export default function CareEventDetailPage({
   });
 
   const event = data?.data;
-  const routes: CareEventRoute[] = (data?.data as { routes?: CareEventRoute[] })?.routes ?? [];
+  const routes: CareEventRoute[] = event?.routes ?? [];
   const auditEntries: CareEventAuditLog[] = auditData?.entries ?? [];
 
   // Hooks must run on every render, in the same order — so they precede the
@@ -811,6 +905,7 @@ export default function CareEventDetailPage({
   const [returnReason, setReturnReason] = useState("");
   const [amendDialog, setAmendDialog] = useState(false);
   const [amendReason, setAmendReason] = useState("");
+  const [editingDraft, setEditingDraft] = useState(false);
 
   if (isLoading) {
     return (
@@ -847,8 +942,9 @@ export default function CareEventDetailPage({
   const canVerify = ["routed", "manager_review_required", "routing_failed"].includes(event.status);
   const canReturn = ["submitted", "routing", "routed", "manager_review_required"].includes(event.status);
   const canLock = event.status === "verified";
-  const canAmend = ["verified", "locked", "returned", "routed"].includes(event.status);
-  const canRetry = routes.some((r) => r.status === "failed" || r.status === "retry_required");
+  const canAmend = ["verified", "locked", "routed"].includes(event.status);
+  // Measured from the last refresh, so an interrupted entry offers Retry by itself.
+  const canRetry = canRetryRouting(event, routes, dataUpdatedAt);
 
   return (
     <PageShell
@@ -942,6 +1038,8 @@ export default function CareEventDetailPage({
             </CardContent>
           </Card>
 
+          <EvidenceAnswers event={event} />
+
           {/* Manager / return info */}
           {event.return_reason && (
             <Card className="border-red-100 bg-red-50/30">
@@ -953,7 +1051,7 @@ export default function CareEventDetailPage({
                 {event.returned_at && (
                   <p className="text-xs text-slate-500 mt-1.5">
                     {formatDate(event.returned_at)}
-                    {event.returned_by && <> by {event.returned_by}</>}
+                    {event.returned_by_name && <> by {event.returned_by_name}</>}
                   </p>
                 )}
               </CardContent>
@@ -970,7 +1068,7 @@ export default function CareEventDetailPage({
                 {event.manager_review_at && (
                   <p className="text-xs text-slate-500 mt-1.5">
                     Reviewed {formatDate(event.manager_review_at)}
-                    {event.manager_id && <> by {event.manager_id}</>}
+                    {event.reviewed_by_name && <> by {event.reviewed_by_name}</>}
                   </p>
                 )}
               </CardContent>
@@ -988,7 +1086,7 @@ export default function CareEventDetailPage({
                 {event.amended_at && (
                   <p className="text-xs text-slate-500 mt-1.5">
                     Amended {formatDate(event.amended_at)}
-                    {event.amended_by && <> by {event.amended_by}</>}
+                    {event.amended_by_name && <> by {event.amended_by_name}</>}
                   </p>
                 )}
               </CardContent>
@@ -997,8 +1095,8 @@ export default function CareEventDetailPage({
 
           {/* Version history */}
           {(() => {
-            const vh = (event as never as { version_history?: Array<{ id: string; version: number; amended_at: string | null; amendment_reason: string | null; amended_by_name: string | null }> }).version_history;
-            if (!vh || vh.length === 0) return null;
+            const vh = event.version_history;
+            if (vh.length === 0) return null;
             return (
               <Card className="border-slate-200">
                 <CardContent className="p-4">
@@ -1067,7 +1165,8 @@ export default function CareEventDetailPage({
               <RoutingTab
                 routes={routes}
                 careEventId={event.id}
-                status={event.status}
+                childId={event.child_id}
+                canRetry={canRetry}
               />
             </TabsContent>
             <TabsContent value="audit" className="mt-3">
@@ -1083,11 +1182,11 @@ export default function CareEventDetailPage({
         <div className="space-y-4">
           {/* Routing summary */}
           {event.routing_summary && (
-            <Card className="border-emerald-100">
+            <Card className={canRetry ? "border-amber-200" : "border-emerald-100"}>
               <CardContent className="p-4 space-y-2">
-                <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wide flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Routing summary
+                <p className={cn("text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5", canRetry ? "text-amber-700" : "text-emerald-700")}>
+                  {canRetry ? <AlertCircle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  {canRetry ? "Partly added to records" : "Routing summary"}
                 </p>
                 {[
                   { label: "Records updated", value: event.routing_summary.records_updated },
@@ -1103,28 +1202,7 @@ export default function CareEventDetailPage({
                 {event.routing_summary.areas_updated.length > 0 && (
                   <div className="pt-1 flex flex-wrap gap-1">
                     {event.routing_summary.areas_updated.map((area) => {
-                      // Map display area name to a path if possible
-                      const areaPathMap: Record<string, string> = {
-                        "Incidents": "/incidents",
-                        "Missing from care": "/missing-from-care",
-                        "Restraint log": "/restraint-log",
-                        "Tasks": "/tasks",
-                        "Education records": "/education",
-                        "Health records": "/health-records",
-                        "Filing cabinet": "/filing-cabinet",
-                        "Management oversight": "/management-oversight",
-                        "Regulation 40": "/regulation-40",
-                        "Regulation 45": "/regulation-45",
-                        "Annex A": "/annex-a",
-                        "Daily log": "/daily-log",
-                        "Child daily summaries": "/child-daily-summaries",
-                        "Safeguarding": "/safeguarding",
-                        "Family contact": "/family-contact",
-                        "Complaints": "/complaints",
-                        "Behaviour log": "/behaviour-log",
-                        "Medication": "/medication",
-                      };
-                      const href = areaPathMap[area];
+                      const href = AREA_PATH[area];
                       return href ? (
                         <Link
                           key={area}
@@ -1157,9 +1235,9 @@ export default function CareEventDetailPage({
               <div className="space-y-2 text-sm">
                 <div className="flex items-center gap-2">
                   <User className="w-3.5 h-3.5 text-slate-400" />
-                  <span className="text-slate-500">Staff</span>
+                  <span className="text-slate-500">Written by</span>
                   <span className="ml-auto font-medium text-slate-700">
-                    {(event as never as { staff_name?: string }).staff_name ?? event.staff_id}
+                    {event.staff_name}
                   </span>
                 </div>
                 {event.child_id && (
@@ -1167,8 +1245,15 @@ export default function CareEventDetailPage({
                     <User className="w-3.5 h-3.5 text-slate-400" />
                     <span className="text-slate-500">Young person</span>
                     <span className="ml-auto font-medium text-slate-700">
-                      {(event as never as { child_name?: string }).child_name ?? event.child_id}
+                      {event.child_name}
                     </span>
+                  </div>
+                )}
+                {event.submitted_by && event.submitted_by !== event.staff_id && (
+                  <div className="flex items-center gap-2">
+                    <User className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-slate-500">Submitted by</span>
+                    <span className="ml-auto font-medium text-slate-700">{event.submitted_by_name}</span>
                   </div>
                 )}
                 {event.verified_by && (
@@ -1176,7 +1261,7 @@ export default function CareEventDetailPage({
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                     <span className="text-slate-500">Verified by</span>
                     <span className="ml-auto font-medium text-slate-700">
-                      {(event as never as { verified_by_name?: string }).verified_by_name ?? event.verified_by}
+                      {event.verified_by_name}
                     </span>
                   </div>
                 )}
@@ -1221,6 +1306,32 @@ export default function CareEventDetailPage({
                 ))}
             </CardContent>
           </Card>
+
+          {/* What the member of staff needs to do next */}
+          {event.status === "draft" && (
+            <Card className="border-indigo-200 bg-indigo-50/40">
+              <CardContent className="p-4 space-y-2">
+                <p className="text-xs font-semibold text-indigo-700 uppercase tracking-wide">Not submitted yet</p>
+                <p className="text-sm text-slate-600">
+                  This is a draft. It has not been added to any other record.{event.previous_version_id ? " The earlier version is kept on file." : ""}
+                </p>
+                <Button size="sm" className="w-full" onClick={() => setEditingDraft(true)}>
+                  <FileText className="w-3.5 h-3.5 mr-1.5" /> Continue and submit
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+          {event.status === "returned" && (
+            <Card className="border-orange-200 bg-orange-50/40">
+              <CardContent className="p-4 space-y-2">
+                <p className="text-xs font-semibold text-orange-700 uppercase tracking-wide">Needs correcting</p>
+                <p className="text-sm text-slate-600">Your original stays on file. You correct a copy of it and submit that.</p>
+                <Button size="sm" className="w-full" onClick={() => setAmendDialog(true)}>
+                  <FileText className="w-3.5 h-3.5 mr-1.5" /> Correct and resubmit
+                </Button>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Manager actions */}
           {(canVerify || canReturn || canLock || canAmend || canRetry) && (
@@ -1274,7 +1385,7 @@ export default function CareEventDetailPage({
                     onClick={() => retryMutation.mutate(event.id)}
                   >
                     <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                    {retryMutation.isPending ? "Retrying…" : "Retry failed routes"}
+                    {retryMutation.isPending ? "Retrying…" : "Retry"}
                   </Button>
                 )}
               </CardContent>
@@ -1311,6 +1422,8 @@ export default function CareEventDetailPage({
         </div>
       </div>
 
+      {editingDraft && <CareEventDialog draft={event} onClose={() => setEditingDraft(false)} />}
+
       {/* Return dialog */}
       <Dialog open={returnDialog} onOpenChange={setReturnDialog}>
         <DialogContent>
@@ -1325,7 +1438,7 @@ export default function CareEventDetailPage({
             <Label htmlFor="return-reason">Return reason <span className="text-red-500">*</span></Label>
             <Textarea
               id="return-reason"
-              placeholder="Explain what needs to be corrected or added\u2026"
+              placeholder="Explain what needs to be corrected or added…"
               rows={4}
               value={returnReason}
               onChange={(e) => setReturnReason(e.target.value)}
@@ -1343,7 +1456,7 @@ export default function CareEventDetailPage({
                 );
               }}
             >
-              {returnMutation.isPending ? "Returning\u2026" : "Return record"}
+              {returnMutation.isPending ? "Returning…" : "Return record"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1353,17 +1466,17 @@ export default function CareEventDetailPage({
       <Dialog open={amendDialog} onOpenChange={setAmendDialog}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create amendment</DialogTitle>
+            <DialogTitle>{event.status === "returned" ? "Correct this entry" : "Create amendment"}</DialogTitle>
             <DialogDescription>
-              A new version will be created preserving the original.
-              The amendment requires manager review before it is verified.
+              The original is kept exactly as it is. You will get a copy to change and submit,
+              and a manager reviews it before it is verified.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 py-2">
-            <Label htmlFor="amend-reason">Amendment reason <span className="text-red-500">*</span></Label>
+            <Label htmlFor="amend-reason">Reason for the change <span className="text-red-500">*</span></Label>
             <Textarea
               id="amend-reason"
-              placeholder="Why is this record being amended? What has changed?"
+              placeholder="What was wrong or missing?"
               rows={4}
               value={amendReason}
               onChange={(e) => setAmendReason(e.target.value)}
@@ -1386,7 +1499,7 @@ export default function CareEventDetailPage({
                 );
               }}
             >
-              {amendMutation.isPending ? "Creating\u2026" : "Create amendment"}
+              {amendMutation.isPending ? "Creating…" : "Continue"}
             </Button>
           </DialogFooter>
         </DialogContent>

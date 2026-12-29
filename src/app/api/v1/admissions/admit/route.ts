@@ -11,8 +11,10 @@
 //   3. seeds draft risk assessments from the referral's extracted risk
 //      factors, one per recognised domain, carrying the referral's wording;
 //   4. instantiates the New Placement Admission workflow as dated,
-//      role-annotated tasks anchored to the placement date (durable via the
-//      dual-mode task path).
+//      role-annotated tasks anchored to the placement date.
+// Once the child is stored the admission has happened, so a later step that
+// can't be done is named in the reply (not_updated) and the rest still run:
+// failing the request would have staff admit the same child twice.
 // Everything is deterministic — same referral text, same intake — and none of
 // it needs AI credits.
 // ══════════════════════════════════════════════════════════════════════════════
@@ -22,8 +24,12 @@ import { getRequestIdentity } from "@/lib/auth-guard";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { dal } from "@/lib/db/dal";
 import { readJsonBody } from "@/lib/http/read-json";
-import { createTaskRecord, createRiskAssessmentRecord } from "@/lib/supabase/care-records";
-import { generateId, todayStr } from "@/lib/utils";
+import { saving } from "@/lib/http/storage-error";
+import { writeTask } from "@/lib/recording/write";
+import { logRecordingFailure, recordingFailureReason, saveGenericRecord } from "@/lib/supabase/recording";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { db } from "@/lib/db/store";
+import { todayStr } from "@/lib/utils";
 import { performSmartUpload } from "@/lib/compliance/smart-upload";
 import { extractReferralDocument } from "@/lib/referral-extraction/referral-extraction-engine";
 import {
@@ -33,7 +39,18 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
+type RiskAssessmentDraft = ReturnType<typeof buildDraftRiskAssessments>[number];
+
+async function saveRiskAssessment(draft: RiskAssessmentDraft, author: string): Promise<string> {
+  if (!isSupabaseEnabled()) return db.riskAssessments.create(draft).id;
+  // Where the /risk-assessments page keeps them.
+  const { row } = await saveGenericRecord({
+    recordType: "riskAssessments", data: JSON.parse(JSON.stringify(draft)), childId: draft.child_id, createdBy: author,
+  });
+  return row.id;
+}
+
+export const POST = saving("This admission", async (req: NextRequest) => {
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
   const b = parsed.data as Record<string, unknown>;
@@ -61,7 +78,11 @@ export async function POST(req: NextRequest) {
   const actorId = __identity.userId;
   const referralText = ((b.referral_text as string) || "").trim();
   const today = todayStr();
-  const now = new Date().toISOString();
+  const not_updated: string[] = [];
+  const missed = (what: string, err: unknown) => {
+    logRecordingFailure(`admission, ${what}`, err);
+    not_updated.push(`${what}: ${recordingFailureReason(err)}`);
+  };
 
   // ── 1. The young person (same create path the manual form has always used) ─
   const yp = await dal.youngPeople.create(({
@@ -88,25 +109,30 @@ export async function POST(req: NextRequest) {
 
   // ── 2. File the initial referral through the smart-documents pipeline ──────
   let documentSummary: { id: string; category: string; status: string; suggested_tasks: number } | null = null;
-  let riskAssessments: { id: string; domain: string }[] = [];
+  const riskAssessments: { id: string; domain: string }[] = [];
   if (referralText.length >= 20) {
-    const uploaded = await performSmartUpload({
-      fileName: (b.referral_file_name as string) || `Initial referral — ${childName}`,
-      text: referralText,
-      fileType: (b.referral_file_type as string) || "text/plain",
-      uploadContext: "Initial referral — admission",
-      actorId,
-      linkedChildId: child.id,
-    });
-    documentSummary = {
-      id: uploaded.id,
-      category: uploaded.document_category ?? "other",
-      status: uploaded.document_status,
-      suggested_tasks: uploaded.ai_result?.suggested_tasks.length ?? 0,
-    };
+    const fileName = (b.referral_file_name as string) || `Initial referral — ${childName}`;
+    try {
+      const uploaded = await performSmartUpload({
+        fileName,
+        text: referralText,
+        fileType: (b.referral_file_type as string) || "text/plain",
+        uploadContext: "Initial referral — admission",
+        actorId,
+        linkedChildId: child.id,
+      });
+      documentSummary = {
+        id: uploaded.id,
+        category: uploaded.document_category ?? "other",
+        status: uploaded.document_status,
+        suggested_tasks: uploaded.ai_result?.suggested_tasks.length ?? 0,
+      };
+    } catch (err) {
+      missed("The referral document", err);
+    }
 
     // ── 3. Referral risks → draft risk assessments on the child ─────────────
-    const { fields } = extractReferralDocument({ text: referralText, fileName: uploaded.original_file_name, today });
+    const { fields } = extractReferralDocument({ text: referralText, fileName, today });
     const drafts = buildDraftRiskAssessments({
       extraction: fields,
       childId: child.id,
@@ -114,41 +140,35 @@ export async function POST(req: NextRequest) {
       actorId,
       today,
     });
-    riskAssessments = drafts.map((d) => {
-      // Dual-mode: in-memory store + best-effort generic_records write-through,
-      // so the draft RAs survive on a live tenant (the same durable path the
-      // /risk-assessments route uses) rather than vanishing on cold start.
-      const created = (createRiskAssessmentRecord((d)));
-      return { id: created.id as string, domain: created.domain as string };
-    });
+    for (const draft of drafts) {
+      try {
+        riskAssessments.push({ id: await saveRiskAssessment(draft, actorId), domain: draft.domain });
+      } catch (err) {
+        missed(`Draft risk assessment (${draft.domain.replace(/_/g, " ")})`, err);
+      }
+    }
   }
 
   // ── 4. The admission workflow as dated tasks ───────────────────────────────
-  const plan = buildAdmissionTaskPlan({ placementStart, today, childName });
-  const tasksCreated = plan.map((t) => {
-    const task = {
-      // the store regenerates ids on create — the returned record below is
-      // authoritative, this seed id only satisfies the input shape
-      id: generateId("tsk"),
-      home_id: homeId,
-      title: t.title,
-      description: t.description,
-      status: "not_started" as const,
-      priority: t.priority,
-      category: t.category,
-      assigned_to: null,
-      created_by: actorId,
-      due_date: t.due_date,
-      completed_at: null,
-      linked_document_id: documentSummary?.id ?? null,
-      linked_child_id: child.id,
-      linked_staff_id: null,
-      created_at: now,
-      updated_at: now,
-    };
-    const created = (createTaskRecord(task));
-    return { id: (created?.id as string) ?? task.id, title: t.title, due_date: t.due_date, priority: t.priority };
-  });
+  const tasksCreated: { id: string; title: string; due_date: string; priority: string }[] = [];
+  for (const t of buildAdmissionTaskPlan({ placementStart, today, childName })) {
+    try {
+      const task = await writeTask({
+        title: t.title,
+        description: t.description,
+        priority: t.priority,
+        category: t.category,
+        dueDate: t.due_date,
+        linkedChildId: child.id,
+        linkedDocumentId: documentSummary?.id ?? null,
+        createdBy: actorId,
+        autoGenerated: true,
+      });
+      tasksCreated.push({ id: task.id, title: t.title, due_date: t.due_date, priority: t.priority });
+    } catch (err) {
+      missed(`Task "${t.title}"`, err);
+    }
+  }
 
   return NextResponse.json({
     data: {
@@ -157,5 +177,6 @@ export async function POST(req: NextRequest) {
       document: documentSummary,
       risk_assessments: riskAssessments,
     },
+    not_updated,
   });
-}
+});

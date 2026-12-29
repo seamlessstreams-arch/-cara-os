@@ -105,7 +105,7 @@ export default function AfterSchoolClubTrackerPage() {
   const total = data.length;
   const active = data.filter((r) => r.ongoing_status === "active").length;
   const totalCost = data.filter((r) => r.ongoing_status === "active").reduce((sum, r) => sum + r.cost, 0);
-  const avgEnjoyment = (data.filter((r) => r.ongoing_status === "active").reduce((sum, r) => sum + r.child_enjoyment_rating, 0) / Math.max(1, active)).toFixed(1);
+  const avgEnjoyment = active === 0 ? "—" : (data.filter((r) => r.ongoing_status === "active").reduce((sum, r) => sum + r.child_enjoyment_rating, 0) / active).toFixed(1) + "/5";
 
   return (
     <PageShell
@@ -134,7 +134,7 @@ export default function AfterSchoolClubTrackerPage() {
           <p className="text-xs text-muted-foreground">Annual Investment (active)</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-amber-600">{avgEnjoyment}/5</p>
+          <p className="text-2xl font-bold text-amber-600">{avgEnjoyment}</p>
           <p className="text-xs text-muted-foreground">Avg Enjoyment</p>
         </div>
       </div>

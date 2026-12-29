@@ -1,9 +1,10 @@
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { CaraAuditEntry, AuditActionType } from "@/types/extended";
-import { readJsonBody } from "@/lib/http/read-json";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -13,31 +14,30 @@ export async function GET(req: NextRequest) {
   if (identity instanceof NextResponse) return identity;
   const denied = assertChildHomeAccess(identity, childId);
   if (denied) return denied;
-  const homeId  = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId  = homeFor(searchParams.get("home_id"));
   const limit   = parseInt(searchParams.get("limit") ?? "100", 10);
 
   let results = childId
-    ? intelligenceDb.caraAuditTrail.findByChild(childId)
-    : intelligenceDb.caraAuditTrail.findAll(homeId);
+    ? await intelligenceDal.caraAuditTrail.findByChild(childId)
+    : await intelligenceDal.caraAuditTrail.findAll(homeId);
 
   results = results.slice(0, limit);
 
   return NextResponse.json({ data: results, meta: { total: results.length } });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This audit entry", async (req: NextRequest) => {
   let body: Partial<CaraAuditEntry>;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   try { body = __parsed.data; }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
 
-  if (!body.user_id) return NextResponse.json({ error: "Missing required field: user_id" }, { status: 400 });
   if (!body.action_type) return NextResponse.json({ error: "Missing required field: action_type" }, { status: 400 });
 
-  const entry = intelligenceDb.caraAuditTrail.create({
-    home_id:        body.home_id ?? tenantHomeId(),
-    user_id:        body.user_id,
+  const entry = await intelligenceDal.caraAuditTrail.create({
+    home_id:        homeFor(body.home_id),
+    user_id:        __parsed.userId,
     child_id:       body.child_id,
     action_type:    body.action_type as AuditActionType,
     source_table:   body.source_table,
@@ -49,4 +49,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: entry }, { status: 201 });
-}
+});

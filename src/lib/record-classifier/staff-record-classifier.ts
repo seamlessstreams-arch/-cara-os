@@ -132,7 +132,8 @@ function generateStaffFlags(text: string, primaryType: string): StaffClassificat
   const flags: StaffClassificationFlag[] = [];
   const lower = text.toLowerCase();
 
-  if (/gross\s+misconduct|safeguarding\s+(?:concern|allegation)\s+(?:against|about)\s+(?:staff|them|him|her)/i.test(lower)) {
+  // Whoever it names: "an allegation against Sam", "a concern about a colleague".
+  if (/gross\s+misconduct|(?:allegation|safeguarding\s+concern)s?\s+(?:against|about|involving|regarding|that)\b/i.test(lower)) {
     flags.push({ type: "conduct", message: "Possible serious conduct/safeguarding matter — escalate to Registered Manager / RI immediately", urgency: "immediate" });
   }
   if (primaryType === "performance_support" || /disciplinary|misconduct|capability|formal\s+warning/i.test(lower)) {
@@ -160,7 +161,9 @@ function suggestStaffTitle(_text: string, primaryType: string, staffName: string
   return `${staffName} — ${label.toLowerCase()}`;
 }
 
-export function classifyStaffRecord(text: string, staffName: string = "Staff member"): StaffClassificationResult {
+/** `chosenType` is the type staff picked themselves; the warnings and title are
+ *  then worked out for that type rather than the one detected. */
+export function classifyStaffRecord(text: string, staffName: string = "Staff member", chosenType?: string | null): StaffClassificationResult {
   const scores: { type: string; score: number; pattern: StaffTypePattern }[] = [];
 
   for (const pattern of STAFF_TYPE_PATTERNS) {
@@ -174,12 +177,13 @@ export function classifyStaffRecord(text: string, staffName: string = "Staff mem
 
   scores.sort((a, b) => b.score - a.score);
 
-  const primary = scores[0] ?? {
+  const chosen = STAFF_TYPE_PATTERNS.find((p) => p.type === chosenType);
+  const primary = chosen ? { type: chosen.type, score: chosen.weight, pattern: chosen } : scores[0] ?? {
     type: "supervision",
     score: 40,
     pattern: STAFF_TYPE_PATTERNS[STAFF_TYPE_PATTERNS.length - 1],
   };
-  const secondary = scores.slice(1, 4).map((s) => s.type);
+  const secondary = scores.filter((s) => s.type !== primary.type).slice(0, 3).map((s) => s.type);
 
   let confidence: "high" | "medium" | "low" = "low";
   if (primary.score >= 140) confidence = "high";

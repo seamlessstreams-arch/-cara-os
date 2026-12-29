@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getStaffName } from "@/lib/seed-data";
@@ -257,9 +258,9 @@ export default function ServiceImprovementBoardPage() {
                   </div>
 
                   <div>
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Milestones ({milestoneProgress}%)</p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Milestones ({formatRate(milestoneProgress)})</p>
                     <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mb-2">
-                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${milestoneProgress}%` }} />
+                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${milestoneProgress ?? 0}%` }} />
                     </div>
                     <div className="space-y-1">
                       {init.key_milestones.map((m, i) => (

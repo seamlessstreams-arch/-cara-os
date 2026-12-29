@@ -10,6 +10,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatRate } from "@/lib/metrics/rate";
 import { IntelligenceCardEmpty } from "@/components/dashboard/intelligence-card-empty";
 import {
   AlertTriangle,
@@ -112,7 +113,7 @@ export function ChildIndependenceIntelligenceCard({ childId }: { childId: string
             <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full border", statusStyle.bg, statusStyle.text, statusStyle.border)}>
               {statusStyle.label}
             </span>
-            <span className="text-xs font-bold tabular-nums text-slate-600">{d.readiness_score}%</span>
+            <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.readiness_score)}</span>
           </CardTitle>
         </div>
         <p className="text-xs text-muted-foreground mt-1">{d.headline}</p>

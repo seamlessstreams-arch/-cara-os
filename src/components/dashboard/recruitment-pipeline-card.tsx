@@ -18,6 +18,8 @@ import {
   UserCheck, Users, Briefcase, AlertTriangle, Clock, ChevronRight,
   Shield, Loader2, CheckCircle2, Zap,
 } from "lucide-react";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── Inlined from use-recruitment ─────────────────────────────────────────────
 
@@ -245,14 +247,17 @@ interface RecruitmentOverview {
     total_active: number;
     blocked: number;
     exceptional_starts: number;
-    avg_days_to_appoint: number;
+    avg_days_to_appoint: number | null;
   };
 }
 
+/** Only asks for people who may see candidates' details: nobody else has a card to fill. */
 function useRecruitment() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: ["recruitment"],
     queryFn: () => api.get<RecruitmentOverview>("/recruitment"),
+    enabled: can(PERMISSIONS.VIEW_RECRUITMENT),
   });
 }
 
@@ -351,7 +356,7 @@ export function RecruitmentPipelineCard() {
           </div>
           <div className="rounded-xl bg-[var(--cs-surface)] p-2 text-center">
             <Clock className="h-3 w-3 text-[var(--cs-text-muted)] mx-auto mb-0.5" />
-            <div className="text-sm font-bold text-[var(--cs-text-secondary)] tabular-nums">{stats?.avg_days_to_appoint ?? 0}d</div>
+            <div className="text-sm font-bold text-[var(--cs-text-secondary)] tabular-nums">{stats?.avg_days_to_appoint == null ? "—" : `${stats.avg_days_to_appoint}d`}</div>
             <div className="text-[9px] text-[var(--cs-text-muted)]">Avg Appoint</div>
           </div>
         </div>

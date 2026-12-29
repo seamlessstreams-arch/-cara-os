@@ -44,6 +44,19 @@ export interface PatternOccurrence {
   end_time: string;
 }
 
+/** Minutes from a shift's start to its end, less the break. An end before the
+ *  start is the next morning's: without that, every night shift counts as none. */
+export function shiftMinutes(shift: { start_time: string; end_time: string; break_minutes: number }): number {
+  const minutes = (time: string) => { const [h, m] = time.split(":").map(Number); return h * 60 + m; };
+  const length = minutes(shift.end_time) - minutes(shift.start_time);
+  return Math.max(0, (length < 0 ? length + 1440 : length) - shift.break_minutes);
+}
+
+/** On the rota, but nobody is working it: the person is off, or did not come. */
+export function isAbsent(shift: { status: string }): boolean {
+  return shift.status === "cancelled" || shift.status === "no_show";
+}
+
 function toUTC(date: string): number {
   return Date.parse(`${date.slice(0, 10)}T00:00:00Z`);
 }

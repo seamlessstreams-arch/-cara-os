@@ -4,6 +4,7 @@
 // Inspection Readiness Trajectory page  (Milestone 45)
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { useHomeId } from "@/lib/auth/use-home-id";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -73,7 +74,8 @@ export default function InspectionTrajectoryPage() {
       title="Readiness Trajectory"
       subtitle="Inspection readiness scores across all persisted bundles for this home."
     >
-      {!t && <p className="text-sm text-slate-500">Loading…</p>}
+      {!t && !q.error && <p className="text-sm text-slate-500">Loading…</p>}
+      {!t && q.error && <FeedError error={q.error} />}
       {t && (
         <div className="space-y-6">
           <SummaryCard t={t} />

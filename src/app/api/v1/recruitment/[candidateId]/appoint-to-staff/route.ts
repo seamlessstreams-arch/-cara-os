@@ -92,7 +92,7 @@ export async function POST(
   // authoritative link is staff.candidate_id.
   db.candidateProfiles.update(candidateId, { appointed: true });
 
-  createRecruitmentAuditRecord({
+  await createRecruitmentAuditRecord({
     candidate_id: candidateId,
     vacancy_id: candidate.vacancy_id ?? undefined,
     actor_id: auth.userId,

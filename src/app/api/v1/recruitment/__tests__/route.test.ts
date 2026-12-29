@@ -39,19 +39,21 @@ describe("recruitment overview route", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
 
-    // The shape the page consumes — previously the catch-all returned a raw
-    // conditionalOffers list, so these were all undefined → empty dashboard.
-    expect(Array.isArray(body.data.candidates)).toBe(true);
-    expect(Array.isArray(body.data.vacancies)).toBe(true);
-    expect(Array.isArray(body.data.alerts)).toBe(true);
-    expect(body.data.stats).toBeTypeOf("object");
-    for (const k of ["total_active", "blocked", "exceptional_starts", "avg_days_to_appoint"]) {
-      expect(body.data.stats[k] === null || typeof body.data.stats[k] === "number").toBe(true);
+    // The screens read these straight from the reply: with a `data` around them
+    // every recruitment page was empty.
+    expect(Array.isArray(body.candidates)).toBe(true);
+    expect(Array.isArray(body.vacancies)).toBe(true);
+    expect(Array.isArray(body.alerts)).toBe(true);
+    for (const k of ["total_active", "blocked", "exceptional_starts"]) {
+      expect(body.stats[k]).toBeTypeOf("number");
     }
+    // Nobody has been appointed, so there is no average yet: not "0 days".
+    expect(body.stats.avg_days_to_appoint).toBeNull();
 
-    const found = body.data.candidates.find((c: { id: string }) => c.id === created.data.id);
+    const found = body.candidates.find((c: { id: string }) => c.id === created.data.id);
     expect(found).toBeTruthy();
-    expect(found.compliance_score === null || typeof found.compliance_score === "number").toBe(true);
+    expect(found.compliance_score).toBe(0);
+    expect(found.checks.map((c: { check_type: string }) => c.check_type)).toContain("right_to_work");
     expect(found.stage).toBe("enquiry");
   });
 });

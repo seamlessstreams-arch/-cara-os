@@ -14,6 +14,7 @@ import {
   FileText,
 } from "lucide-react";
 import { PageShell }    from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
 import { cn, todayStr }           from "@/lib/utils";
@@ -260,8 +261,8 @@ export default function DataProtectionPage() {
                   <td className="py-2 pr-3 font-medium">{r.category}</td>
                   <td className="py-2 pr-3">{r.retentionPeriod}</td>
                   <td className="py-2 pr-3 text-xs text-gray-600">{r.legalBasis}</td>
-                  <td className="py-2 pr-3">{r.lastReviewed}</td>
-                  <td className="py-2">{r.nextReview}</td>
+                  <td className="py-2 pr-3">{isLiveTenant() ? "Not recorded" : r.lastReviewed}</td>
+                  <td className="py-2">{isLiveTenant() ? "Not recorded" : r.nextReview}</td>
                 </tr>
               ))}
             </tbody>

@@ -1,6 +1,7 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
+import { childNameOrText } from "@/lib/seed-data";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { formatDistanceToNow } from "date-fns";
@@ -93,7 +94,7 @@ export function CaraStudioArtifactCard({
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {artifact.child_id && (
             <span className="bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded-sm">
-              {artifact.child_id}
+              {childNameOrText(artifact.child_id)}
             </span>
           )}
           <span className="capitalize">{artifact.framework}</span>

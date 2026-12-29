@@ -1,18 +1,18 @@
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { intelligenceDb } from "@/lib/intelligence/store";
-import { readJsonBody } from "@/lib/http/read-json";
+import { homeFor, tenantHomeId } from "@/lib/supabase/tenant";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import { requireFields } from "@/lib/http/require-fields";
 
-const HOME_ID = tenantHomeId();
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status");
-  const homeId = searchParams.get("home_id") ?? HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
 
-  let jobs = intelligenceDb.docJobs.findAll(homeId);
+  let jobs = await intelligenceDal.docJobs.findAll(homeId);
   if (status) jobs = jobs.filter((j) => j.status === status);
 
   return NextResponse.json({
@@ -26,10 +26,10 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This document", async (req: NextRequest) => {
   let body: Record<string, unknown>;
   try {
-    const __parsed = await readJsonBody(req);
+    const __parsed = await readSignedBody(req);
     if (!__parsed.ok) return __parsed.response;
     body = __parsed.data;
     const __missing = requireFields(body, ["original_filename"]);
@@ -40,8 +40,8 @@ export async function POST(req: NextRequest) {
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
 
-  const job = intelligenceDb.docJobs.create({
-    home_id: HOME_ID,
+  const job = await intelligenceDal.docJobs.create({
+    home_id: tenantHomeId(),
     original_filename: (body.original_filename as string) || "untitled",
     file_size_bytes: (body.file_size_bytes as number) ?? null,
     mime_type: (body.mime_type as string) ?? null,
@@ -63,4 +63,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: job }, { status: 201 });
-}
+});

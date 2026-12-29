@@ -8,6 +8,7 @@ import {
 } from "@/lib/calendar/calendar-service";
 import { ALL_CALENDAR_SOURCES, type CalendarSource } from "@/lib/calendar/calendar-types";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,7 @@ export async function GET(req: Request) {
   return NextResponse.json({ data: feed });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This meeting", async (req: NextRequest) => {
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
 
@@ -50,6 +51,6 @@ export async function POST(req: NextRequest) {
   // staff_members. That put a phantom recipient on each reminder notification
   // and assigned every linked task to nobody. In demo this resolves to the
   // x-user-id header, which is the same value the default used to supply.
-  const event = createCalendarEvent({ ...parsed.data, organiser_id: identity.userId });
-  return NextResponse.json({ data: { event } }, { status: 201 });
-}
+  const data = await createCalendarEvent({ ...parsed.data, organiser_id: identity.userId });
+  return NextResponse.json({ data }, { status: 201 });
+});

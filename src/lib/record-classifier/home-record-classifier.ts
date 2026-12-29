@@ -161,7 +161,9 @@ function suggestHomeTitle(_text: string, primaryType: string, homeName: string):
   return `${homeName} — ${label.toLowerCase()}`;
 }
 
-export function classifyHomeRecord(text: string, homeName: string = "Home"): HomeClassificationResult {
+/** `chosenType` is the type staff picked themselves; the warnings and title are
+ *  then worked out for that type rather than the one detected. */
+export function classifyHomeRecord(text: string, homeName: string = "Home", chosenType?: string | null): HomeClassificationResult {
   const scores: { type: string; score: number; pattern: HomeTypePattern }[] = [];
 
   for (const pattern of HOME_TYPE_PATTERNS) {
@@ -175,12 +177,13 @@ export function classifyHomeRecord(text: string, homeName: string = "Home"): Hom
 
   scores.sort((a, b) => b.score - a.score);
 
-  const primary = scores[0] ?? {
+  const chosen = HOME_TYPE_PATTERNS.find((p) => p.type === chosenType);
+  const primary = chosen ? { type: chosen.type, score: chosen.weight, pattern: chosen } : scores[0] ?? {
     type: "observation",
     score: 30,
     pattern: HOME_TYPE_PATTERNS[HOME_TYPE_PATTERNS.length - 1],
   };
-  const secondary = scores.slice(1, 4).map((s) => s.type);
+  const secondary = scores.filter((s) => s.type !== primary.type).slice(0, 3).map((s) => s.type);
 
   let confidence: "high" | "medium" | "low" = "low";
   if (primary.score >= 140) confidence = "high";

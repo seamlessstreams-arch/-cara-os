@@ -17,7 +17,7 @@ import { getWeeklyIntelligenceObject, getMonthlyIntelligenceObject } from "@/lib
 import type { WeeklyIntelligenceObject } from "@/lib/cpie/weekly-intelligence-object";
 import { composeWeeklyNarrative } from "@/lib/cpie/weekly-narrative";
 import { pronounsForChild } from "@/lib/cpie/pronouns";
-import { computeStaffingCoverFromStore, addDays } from "@/lib/rota/compute-cover";
+import { computeStaffingCoverFromStore } from "@/lib/rota/compute-cover";
 import { getCalendarFeedFromStore } from "@/lib/calendar/calendar-service";
 import { buildRecordCatalogue } from "@/lib/ask-cara/record-catalogue";
 import type { AskCaraChildCalendar } from "@/lib/ask-cara/types";
@@ -25,7 +25,7 @@ import { buildOrgLearningReport } from "@/lib/org-learning-report/report-engine"
 import { buildOrgLearningInputFromStore } from "@/lib/org-learning-report/build-input";
 import type { AskCaraOpsIntelligence, AskCaraTwinDigest, AskCaraWeeklyDigest } from "@/lib/ask-cara/types";
 import type { AskCaraSnapshot } from "@/lib/ask-cara/types";
-import { todayStr } from "@/lib/utils";
+import { addDays, todayStr } from "@/lib/utils";
 
 const day = (v: unknown): string => (typeof v === "string" ? v.slice(0, 10) : "");
 const s = (v: unknown): string => (typeof v === "string" ? v : "");

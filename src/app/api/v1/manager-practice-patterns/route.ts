@@ -20,6 +20,8 @@ import type { BehaviourEntry, MissingEpisode } from "@/types/extended";
 import { dal } from "@/lib/db";
 import { getYPName } from "@/lib/seed-data";
 import type { ManagerPatternInsight, PatternInsightType } from "@/lib/cara-heart/types";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
+import { knowPeople } from "@/lib/people/know-people";
 
 const DISCLAIMER =
   "Cara identifies patterns to support manager reflection. Managers remain fully accountable for all safeguarding decisions, professional judgements, and statutory notifications.";
@@ -222,13 +224,13 @@ function missingEpisodesToSignals(episodes: MissingEpisode[]): PracticeSignal[] 
       childId: ep.child_id as string,
       date: ep.date_missing as string,
       type: "missing" as const,
-      severity: (ep.risk_level ?? "medium") as string,
+      severity: missingRiskForScoring(ep.risk_level),
       policeCalled: ep.reported_to_police ?? false,
       staffDebriefed: ep.status === "closed",
       repairRecorded: ep.return_interview_completed ?? false,
       managerConsulted: true,
       missingFromCare: true,
-      riskLevel: (ep.risk_level ?? "medium") as string,
+      riskLevel: missingRiskForScoring(ep.risk_level),
     }));
 }
 
@@ -305,6 +307,7 @@ function aggregateInsights(
 // ── GET handler ───────────────────────────────────────────────────────────────
 
 export async function GET() {
+  await knowPeople();
   const [behaviourLogList, incidentsList, missingEpisodesList] = await Promise.all([
       dal.behaviourLog.findAll(),
       dal.incidents.findAll(),

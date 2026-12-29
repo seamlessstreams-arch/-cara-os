@@ -583,9 +583,7 @@ export default function ChildSkinConditionsPage() {
                         Dermatology Referral
                       </h4>
                       <p className="text-sm text-muted-foreground">
-                        No active dermatology referral — managed in primary
-                        care. Re-refer if condition worsens, fails to settle, or
-                        psychosocial impact escalates.
+                        No dermatology referral is recorded.
                       </p>
                     </div>
                   )}

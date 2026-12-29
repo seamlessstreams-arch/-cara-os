@@ -144,7 +144,7 @@ function FrameworkCard({ fw, maxEngagements }: { fw: FrameworkUsage; maxEngageme
           <div className="h-2 w-full rounded-full bg-slate-100">
             <div
               className="h-2 rounded-full bg-slate-500 transition-all"
-              style={{ width: `${barWidth}%` }}
+              style={{ width: `${barWidth ?? 0}%` }}
             />
           </div>
         </div>

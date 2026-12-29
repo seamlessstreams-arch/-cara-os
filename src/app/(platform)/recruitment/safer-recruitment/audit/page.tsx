@@ -21,6 +21,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
+import { getStaffName } from "@/lib/seed-data";
 
 // ── Inlined from use-recruitment ─────────────────────────────────────────────
 
@@ -174,7 +175,6 @@ interface RecruitmentAuditEntry {
   candidate_id: string;
   event_type: string;
   actor: string;
-  actor_role: string;
   summary: string;
   changes: Record<string, { old: unknown; new: unknown }> | null;
   performed_at: string;
@@ -336,7 +336,7 @@ function AuditItem({ entry, candidateName, isLast }: AuditItemProps) {
         )}
         <div className="mt-1.5 flex items-center gap-1.5">
           <User className="h-3 w-3 text-[var(--cs-text-gentle)]" />
-          <span className="text-[10px] text-[var(--cs-text-muted)]">{entry.actor} · {entry.actor_role}</span>
+          <span className="text-[10px] text-[var(--cs-text-muted)]">{entry.actor === "referee_via_secure_link" ? "The referee, by secure link" : getStaffName(entry.actor)}</span>
         </div>
       </div>
     </div>

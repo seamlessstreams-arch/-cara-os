@@ -66,7 +66,7 @@ function useYoungPeople(status = "current") {
 }
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
-import { cn, formatDate, todayStr, daysFromNow } from "@/lib/utils";
+import { cn, formatDate, londonTimeStr, todayStr, daysFromNow } from "@/lib/utils";
 import type { Medication, MedicationAdministration, YoungPerson, StaffMember } from "@/types";
 import type { TrainingNeed } from "@/types/extended";
 import {
@@ -127,18 +127,25 @@ function useMedication(childId?: string) {
   });
 }
 
+type DoseForm = Pick<
+  MedicationAdministration,
+  "status" | "administered_by" | "witnessed_by" | "dose_given" | "reason_not_given" | "notes" | "prn_reason" | "prn_effectiveness"
+> & { date: string; time: string };
+
+/** `id` is the scheduled dose or, when nothing was scheduled, the medicine. */
 function useAdminister() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: string } & Partial<MedicationAdministration>) =>
-      api.post(`/medication/${id}/administer`, data),
-    onSuccess: () => {
-      careToast.medicationRecorded();
+    mutationFn: ({ id, ...dose }: { id: string } & DoseForm) =>
+      api.post<{ not_updated: string[] }>(`/medication/${id}/administer`, dose),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("The dose", not_updated);
+      else careToast.medicationRecorded();
       qc.invalidateQueries({ queryKey: ["medication"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Record medication"),
+    onError: (err) => careToast.actionFailed("Record medication", err),
   });
 }
 
@@ -228,19 +235,21 @@ function getDayLabel(dateStr: string): string {
 // ── Inline Administration Form ─────────────────────────────────────────────────
 
 interface AdminFormProps {
-  admin: MedicationAdministration;
+  /** The scheduled dose being recorded, or null when nothing was scheduled. */
+  due: MedicationAdministration | null;
   medication: Medication;
   onClose: () => void;
 }
 
-function AdminForm({ admin, medication, onClose }: AdminFormProps) {
+function AdminForm({ due, medication, onClose }: AdminFormProps) {
   const { currentUser } = useAuthContext();
   const { mutate: administer, isPending } = useAdminister();
   const adminStaffQuery = useStaff();
   const adminActiveStaff = (adminStaffQuery.data?.data ?? []).filter((s) => s.employment_status === "active");
   const [formData, setFormData] = useState({
     status: "given" as "given" | "refused" | "missed",
-    actual_time: new Date().toTimeString().slice(0, 5),
+    date: todayStr(),
+    time: londonTimeStr(),
     administered_by: currentUser?.id ?? "",
     witnessed_by: "",
     dose_given: medication.dosage,
@@ -254,13 +263,11 @@ function AdminForm({ admin, medication, onClose }: AdminFormProps) {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const today = todayStr();
-    const actualTimeISO = `${today}T${formData.actual_time}:00.000Z`;
-
     administer({
-      id: admin.id,
+      id: due?.id ?? medication.id,
       status: formData.status,
-      actual_time: actualTimeISO,
+      date: formData.date,
+      time: formData.time,
       administered_by: formData.administered_by || null,
       witnessed_by: formData.witnessed_by || null,
       dose_given: formData.dose_given || null,
@@ -268,8 +275,7 @@ function AdminForm({ admin, medication, onClose }: AdminFormProps) {
       prn_reason: formData.prn_reason || null,
       prn_effectiveness: formData.prn_effectiveness || null,
       reason_not_given: formData.status !== "given" ? (formData.reason_not_given || null) : null,
-    });
-    onClose();
+    }, { onSuccess: onClose });
   };
 
   return (
@@ -297,27 +303,47 @@ function AdminForm({ admin, medication, onClose }: AdminFormProps) {
         ))}
       </div>
 
+      {/* A scheduled dose that was not given keeps the time it was due */}
+      {(formData.status === "given" || !due) && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label htmlFor="7c4f-date-given" className="text-[10px] text-slate-500 font-medium block mb-1">
+              {formData.status === "given" ? "Date given" : "Date"}
+            </label>
+            <input id="7c4f-date-given"
+              type="date"
+              required
+              max={todayStr()}
+              value={formData.date}
+              onChange={(e) => setFormData((f) => ({ ...f, date: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
+            />
+          </div>
+          <div>
+            <label htmlFor="7c4f-time-given" className="text-[10px] text-slate-500 font-medium block mb-1">
+              {formData.status === "given" ? "Time given" : "Time"}
+            </label>
+            <input id="7c4f-time-given"
+              type="time"
+              required
+              value={formData.time}
+              onChange={(e) => setFormData((f) => ({ ...f, time: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
+            />
+          </div>
+        </div>
+      )}
+
       {formData.status === "given" ? (
         <>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label htmlFor="7c4f-time-given" className="text-[10px] text-slate-500 font-medium block mb-1">Time given</label>
-              <input id="7c4f-time-given"
-                type="time"
-                value={formData.actual_time}
-                onChange={(e) => setFormData((f) => ({ ...f, actual_time: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
-              />
-            </div>
-            <div>
-              <label htmlFor="7c4f-dose-given" className="text-[10px] text-slate-500 font-medium block mb-1">Dose given</label>
-              <input id="7c4f-dose-given"
-                type="text"
-                value={formData.dose_given}
-                onChange={(e) => setFormData((f) => ({ ...f, dose_given: e.target.value }))}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
-              />
-            </div>
+          <div>
+            <label htmlFor="7c4f-dose-given" className="text-[10px] text-slate-500 font-medium block mb-1">Dose given</label>
+            <input id="7c4f-dose-given"
+              type="text"
+              value={formData.dose_given}
+              onChange={(e) => setFormData((f) => ({ ...f, dose_given: e.target.value }))}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -513,8 +539,6 @@ function TodayScheduleTab({
   meta: Record<string, number>;
   mar: { medication: Medication; administrations: MedicationAdministration[] }[];
 }) {
-  const { currentUser } = useAuthContext();
-  const homeId = currentUser?.home_id ?? "";
   const [openForms, setOpenForms] = useState<Set<string>>(new Set());
   const [caraFor, setCaraFor] = useState<string | null>(null);
   const [schedSearch, setSchedSearch] = useState("");
@@ -531,24 +555,17 @@ function TodayScheduleTab({
   // Group today's schedule by YP
   const byYP = schedAllYP.map((yp) => {
     const ypMeds = medications.filter((m) => m.child_id === yp.id && m.is_active);
-    const ypSchedule = todaySchedule.filter((a) => a.child_id === yp.id);
 
-    // Also include PRN meds even if not in today_schedule
-    const allEntries: Array<{ med: Medication; admin: MedicationAdministration | null }> = [];
+    // Every dose of today's, and always one place to record the next: the dose
+    // that is due or, when none is, beneath the last one recorded.
+    const allEntries: Array<{ med: Medication; admin: MedicationAdministration | null; canRecord: boolean }> = [];
 
     for (const med of ypMeds) {
-      if (med.type === "prn") {
-        // PRNs: show any recorded today
-        const prnToday = todaySchedule.filter((a) => a.medication_id === med.id);
-        if (prnToday.length > 0) {
-          prnToday.forEach((a) => allEntries.push({ med, admin: a }));
-        } else {
-          allEntries.push({ med, admin: null });
-        }
-      } else {
-        const schedAdmin = ypSchedule.find((a) => a.medication_id === med.id);
-        allEntries.push({ med, admin: schedAdmin ?? null });
-      }
+      const doses = todaySchedule.filter((a) => a.medication_id === med.id);
+      const anyDue = doses.some((a) => a.status === "scheduled");
+      doses.forEach((admin, i) =>
+        allEntries.push({ med, admin, canRecord: anyDue ? admin.status === "scheduled" : i === doses.length - 1 }));
+      if (doses.length === 0) allEntries.push({ med, admin: null, canRecord: true });
     }
 
     return { yp, entries: allEntries };
@@ -657,6 +674,7 @@ function TodayScheduleTab({
       {/* Per-YP schedule */}
       {byYP.map(({ yp, entries }) => {
         const ypExceptions = todayExceptions.filter((e) => e.child_id === yp.id);
+        const medCount = new Set(entries.map((e) => e.med.id)).size;
         return (
           <div key={yp.id} className="rounded-2xl border bg-white overflow-hidden">
             {/* YP header */}
@@ -664,7 +682,7 @@ function TodayScheduleTab({
               <Avatar name={yp.preferred_name || yp.first_name} size="md" />
               <div className="flex-1">
                 <div className="font-bold text-slate-900">{yp.preferred_name || yp.first_name}</div>
-                <div className="text-xs text-slate-500">{entries.length} medication{entries.length !== 1 ? "s" : ""} active</div>
+                <div className="text-xs text-slate-500">{medCount} medication{medCount !== 1 ? "s" : ""} active</div>
               </div>
               {ypExceptions.length > 0 && (
                 <Badge variant="destructive" className="gap-1">
@@ -682,11 +700,10 @@ function TodayScheduleTab({
 
             {/* Medication entries */}
             <div className="divide-y divide-slate-100">
-              {entries.map(({ med, admin }, idx) => {
+              {entries.map(({ med, admin, canRecord }, idx) => {
                 const isPRN = med.type === "prn";
                 const status = admin?.status;
                 const isException = status === "refused" || status === "missed" || status === "late";
-                const isScheduled = status === "scheduled" || (!admin && !isPRN);
                 const formKey = `${med.id}-${admin?.id ?? "new"}`;
                 const isFormOpen = openForms.has(formKey);
                 const showCara = caraFor === formKey;
@@ -781,7 +798,7 @@ function TodayScheduleTab({
                         )}
 
                         {/* Admin form or PRN record button */}
-                        {(isScheduled || isPRN) && (
+                        {canRecord && (
                           <div className="mt-3">
                             {!isFormOpen ? (
                               <Button
@@ -791,30 +808,11 @@ function TodayScheduleTab({
                                 onClick={() => toggleForm(formKey)}
                               >
                                 <Plus className="h-3 w-3" />
-                                {isPRN ? "Record PRN Administration" : "Record Administration"}
+                                {isPRN ? "Record PRN Administration" : admin && status !== "scheduled" ? "Record another dose" : "Record Administration"}
                               </Button>
                             ) : (
                               <AdminForm
-                                admin={admin ?? {
-                                  id: `tmp-${med.id}`,
-                                  medication_id: med.id,
-                                  child_id: med.child_id,
-                                  scheduled_time: new Date().toISOString(),
-                                  actual_time: null,
-                                  status: "scheduled",
-                                  administered_by: null,
-                                  witnessed_by: null,
-                                  dose_given: null,
-                                  reason_not_given: null,
-                                  notes: null,
-                                  prn_reason: null,
-                                  prn_effectiveness: null,
-                                  home_id: homeId,
-                                  created_at: new Date().toISOString(),
-                                  updated_at: new Date().toISOString(),
-                                  created_by: currentUser?.id ?? "",
-                                  updated_by: currentUser?.id ?? "",
-                                }}
+                                due={admin?.status === "scheduled" ? admin : null}
                                 medication={med}
                                 onClose={() => toggleForm(formKey)}
                               />

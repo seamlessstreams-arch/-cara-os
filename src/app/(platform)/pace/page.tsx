@@ -16,6 +16,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DictationButton } from "@/components/common/dictation-button";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { getStaffName } from "@/lib/seed-data";
 import type { YoungPerson, StaffMember } from "@/types";
 
 interface YPEnriched extends YoungPerson {
@@ -310,8 +313,9 @@ function ChildTab() {
   const { data: ypResp } = useYoungPeople();
   const children = ypResp?.data ?? [];
   const [childId, setChildId] = useState<string>("");
-  const { data: profResp } = useChildPaceProfile(childId || null);
+  const { data: profResp, isError } = useChildPaceProfile(childId || null);
   const update = useUpdateChildPaceProfile();
+  const canEdit = usePermissions().can(PERMISSIONS.EDIT_YOUNG_PEOPLE);
   const profile = profResp?.data.profile;
   const [edit, setEdit] = useState<EditState | null>(null);
 
@@ -342,19 +346,26 @@ function ChildTab() {
             <SelectContent>{children.map((c) => <SelectItem key={c.id} value={c.id}>{c.preferred_name || c.first_name || c.id}</SelectItem>)}</SelectContent>
           </Select>
         </div>
-        {childId && !edit && <Button size="sm" variant="outline" onClick={startEdit}>{profile ? "Edit" : "Create profile"}</Button>}
+        {/* Not before it has loaded: an empty form would be saved over what is there. */}
+        {canEdit && profResp && !edit && <Button size="sm" variant="outline" onClick={startEdit}>{profile ? "Edit" : "Create profile"}</Button>}
       </div>
 
       {childId && !edit && (
         <Card><CardContent className="space-y-3 pt-5">
-          {!profile ? <p className="text-sm text-[var(--cs-text-muted)]">No PACE profile yet for this child. Use Create profile to capture what works.</p> : (
+          {!profile ? (
+            <p className="text-sm text-[var(--cs-text-muted)]">
+              {isError ? "This child's profile couldn't be loaded, so there may be one that you can't see here. Please refresh the page."
+                : !profResp ? "Loading…"
+                : `No PACE profile yet for this child.${canEdit ? " Use Create profile to capture what works." : ""}`}
+            </p>
+          ) : (
             <>
               {PROFILE_FIELDS.map((f) => {
                 const vals = ((profile))[f.key] as string[] | undefined;
                 return vals && vals.length ? <div key={f.key as string}><p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">{f.label}</p><List items={vals} /></div> : null;
               })}
               {profile.preferredDebriefStyle && <div><p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">Preferred debrief style</p><p className="text-sm text-[var(--cs-text-secondary)]">{profile.preferredDebriefStyle}</p></div>}
-              <p className="text-[11px] text-[var(--cs-text-gentle)]">Updated by {profile.updatedBy} · {new Date(profile.updatedAt).toLocaleDateString("en-GB")}</p>
+              <p className="text-[11px] text-[var(--cs-text-gentle)]">Updated by {getStaffName(profile.updatedBy ?? "")} · {new Date(profile.updatedAt).toLocaleDateString("en-GB")}</p>
             </>
           )}
         </CardContent></Card>

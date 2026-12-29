@@ -4,6 +4,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/http/error-message";
 
 /** Success toast with a green checkmark */
 export function toastSuccess(message: string, description?: string) {
@@ -71,6 +72,15 @@ export const careToast = {
   formSaved: () =>
     toastSuccess("Form saved", "Record updated successfully."),
 
-  actionFailed: (action: string) =>
-    toastError(`${action} failed`, "Please try again."),
+  /** The record is stored, but something that follows from it is not, so somebody
+   *  has to do that part by hand. Stays on screen until it is closed. */
+  followUpIncomplete: (what: string, notUpdated: string[]) =>
+    toast.warning(`${what} is saved, but Cara couldn't do everything that goes with it`, {
+      description: notUpdated.join(" "), duration: Infinity, closeButton: true,
+    }),
+
+  /** Pass the error when there is one: the server says why, and "try again" is
+   *  the wrong advice when it has refused. */
+  actionFailed: (action: string, err?: unknown) =>
+    toastError(`${action} failed`, errorMessage(err, "Please try again.")),
 };

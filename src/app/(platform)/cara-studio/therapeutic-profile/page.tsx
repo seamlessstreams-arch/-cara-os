@@ -11,6 +11,7 @@
 
 import React, { useState } from "react";
 import { PageShell } from "@/components/ui/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
@@ -205,7 +206,7 @@ export default function TherapeuticProfilePage() {
                 {profile.status}
               </Badge>
               <span className="text-[10px] text-[var(--cs-text-muted)]">Version {profile.version}</span>
-              {profile.approved_by && <span className="text-[10px] text-[var(--cs-text-muted)]">Approved by {profile.approved_by}</span>}
+              {profile.approved_by && <span className="text-[10px] text-[var(--cs-text-muted)]">Approved by {staffNameOrText(profile.approved_by)}</span>}
               <span className="text-[10px] text-[var(--cs-text-muted)]">Updated: {new Date(profile.updated_at).toLocaleDateString("en-GB")}</span>
             </div>
 

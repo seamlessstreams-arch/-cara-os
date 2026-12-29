@@ -78,12 +78,12 @@ async function fetchMissingData(sb: NonNullable<ReturnType<typeof createServerCl
   const { data: rawEpisodes } = await sb.from("missing_episodes")
     .select("*")
     .eq("child_id", childId)
-    .gte("date", cutoff)
-    .order("date", { ascending: true });
+    .gte("date_missing", cutoff)
+    .order("date_missing", { ascending: true });
 
   const episodes: MissingEpisode[] = (rawEpisodes ?? []).map((e: any) => ({
     id: e.id,
-    date: e.date,
+    date: e.date_missing,
     startTime: e.start_time ?? "18:00",
     endDate: e.end_date ?? undefined,
     endTime: e.end_time ?? undefined,

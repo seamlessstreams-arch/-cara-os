@@ -10,6 +10,7 @@ import {
   Sparkles, RefreshCw, XCircle, Clock, Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -139,7 +140,7 @@ export default function InspectionReadinessPackPage() {
   const needsRefreshCount = entries.filter((e) => e.in_pack_status === "needs_refresh").length;
   const avgQuality = totalItems > 0
     ? (entries.reduce((sum, e) => sum + e.evidence_quality_rating, 0) / totalItems).toFixed(1)
-    : "0.0";
+    : "—";
 
   /* ── export columns ─────────────────────────────────────────────── */
   const exportCols: ExportColumn<ReadinessItem>[] = [
@@ -179,7 +180,7 @@ export default function InspectionReadinessPackPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
             { label: "Total Items", value: totalItems, icon: Folder, colour: "text-indigo-600" },
-            { label: "Ready %", value: `${readyPct}%`, icon: CheckCircle2, colour: "text-emerald-600" },
+            { label: "Ready %", value: `${formatRate(readyPct)}`, icon: CheckCircle2, colour: "text-emerald-600" },
             { label: "Needs Refresh", value: needsRefreshCount, icon: RefreshCw, colour: "text-amber-600" },
             { label: "Avg Quality (1-5)", value: avgQuality, icon: Star, colour: "text-[var(--cs-cara-gold)]" },
           ].map((s) => (

@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,10 +50,11 @@ const parseHbA1c = (s?: string): number | null => {
   return m ? parseFloat(m[1]) : null;
 };
 
-const isOnTarget = (r: DiabeticCarePlan): boolean => {
+/** null when either figure is missing: nobody can say which side it falls. */
+const isOnTarget = (r: DiabeticCarePlan): boolean | null => {
   const latest = parseHbA1c(r.hba1c_latest);
   const target = parseHbA1c(r.hba1c_target);
-  if (latest == null || target == null) return false;
+  if (latest == null || target == null) return null;
   return latest <= target + 5; // within 5 mmol/mol of target counts as on-target band
 };
 
@@ -218,9 +220,9 @@ export default function ChildDiabeticCarePlanPage() {
                         <Badge variant="outline" className="bg-sky-100 text-sky-800">{DIABETES_TYPE_LABEL[r.diabetes_type]}</Badge>
                         {r.hba1c_latest && (
                           <Badge variant="outline" className={cn(
-                            onTargetFlag ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-800",
+                            onTargetFlag ? "bg-green-50 text-green-700" : onTargetFlag === false ? "bg-amber-50 text-amber-800" : "bg-slate-50 text-slate-700",
                           )}>
-                            HbA1c {r.hba1c_latest}{onTargetFlag ? " · on target" : " · above target"}
+                            HbA1c {r.hba1c_latest}{onTargetFlag === null ? "" : onTargetFlag ? " · on target" : " · above target"}
                           </Badge>
                         )}
                         <Badge variant="outline" className="bg-blue-50 text-blue-700">Self-manage: {DIABETES_SELF_MANAGE_LEVEL_LABEL[r.child_can_self_manage]}</Badge>
@@ -304,13 +306,10 @@ export default function ChildDiabeticCarePlanPage() {
                         </div>
                         <div className={cn(
                           "rounded p-2 border",
-                          onTargetFlag ? "border-green-300 bg-green-50" : "border-amber-300 bg-amber-50",
+                          onTargetFlag ? "border-green-300 bg-green-50" : onTargetFlag === false ? "border-amber-300 bg-amber-50" : "bg-white",
                         )}>
-                          <p className={cn("text-xs font-semibold", onTargetFlag ? "text-green-800" : "text-amber-800")}>
-                            {onTargetFlag ? "Within target band" : "Above target band"}
-                          </p>
-                          <p className={cn("text-xs mt-0.5", onTargetFlag ? "text-green-700" : "text-amber-700")}>
-                            Reviewed quarterly with paediatric diabetes team
+                          <p className={cn("text-xs font-semibold", onTargetFlag ? "text-green-800" : onTargetFlag === false ? "text-amber-800" : "text-muted-foreground")}>
+                            {onTargetFlag === null ? "Latest or target figure not recorded" : onTargetFlag ? "Within target band" : "Above target band"}
                           </p>
                         </div>
                       </div>
@@ -423,7 +422,7 @@ export default function ChildDiabeticCarePlanPage() {
                     <SmartLinkPanel sourceType="diabetic-care-plan" sourceId={r.id} childId={r.child_id} compact />
 
                     <div className="text-xs text-muted-foreground border-t pt-2">
-                      Plan logged by {getStaffName("staff_darren")} · Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
+                      {!isLiveTenant() && `Plan logged by ${getStaffName("staff_darren")} · `}Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
                     </div>
                   </CardContent>
                 )}

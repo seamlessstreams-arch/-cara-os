@@ -16,6 +16,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -163,8 +164,8 @@ export default function EmergencyPlacementsPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
             { label: "Total Requests (12 mo)", value: stats.total,                     icon: <PhoneCall className="h-4 w-4" />, color: "text-blue-600" },
-            { label: "Accepted",               value: `${stats.accepted} (${stats.acceptedPct}%)`, icon: <CheckCircle2 className="h-4 w-4" />, color: "text-green-600" },
-            { label: "Avg Response Time",       value: `${stats.avgResponse} mins`,    icon: <Timer className="h-4 w-4" />,      color: "text-amber-600" },
+            { label: "Accepted",               value: `${stats.accepted} (${formatRate(stats.acceptedPct)})`, icon: <CheckCircle2 className="h-4 w-4" />, color: "text-green-600" },
+            { label: "Avg Response Time",       value: stats.avgResponse === null ? "—" : `${stats.avgResponse} mins`,    icon: <Timer className="h-4 w-4" />,      color: "text-amber-600" },
             { label: "Out-of-Hours",            value: stats.ooh,                      icon: <Clock className="h-4 w-4" />,      color: "text-purple-600" },
           ].map((s) => (
             <Card key={s.label}>

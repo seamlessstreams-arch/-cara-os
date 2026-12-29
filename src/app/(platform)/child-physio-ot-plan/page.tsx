@@ -12,6 +12,7 @@ import {
   CheckCircle,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { cn, todayStr } from "@/lib/utils";
@@ -482,7 +483,7 @@ export default function ChildPhysioOtPlanPage() {
 
                   {/* footer */}
                   <div className="text-xs text-gray-400 pt-2 border-t">
-                    Coordinated by key worker {getStaffName(r.key_worker)} · Plan reviewed by {getStaffName("staff_darren")}
+                    Coordinated by key worker {getStaffName(r.key_worker)}{!isLiveTenant() && ` · Plan reviewed by ${getStaffName("staff_darren")}`}
                   </div>
                 </div>
               )}

@@ -20,6 +20,9 @@
 
 import { NextResponse } from "next/server";
 import { isMissingTableError } from "@/lib/supabase/table-probe";
+import { databaseErrorCode, logRecordingFailure, recordingFailureReason } from "@/lib/supabase/recording";
+import { errorMessage } from "@/lib/http/error-message";
+import { InputError } from "@/lib/http/input-error";
 
 /** Postgres / PostgREST codes meaning "the thing you queried does not exist". */
 const MISSING_STORAGE_CODES = new Set([
@@ -70,4 +73,55 @@ export function storageFailure(feature: string, error: StorageQueryError): NextR
     },
     { status: 503 },
   );
+}
+
+/** The same, from whatever a failed read threw. */
+export function loadFailure(feature: string, err: unknown): NextResponse {
+  return storageFailure(feature, { message: errorMessage(err), code: databaseErrorCode(err) ?? undefined });
+}
+
+/** A handler that shows something: whatever goes wrong is answered as "could not be loaded". */
+export function loading<A extends unknown[]>(feature: string, handler: (...args: A) => Promise<Response>) {
+  return async (...args: A): Promise<Response> => {
+    try {
+      return await handler(...args);
+    } catch (err) {
+      return loadFailure(feature, err);
+    }
+  };
+}
+
+/**
+ * The same, for something staff were trying to SAVE. Screens show `error` as it
+ * stands, so it opens with the one thing that matters: this is not stored.
+ *
+ * `what` starts the sentence ("This entry"). The reason names a database code
+ * but never the record's contents, and neither does the log.
+ *
+ * Something the person can put right themselves (InputError) is not a storage
+ * failure: it goes back as a 400 in its own words.
+ */
+export function saveFailure(what: string, err: unknown): NextResponse {
+  if (err instanceof InputError) return NextResponse.json({ error: err.message }, { status: 400 });
+  logRecordingFailure(`${what} not saved`, err);
+  return NextResponse.json(
+    {
+      ok: false,
+      error: `${what} has not been saved. ${recordingFailureReason(err)} Keep a copy of what you typed and tell your manager.`,
+      storage_unavailable: true,
+      code: databaseErrorCode(err),
+    },
+    { status: 503 },
+  );
+}
+
+/** A handler that saves something: whatever goes wrong is answered as "not saved". */
+export function saving<A extends unknown[]>(what: string, handler: (...args: A) => Promise<Response>) {
+  return async (...args: A): Promise<Response> => {
+    try {
+      return await handler(...args);
+    } catch (err) {
+      return saveFailure(what, err);
+    }
+  };
 }

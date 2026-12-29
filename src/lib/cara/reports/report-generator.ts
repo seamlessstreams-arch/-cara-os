@@ -16,6 +16,8 @@
 // Server-side only — never import in client components.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { InputError } from "@/lib/http/input-error";
+import { logRecordingFailure } from "@/lib/supabase/recording";
 import { createServerClient } from "@/lib/supabase/server";
 import type {
   ReportGenerationRequest,
@@ -23,11 +25,11 @@ import type {
   ChildReport,
   ChildReportSection,
   ChildReportEvidence,
-  ChildReportEvidenceInsert,
   ReportAudience,
   NormalisedEvidence,
   RiskTier,
 } from "@/types/cara-reports";
+import { REPORT_STATUS_LABELS, REPORT_TYPE_LABELS } from "@/types/cara-reports";
 import { reportGenerationRequestSchema, reportOutputSchema } from "@/lib/cara/ai/schemas";
 import type { ReportOutput } from "@/lib/cara/ai/schemas";
 import { getAgent } from "@/lib/cara/agents/agent-registry";
@@ -45,12 +47,14 @@ import { generateCaraJSON, generateCaraContent } from "@/lib/cara/ai/provider";
 import { sanitiseOutput, validateOutputSafety } from "@/lib/cara/ai/safety";
 import { writeCaraAudit } from "@/lib/cara/audit/cara-audit";
 import { isDemoReportId } from "./demo-report-id";
+import { demoReportList, keepDemoReport, keptDemoReport, type FullReport } from "./demo-reports";
 
 import { seedDay } from "@/lib/seed-date";
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-function demoId(): string {
-  return `demo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+/** Ids starting "demo-" are only ever minted where there is no database. */
+function newId(): string {
+  return createServerClient() ? crypto.randomUUID() : `demo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function nowISO(): string {
@@ -112,9 +116,7 @@ export async function generateChildReport(
   // ── 4. Retrieve child profile ───────────────────────────────────────────
   const childProfile = await retrieveChildProfile(request.childId, request.homeId);
   if (!childProfile) {
-    throw new Error(
-      `Child profile not found for childId=${request.childId}, homeId=${request.homeId}`,
-    );
+    throw new InputError("That child isn't on this home's list. Please choose them again.");
   }
 
   // ── 5. Retrieve evidence ────────────────────────────────────────────────
@@ -134,7 +136,9 @@ export async function generateChildReport(
     ? sectionTemplates.filter((t) => request.includeSections!.includes(t.key))
     : sectionTemplates;
 
-  const evidenceSummary = summariseEvidence(evidence);
+  // With their ids, which is how Cara says which records back a section.
+  const evidenceSummary = evidence.length === 0
+    ? summariseEvidence(evidence) : evidence.map((e) => `${e.id} ${summariseEvidence([e])}`).join("\n");
   const writingInstructions = buildWritingPrompt(request.audience);
 
   const childContext = [
@@ -217,7 +221,7 @@ Rules:
   let sections: ChildReportSection[];
   let evidenceLinks: ChildReportEvidence[];
   let overallSummary: string;
-  const reportId = demoId();
+  const reportId = newId();
   const now = nowISO();
 
   if (aiResult.data) {
@@ -229,7 +233,7 @@ Rules:
 
       if (aiSection) {
         return {
-          id: demoId(),
+          id: newId(),
           report_id: reportId,
           section_key: template.key,
           title: aiSection.sectionTitle || template.title,
@@ -267,45 +271,49 @@ Rules:
         const parts = evidenceId.split("::");
         if (parts.length !== 2) continue;
 
+        // Only records it was given: one it made up is not evidence.
         const sourceEvidence = evidence.find(
           (e) => e.sourceTable === parts[0] && e.sourceRecordId === parts[1],
         );
+        if (!sourceEvidence) continue;
 
         evidenceLinks.push({
-          id: demoId(),
+          id: newId(),
           section_id: matchingSection.id,
           report_id: reportId,
           source_table: parts[0],
           source_record_id: parts[1],
-          source_date: sourceEvidence?.date ?? now.slice(0, 10),
-          excerpt: sourceEvidence?.summary?.slice(0, 200) ?? null,
+          source_date: sourceEvidence.date,
+          excerpt: sourceEvidence.summary.slice(0, 200) || null,
           reasoning: null,
-          relevance_score: sourceEvidence ? 0.8 : 0.5,
-          is_child_voice: sourceEvidence?.tags.includes("child_voice") ?? false,
+          relevance_score: 0.8,
+          is_child_voice: sourceEvidence.tags.includes("child_voice"),
           is_primary: false,
           created_at: now,
         });
       }
     }
+    for (const section of sections) section.evidence_count = evidenceLinks.filter((l) => l.section_id === section.id).length;
   } else {
     // AI failed — create fallback sections for all templates
     overallSummary =
-      "Cara was unable to generate this report automatically. " +
-      "All sections require manual completion by the reviewing manager. " +
-      `AI error: ${aiResult.error ?? "Unknown error"}`;
+      "Cara couldn't write this report, so each section needs to be written by hand. " +
+      `${evidence.length === 0 ? "No records were" : `${evidence.length} record${evidence.length === 1 ? " was" : "s were"}`} found for these dates.`;
 
-    sections = filteredTemplates.map((template) =>
-      buildFallbackSection(reportId, template, now),
-    );
+    sections = filteredTemplates.map((template) => ({
+      ...buildFallbackSection(reportId, template, now),
+      content: "Cara couldn't write this section. Please write it by hand.",
+      evidence_status: "manager_input_required",
+      confidence_score: null,
+    }));
     evidenceLinks = [];
   }
 
   // ── 11. Create the ChildReport object ───────────────────────────────────
   const riskTier = computeRiskTier(evidence);
-  const overallConfidence = computeOverallConfidence(sections);
+  const overallConfidence = aiResult.data ? computeOverallConfidence(sections) : null;
   const evidenceGapCount = countEvidenceGaps(sections);
   const childVoiceIncluded = hasChildVoice(evidence);
-  const durationMs = Date.now() - startTime;
 
   const report: ChildReport = {
     id: reportId,
@@ -314,7 +322,7 @@ Rules:
     child_id: request.childId,
     report_type: request.reportType,
     audience: request.audience,
-    title: `${childProfile.firstName} ${childProfile.lastName} — ${request.reportType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}`,
+    title: `${childProfile.firstName} ${childProfile.lastName} — ${REPORT_TYPE_LABELS[request.reportType]}`,
     status: "draft",
     version: 1,
     parent_report_id: null,
@@ -340,196 +348,39 @@ Rules:
     updated_at: now,
   };
 
-  // ── 12. Persist to database ─────────────────────────────────────────────
+  // ── 12. Keep it ─────────────────────────────────────────────────────────
+  // If it can't be kept this throws: a report on screen that isn't stored is lost
+  // the moment the page closes.
   const sb = createServerClient();
-
-  if (sb) {
-    try {
-      // Insert agent run
-      const { data: agentRunData } = await sb.from("cara_agent_runs")
-        .insert({
-          organisation_id: request.organisationId,
-          home_id: request.homeId,
-          agent_id: "report_generator_agent",
-          status: "completed",
-          triggered_by: request.requestedBy,
-          trigger_type: "manual",
-          input_params: {
-            reportType: request.reportType,
-            audience: request.audience,
-            childId: request.childId,
-            dateRangeStart: request.dateRangeStart,
-            dateRangeEnd: request.dateRangeEnd,
-          },
-          output_summary: overallSummary.slice(0, 500),
-          output_data: { sectionCount: sections.length, evidenceLinkCount: evidenceLinks.length },
-          error_message: aiResult.error ?? null,
-          tokens_used: null,
-          duration_ms: durationMs,
-          parent_run_id: null,
-          child_id: request.childId,
-          report_id: null, // updated after report insert
-          risk_tier: riskTier,
-          requires_approval: riskClassification.requiresApproval,
-          approved_by: null,
-          approved_at: null,
-        })
-        .select("id")
-        .single();
-
-      const agentRunId = agentRunData?.id ?? null;
-
-      // Insert report
-      const { data: reportData } = await sb.from("child_reports")
-        .insert({
-          organisation_id: report.organisation_id,
-          home_id: report.home_id,
-          child_id: report.child_id,
-          report_type: report.report_type,
-          audience: report.audience,
-          title: report.title,
-          status: report.status,
-          version: report.version,
-          parent_report_id: null,
-          date_range_start: report.date_range_start,
-          date_range_end: report.date_range_end,
-          overall_summary: report.overall_summary,
-          overall_confidence_score: report.overall_confidence_score,
-          risk_tier: report.risk_tier,
-          child_voice_included: report.child_voice_included,
-          evidence_gap_count: report.evidence_gap_count,
-          agent_run_id: agentRunId,
-          requested_by: report.requested_by,
-          generated_at: report.generated_at,
-          reviewed_by: null,
-          reviewed_at: null,
-          review_notes: null,
-          approved_by: null,
-          approved_at: null,
-          rejection_reason: null,
-          locked_by: null,
-          locked_at: null,
-        })
-        .select("id, created_at, updated_at")
-        .single();
-
-      if (reportData) {
-        report.id = reportData.id;
-        report.agent_run_id = agentRunId;
-        report.created_at = reportData.created_at;
-        report.updated_at = reportData.updated_at;
-
-        // Update agent run with report_id
-        if (agentRunId) {
-          await sb.from("cara_agent_runs")
-            .update({ report_id: reportData.id })
-            .eq("id", agentRunId);
-        }
-
-        // Insert sections
-        const sectionInserts = sections.map((s) => ({
-          report_id: reportData.id,
-          section_key: s.section_key,
-          title: s.title,
-          order: s.order,
-          content: s.content,
-          structured_content: s.structured_content,
-          evidence_status: s.evidence_status,
-          confidence_score: s.confidence_score,
-          evidence_count: s.evidence_count,
-          child_voice_present: s.child_voice_present,
-          manager_note: null,
-          manager_edited: false,
-          last_edited_by: null,
-          last_edited_at: null,
-        }));
-
-        const { data: sectionData } = await sb.from("child_report_sections")
-          .insert(sectionInserts)
-          .select("id, section_key, created_at, updated_at");
-
-        if (sectionData) {
-          // Map DB IDs back to our section objects
-          for (const dbSection of sectionData) {
-            const localSection = sections.find(
-              (s) => s.section_key === dbSection.section_key,
-            );
-            if (localSection) {
-              localSection.id = dbSection.id;
-              localSection.report_id = reportData.id;
-              localSection.created_at = dbSection.created_at;
-              localSection.updated_at = dbSection.updated_at;
-            }
-          }
-
-          // Insert evidence links with correct section/report IDs
-          if (evidenceLinks.length > 0) {
-            const evidenceInserts: ChildReportEvidenceInsert[] = evidenceLinks.map((el) => {
-              const matchedSection = sections.find(
-                (s) => s.section_key === sections.find((orig) => orig.id === el.section_id)?.section_key,
-              );
-              // Resolve the section_id via the section_key match
-              const dbSectionRow = sectionData.find(
-                (dbS: { section_key: string }) =>
-                  dbS.section_key ===
-                  sections.find((s) => s.id === el.section_id || s.id === matchedSection?.id)?.section_key,
-              );
-
-              return {
-                section_id: dbSectionRow?.id ?? el.section_id,
-                report_id: reportData.id,
-                source_table: el.source_table,
-                source_record_id: el.source_record_id,
-                source_date: el.source_date,
-                excerpt: el.excerpt,
-                reasoning: el.reasoning,
-                relevance_score: el.relevance_score,
-                is_child_voice: el.is_child_voice,
-                is_primary: el.is_primary,
-              };
-            });
-
-            const { data: evidenceData } = await sb.from("child_report_evidence")
-              .insert(evidenceInserts)
-              .select("id, section_id, created_at");
-
-            if (evidenceData) {
-              for (let i = 0; i < evidenceData.length && i < evidenceLinks.length; i++) {
-                evidenceLinks[i].id = evidenceData[i].id;
-                evidenceLinks[i].report_id = reportData.id;
-                evidenceLinks[i].section_id = evidenceData[i].section_id;
-                evidenceLinks[i].created_at = evidenceData[i].created_at;
-              }
-            }
-          }
-        }
-      }
-
-      // Write audit event
-      await writeCaraAudit({
-        organisationId: request.organisationId,
-        homeId: request.homeId,
-        childId: request.childId,
-        actorId: request.requestedBy,
-        eventType: "report_generated",
-        entityType: "report",
-        entityId: report.id,
-        summary: `Generated ${request.reportType} for ${childProfile.firstName} ${childProfile.lastName} (${request.dateRangeStart} to ${request.dateRangeEnd})`,
-        metadata: {
-          reportType: request.reportType,
-          audience: request.audience,
-          sectionCount: sections.length,
-          evidenceLinkCount: evidenceLinks.length,
-          overallConfidence: overallConfidence,
-          riskTier: riskTier,
-          durationMs: durationMs,
-          aiError: aiResult.error ?? null,
-        },
-      });
-    } catch (err) {
-      console.error("[cara-report-generator] Database persistence failed:", err);
-      // Fall through — return the in-memory objects with demo IDs
-    }
+  if (!sb) {
+    keepDemoReport({ report, sections, evidence: evidenceLinks });
+  } else {
+    report.agent_run_id = await logRun(sb, report, {
+      error: aiResult.error ?? null,
+      durationMs: Date.now() - startTime,
+      requiresApproval: riskClassification.requiresApproval,
+      made: { sectionCount: sections.length, evidenceLinkCount: evidenceLinks.length },
+    });
+    await storeReport(sb, { report, sections, evidence: evidenceLinks });
+    await writeCaraAudit({
+      organisationId: report.organisation_id,
+      homeId: report.home_id,
+      childId: report.child_id,
+      actorId: report.requested_by,
+      eventType: "report_generated",
+      entityType: "report",
+      entityId: report.id,
+      summary: `Generated ${report.report_type} for ${childProfile.firstName} ${childProfile.lastName} (${report.date_range_start} to ${report.date_range_end})`,
+      metadata: {
+        reportType: report.report_type,
+        audience: report.audience,
+        sectionCount: sections.length,
+        evidenceLinkCount: evidenceLinks.length,
+        overallConfidence,
+        riskTier,
+        aiError: aiResult.error ?? null,
+      },
+    });
   }
 
   // ── 13/14. Return result ────────────────────────────────────────────────
@@ -542,6 +393,60 @@ Rules:
   };
 }
 
+// ── Storing a report ──────────────────────────────────────────────────────
+
+type Client = NonNullable<ReturnType<typeof createServerClient>>;
+
+/** What a query answered, or the database's refusal thrown. */
+async function answered<T>(query: PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
+  const { data, error } = await query;
+  if (error) throw error;
+  if (data === null) throw new Error("The database answered without the saved record.");
+  return data;
+}
+
+/** Keeps a note of what Cara was asked for. The report doesn't depend on it. */
+async function logRun(
+  sb: Client, report: ChildReport,
+  run: { error: string | null; durationMs: number; requiresApproval: boolean; made: Record<string, number> },
+): Promise<string | null> {
+  const { data, error } = await sb.from("cara_agent_runs").insert({
+    organisation_id: report.organisation_id, home_id: report.home_id, agent_id: "report_generator_agent",
+    status: "completed", triggered_by: report.requested_by, trigger_type: "manual",
+    input_params: {
+      reportType: report.report_type, audience: report.audience, childId: report.child_id,
+      dateRangeStart: report.date_range_start, dateRangeEnd: report.date_range_end,
+    },
+    output_summary: report.overall_summary?.slice(0, 500) ?? null, output_data: run.made, error_message: run.error,
+    tokens_used: null, duration_ms: run.durationMs, parent_run_id: null, child_id: report.child_id, report_id: report.id,
+    risk_tier: report.risk_tier, requires_approval: run.requiresApproval, approved_by: null, approved_at: null,
+  }).select("id").single();
+  if (error) logRecordingFailure("Cara's log of a report", error);
+  return data?.id ?? null;
+}
+
+/** All of it or none: a report missing some of its sections is taken out again, so
+ *  nobody approves one without knowing. */
+async function storeReport(sb: Client, { report, sections, evidence }: FullReport): Promise<void> {
+  const { created_at: _created, updated_at: _updated, ...row } = report;
+  try {
+    Object.assign(report, await answered(sb.from("child_reports").insert(row).select("created_at, updated_at").single()));
+    if (sections.length > 0) {
+      await answered(sb.from("child_report_sections")
+        .insert(sections.map(({ created_at: _c, updated_at: _u, ...section }) => section)).select("id"));
+    }
+    if (evidence.length > 0) {
+      await answered(sb.from("child_report_evidence")
+        .insert(evidence.map(({ created_at: _c, ...link }) => link)).select("id"));
+    }
+  } catch (err) {
+    await sb.from("child_report_evidence").delete().eq("report_id", report.id);
+    await sb.from("child_report_sections").delete().eq("report_id", report.id);
+    await sb.from("child_reports").delete().eq("id", report.id);
+    throw err;
+  }
+}
+
 // ── Fallback Section Builder ──────────────────────────────────────────────
 
 function buildFallbackSection(
@@ -550,7 +455,7 @@ function buildFallbackSection(
   now: string,
 ): ChildReportSection {
   return {
-    id: demoId(),
+    id: newId(),
     report_id: reportId,
     section_key: template.key,
     title: template.title,
@@ -576,47 +481,76 @@ function buildFallbackSection(
 // GET REPORT
 // ══════════════════════════════════════════════════════════════════════════════
 
-export async function getReport(
-  reportId: string,
-): Promise<{
-  report: ChildReport;
-  sections: ChildReportSection[];
-  evidence: ChildReportEvidence[];
-} | null> {
+export async function getReport(reportId: string): Promise<FullReport | null> {
   const sb = createServerClient();
 
   if (!sb) {
+    const kept = keptDemoReport(reportId);
+    if (kept) return kept;
     // Only ids the demo generator actually minted. Anything else is a report
     // that does not exist, and the caller must be told so — see demo-report-id.
-    return isDemoReportId(reportId) ? getDemoReportData(reportId) : null;
+    if (!isDemoReportId(reportId)) return null;
+    const full = getDemoReportData(reportId);
+    Object.assign(full.report, demoReportList().find((r) => r.id === reportId));
+    keepDemoReport(full);
+    return full;
   }
 
-  const { data: report, error: reportError } = await sb.from("child_reports")
-    .select("*")
-    .eq("id", reportId)
-    .single();
+  // A refused read is thrown. "Not found" is a claim that there is no such report.
+  const { data: report, error } = await sb.from("child_reports").select("*").eq("id", reportId).maybeSingle();
+  if (error) throw error;
+  if (!report) return null;
 
-  if (reportError || !report) return null;
-
-  const { data: sections } = await sb.from("child_report_sections")
-    .select("*")
-    .eq("report_id", reportId)
-    .order("order", { ascending: true });
-
-  const { data: evidence } = await sb.from("child_report_evidence")
-    .select("*")
-    .eq("report_id", reportId);
-
-  return {
-    report: report as ChildReport,
-    sections: (sections ?? []) as ChildReportSection[],
-    evidence: (evidence ?? []) as ChildReportEvidence[],
-  };
+  const [sections, evidence] = await Promise.all([
+    answered(sb.from("child_report_sections").select("*").eq("report_id", reportId).order("order", { ascending: true })),
+    answered(sb.from("child_report_evidence").select("*").eq("report_id", reportId)),
+  ]);
+  return { report: report as ChildReport, sections: sections as ChildReportSection[], evidence: evidence as ChildReportEvidence[] };
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// UPDATE REPORT SECTION
+// CHANGING THE WORDING
 // ══════════════════════════════════════════════════════════════════════════════
+
+/** Approved, locked and archived reports are finished: their wording can't change. */
+function requireOpen(report: ChildReport): void {
+  if (report.status === "approved" || report.status === "locked" || report.status === "archived") {
+    throw new InputError(`This report is ${REPORT_STATUS_LABELS[report.status].toLowerCase()}, so its wording can't be changed.`);
+  }
+}
+
+/** Puts new wording into a section and keeps what it said before in the audit
+ *  trail. Null when there is no such section on this report. */
+async function reword(
+  reportId: string, sectionId: string, changedBy: string, content: string, how: "report_section_edited" | "report_section_rewritten",
+  also: { manager_edited?: boolean } = {},
+): Promise<ChildReportSection | null> {
+  const full = await getReport(reportId);
+  const section = full?.sections.find((s) => s.id === sectionId);
+  if (!full || !section) return null;
+  requireOpen(full.report);
+
+  const now = nowISO();
+  const changes = { content, last_edited_by: changedBy, last_edited_at: now, updated_at: now, ...also };
+  const before = section.content;
+  const sb = createServerClient();
+  if (!sb) return Object.assign(section, changes);
+
+  // Scoped by the report too: a section id alone would let one report's address
+  // edit another report's section.
+  const { data, error } = await sb.from("child_report_sections").update(changes)
+    .eq("id", sectionId).eq("report_id", reportId).select("*").maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+
+  await writeCaraAudit({
+    organisationId: full.report.organisation_id, homeId: full.report.home_id, childId: full.report.child_id,
+    actorId: changedBy, eventType: how, entityType: "report", entityId: reportId,
+    summary: `"${section.title}" reworded in "${full.report.title}"`,
+    metadata: { sectionId, before, after: content },
+  });
+  return data as ChildReportSection;
+}
 
 export async function updateReportSection(
   sectionId: string,
@@ -624,51 +558,7 @@ export async function updateReportSection(
   content: string,
   updatedBy: string,
 ): Promise<ChildReportSection | null> {
-  const sb = createServerClient();
-  const now = nowISO();
-
-  if (!sb) {
-    return {
-      id: sectionId,
-      report_id: reportId,
-      section_key: "unknown",
-      title: "Updated Section",
-      order: 1,
-      content,
-      structured_content: null,
-      evidence_status: "manager_input_required",
-      confidence_score: null,
-      evidence_count: 0,
-      child_voice_present: false,
-      manager_note: null,
-      manager_edited: true,
-      last_edited_by: updatedBy,
-      last_edited_at: now,
-      created_at: now,
-      updated_at: now,
-    };
-  }
-
-  const { data, error } = await sb.from("child_report_sections")
-    .update({
-      content,
-      manager_edited: true,
-      last_edited_by: updatedBy,
-      last_edited_at: now,
-    })
-    .eq("id", sectionId)
-    // Scope by the report too: a section id alone would let one report's URL
-    // edit another report's section. rewriteSection below already pairs them.
-    .eq("report_id", reportId)
-    .select("*")
-    .single();
-
-  if (error || !data) {
-    console.error("[cara-report-generator] Failed to update section:", error);
-    return null;
-  }
-
-  return data as ChildReportSection;
+  return reword(reportId, sectionId, updatedBy, content, "report_section_edited", { manager_edited: true });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -679,78 +569,40 @@ export async function rewriteSection(
   sectionId: string,
   reportId: string,
   audience: ReportAudience,
+  requestedBy: string,
 ): Promise<{ content: string; wasSanitised: boolean } | null> {
-  const sb = createServerClient();
+  const full = await getReport(reportId);
+  const section = full?.sections.find((s) => s.id === sectionId);
+  if (!full || !section?.content) return null;
+  requireOpen(full.report);
 
-  // Fetch the current section content
-  let sectionContent: string | null = null;
-  let sectionKey: string = "unknown";
-
-  if (sb) {
-    const { data } = await sb.from("child_report_sections")
-      .select("content, section_key")
-      .eq("id", sectionId)
-      .eq("report_id", reportId)
-      .single();
-
-    if (!data) return null;
-    sectionContent = data.content;
-    sectionKey = data.section_key;
-  } else {
-    // Demo mode — use a placeholder
-    sectionContent =
-      "Jayden has had a positive week with several achievements. " +
-      "He received a merit certificate for his artwork and has been engaging well with staff. " +
-      "There was one low-level incident involving a verbal disagreement with a peer, " +
-      "which was resolved quickly with de-escalation support.";
-    sectionKey = "overview";
-  }
-
-  if (!sectionContent) return null;
-
-  // Build the rewrite prompt using the humanised-writing module
-  const rewritePromptText = buildRewritePrompt(sectionContent, audience, sectionKey);
-
-  // Call AI
   const aiResponse = await generateCaraContent({
     systemPrompt:
       "You are rewriting a section of a UK children's home report for a different audience. " +
       "Preserve all facts and evidence. Adapt only the voice, tone, and style.",
-    userPrompt: rewritePromptText,
+    userPrompt: buildRewritePrompt(section.content, audience, section.section_key),
     temperature: 0.3,
   });
+  // Without an AI service the answer is a sample or an apology. Neither belongs in
+  // a child's report in place of what it says now.
+  if (createServerClient() && (aiResponse.provider === "stub" || aiResponse.provider === "error")) {
+    throw new InputError("Cara couldn't rewrite this section just now. Nothing has been changed.");
+  }
 
-  // Sanitise
   const sanitisedContent = sanitiseOutput(aiResponse.content);
   const wasSanitised = sanitisedContent !== aiResponse.content || aiResponse.wasSanitised;
-
-  // Validate safety
   const safetyResult = validateOutputSafety(sanitisedContent);
   if (!safetyResult.safe) {
     console.warn("[cara-report-generator] Rewrite safety warnings:", safetyResult.warnings);
   }
 
-  // Update in DB
-  if (sb) {
-    const now = nowISO();
-    await sb.from("child_report_sections")
-      .update({
-        content: sanitisedContent,
-        last_edited_at: now,
-      })
-      .eq("id", sectionId);
-  }
-
-  return { content: sanitisedContent, wasSanitised };
+  const updated = await reword(reportId, sectionId, requestedBy, sanitisedContent, "report_section_rewritten");
+  return updated ? { content: sanitisedContent, wasSanitised } : null;
 }
 
 // ── Demo Data ─────────────────────────────────────────────────────────────
 
-function getDemoReportData(reportId: string): {
-  report: ChildReport;
-  sections: ChildReportSection[];
-  evidence: ChildReportEvidence[];
-} {
+function getDemoReportData(reportId: string): FullReport {
   const now = nowISO();
 
   const report: ChildReport = {

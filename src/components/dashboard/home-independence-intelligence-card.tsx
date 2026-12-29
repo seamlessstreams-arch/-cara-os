@@ -105,7 +105,7 @@ export function HomeIndependenceIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.independence_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.independence_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.independence_score)}</span>
             )}
           </CardTitle>
         </div>

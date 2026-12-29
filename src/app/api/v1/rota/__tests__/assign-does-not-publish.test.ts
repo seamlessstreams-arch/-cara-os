@@ -25,8 +25,7 @@ describe("assigning a shift does not publish it", () => {
     expect(shift, "the seed must hold a shift for this to prove anything").toBeTruthy();
 
     const res = await patch({
-      shift_date: shift!.date,
-      start_time: shift!.start_time,
+      id: shift!.id,
       staff_id: "staff_darren",
     });
     expect(res.status).toBeLessThan(300);
@@ -39,8 +38,7 @@ describe("assigning a shift does not publish it", () => {
     const store = getStore();
     const shift = store.shifts.find((s) => s.date && s.start_time);
     const res = await patch({
-      shift_date: shift!.date,
-      start_time: shift!.start_time,
+      id: shift!.id,
       staff_id: "staff_darren",
       status: "confirmed",
     });

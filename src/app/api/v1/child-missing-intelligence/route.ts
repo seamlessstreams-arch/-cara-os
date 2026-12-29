@@ -17,6 +17,7 @@ import {
   type MissingEpisodeInput,
 } from "@/lib/engines/child-missing-intelligence-engine";
 import { todayStr } from "@/lib/utils";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 // Read a dal collection defensively: a transient query failure degrades to an
 // empty list rather than 500-ing the whole route.
@@ -53,9 +54,9 @@ export async function GET(request: NextRequest) {
     .map((ep) => ({
       id: ep.id,
       date: typeof ep.date_missing === "string" ? ep.date_missing.slice(0, 10) : String(today).slice(0, 10),
-      time: ep.time_missing ?? "00:00",
+      time: ep.time_missing ?? "", // left blank: midnight would count as going missing overnight
       duration_hours: typeof ep.duration_hours === "number" ? ep.duration_hours : null,
-      risk_level: ep.risk_level ?? "medium",
+      risk_level: missingRiskForScoring(ep.risk_level),
       reported_to_police: !!ep.reported_to_police,
       reported_to_la: !!ep.reported_to_la,
       return_interview_completed: !!ep.return_interview_completed,

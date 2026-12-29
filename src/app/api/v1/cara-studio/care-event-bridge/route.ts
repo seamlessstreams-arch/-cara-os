@@ -13,7 +13,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { careEventsDb } from "@/lib/db";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
@@ -23,8 +23,6 @@ import {
   type BridgeResult,
 } from "@/lib/cara/cara-care-event-bridge";
 import { readJsonBody } from "@/lib/http/read-json";
-
-const DEFAULT_HOME_ID = tenantHomeId();
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown> = {};
@@ -36,7 +34,7 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const homeId = typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+  const homeId = homeFor(body.home_id);
   const careEventId = typeof body.care_event_id === "string" ? body.care_event_id : null;
   const limitRaw = Number(body.limit);
   const limit =

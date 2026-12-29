@@ -21,6 +21,7 @@ import {
 } from "@/lib/engines/child-review-pack-engine";
 import { generateReportNarrative } from "@/lib/cara/report-narrative";
 import { todayStr } from "@/lib/utils";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -80,6 +81,7 @@ function num(v: unknown): number {
 
 export async function GET(request: NextRequest) {
   try {
+    await knowPeople();
     const url = new URL(request.url);
     const baseUrl = `${url.protocol}//${url.host}`;
     const childId = url.searchParams.get("childId");

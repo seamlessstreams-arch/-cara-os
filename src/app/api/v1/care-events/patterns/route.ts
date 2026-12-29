@@ -10,9 +10,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { loadCareEventPatterns } from "@/lib/care-events/pattern-detection";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-
-const DEFAULT_HOME_ID = tenantHomeId();
+import { homeFor } from "@/lib/supabase/tenant";
 
 function parsePosInt(value: string | null): number | undefined {
   if (!value) return undefined;
@@ -22,7 +20,7 @@ function parsePosInt(value: string | null): number | undefined {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
 
   const guard = await requireCaraStudioPermission(req, {}, {
     permission: "cara.view_audit_logs",

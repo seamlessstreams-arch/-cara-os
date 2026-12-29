@@ -11,10 +11,11 @@
 // suggest→confirm→log DECISION workflow lives at /api/v1/escalations/decisions.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { saveFailure } from "@/lib/http/storage-error";
+import { dal } from "@/lib/db";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { readJsonBody } from "@/lib/http/read-json";
-import { db } from "@/lib/db/store";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
 
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
   const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_REPORTS);
   if (auth instanceof NextResponse) return auth;
 
-  const data = [...db.escalations.findAll()].sort((a, b) => (a.date < b.date ? 1 : -1));
+  const data = [...(await dal.escalations.findAll())].sort((a, b) => (a.date < b.date ? 1 : -1));
   return NextResponse.json({ data, meta: { total: data.length } });
 }
 
@@ -39,6 +40,9 @@ export async function POST(req: NextRequest) {
   if (typeof body.title !== "string" || !body.title.trim()) {
     return NextResponse.json({ error: "title is required" }, { status: 422 });
   }
-  const record = db.escalations.create(body);
-  return NextResponse.json({ data: record }, { status: 201 });
+  try {
+    return NextResponse.json({ data: await dal.escalations.create(body) }, { status: 201 });
+  } catch (err) {
+    return saveFailure("This escalation", err);
+  }
 }

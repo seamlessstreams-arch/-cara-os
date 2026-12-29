@@ -7,6 +7,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatRate } from "@/lib/metrics/rate";
 import {
   Activity,
   AlertTriangle,
@@ -154,7 +155,7 @@ export function Child360IntelligenceCard({ childId }: { childId: string }) {
                   </div>
                   <p className="text-[10px] font-medium text-slate-700 truncate">{ds.domain_label.split(" ")[0]}</p>
                   <div className="flex items-center justify-center gap-1">
-                    <span className="text-[10px] tabular-nums text-muted-foreground">{ds.score}%</span>
+                    <span className="text-[10px] tabular-nums text-muted-foreground">{formatRate(ds.score)}</span>
                     <TrendIcon direction={ds.trend} />
                   </div>
                 </div>

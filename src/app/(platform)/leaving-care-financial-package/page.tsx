@@ -20,6 +20,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { cn } from "@/lib/utils";
@@ -275,10 +276,10 @@ export default function LeavingCareFinancialPackagePage() {
                   <div>
                     <div className="flex items-center justify-between mb-1 text-sm">
                       <span className="font-semibold flex items-center gap-1"><Home className="h-4 w-4" /> Setting Up Home Allowance</span>
-                      <span className="text-muted-foreground">{fmtMoney(rec.setting_up_home_allowance_used)} / {fmtMoney(rec.setting_up_home_allowance)} used ({sehaPct}%)</span>
+                      <span className="text-muted-foreground">{fmtMoney(rec.setting_up_home_allowance_used)} / {fmtMoney(rec.setting_up_home_allowance)} used ({formatRate(sehaPct)})</span>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded bg-gray-100 mb-2">
-                      <div className="h-full bg-brand" style={{ width: `${sehaPct}%` }} />
+                      <div className="h-full bg-brand" style={{ width: `${sehaPct ?? 0}%` }} />
                     </div>
                     <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground">
                       {rec.setting_up_home_allowance_items.map((i, idx) => <li key={idx}>{i}</li>)}
@@ -286,7 +287,7 @@ export default function LeavingCareFinancialPackagePage() {
                   </div>
 
                   <div>
-                    <h4 className="text-sm font-semibold mb-2 flex items-center gap-1"><TrendingUp className="h-4 w-4" /> Savings history (illustrative — current balance {fmtMoney(rec.savings_balance)})</h4>
+                    <h4 className="text-sm font-semibold mb-2 flex items-center gap-1"><TrendingUp className="h-4 w-4" /> Savings history (current balance {fmtMoney(rec.savings_balance)})</h4>
                     <div className="space-y-2">
                       {rec.savings_history.map((s, i) => (
                         <div key={i} className="rounded border p-2 text-sm flex items-start justify-between gap-3">

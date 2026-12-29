@@ -21,6 +21,7 @@ import {
   computeShiftBriefing,
   type OnDutyInput, type TaskInput, type ReviewInput, type MedInput, type EventInput,
 } from "@/lib/engines/shift-briefing-engine";
+import { knowPeople } from "@/lib/people/know-people";
 
 // Verified forward-looking review-date fields (same registry proven by /plan-currency).
 const REVIEW_REGISTRY: { key: string; label: string; reviewField: string; childField: string }[] = [
@@ -45,6 +46,7 @@ const MON = ["January", "February", "March", "April", "May", "June", "July", "Au
 // must degrade to an empty section, never 500 the whole dashboard.
 
 export async function GET() {
+  await knowPeople();
   const store = (getStore());
   const now = new Date();
   const today = now.toISOString().slice(0, 10);

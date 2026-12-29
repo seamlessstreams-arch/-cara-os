@@ -13,6 +13,9 @@
 //                         reasoning either way. Cara never decides.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { staffName } from "@/lib/staffing/staff-name";
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists, type SavedList } from "@/lib/db/saved-lists";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -37,16 +40,18 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const LISTS: SavedList[] = ["strategyDiscussionRequests", "ethicalIntelligenceEvents"]; // a decision here can also add to a linked learning event
+
 export async function GET(req: NextRequest) {
   const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_REPORTS);
   if (auth instanceof NextResponse) return auth;
 
   const params = req.nextUrl.searchParams;
   const status = params.get("status");
-  const requests = listStrategyRequests({
+  const requests = await withSavedLists(["strategyDiscussionRequests"], () => listStrategyRequests({
     childId: params.get("childId") ?? undefined,
     status: status === "draft" || status === "manager_approved" || status === "not_pursued" ? status : undefined,
-  });
+  }));
   return NextResponse.json({
     data: requests.map((request) => ({ request, status: computeStrategyDraftStatus(request) })),
     meta: { total: requests.length },
@@ -56,6 +61,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  try {
+    return await record(req);
+  } catch (err) {
+    return saveFailure("This strategy discussion", err);
+  }
+}
+
+async function record(req: NextRequest) {
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
   const body = parsed.data as Record<string, unknown>;
@@ -135,12 +148,12 @@ export async function POST(req: NextRequest) {
       ...behaviourEntries.slice(0, 12).map((b) => ({ recordType: "behaviourLog", recordId: b.id })),
     ];
 
-    const result = createStrategyRequest(
+    const result = await withSavedLists(LISTS, () => createStrategyRequest(
       {
         childId,
         childName: str(body.childName),
         concernSummary: str(body.concernSummary) ?? "",
-        raisedBy: str(body.actor) ?? auth.userId,
+        raisedBy: auth.userId,
         incidents,
         behaviourEntries,
         escalationDecisions,
@@ -148,7 +161,7 @@ export async function POST(req: NextRequest) {
         currentPlans,
       },
       sourceRecords,
-    );
+    ));
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 422 });
     return NextResponse.json(
       { data: { request: result.value, status: computeStrategyDraftStatus(result.value) } },
@@ -162,9 +175,9 @@ export async function POST(req: NextRequest) {
   if (kind === "section" || kind === "answer" || kind === "thinking") {
     const auth = await requirePermissionAsync(req, PERMISSIONS.EDIT_YOUNG_PEOPLE);
     if (auth instanceof NextResponse) return auth;
-    const actor = str(body.actor) ?? auth.userId;
+    const actor = auth.userId;
 
-    const result =
+    const result = await withSavedLists(LISTS, () =>
       kind === "section"
         ? updateStrategySection(requestId, actor, str(body.section) as StrategySectionKey, str(body.content) ?? "")
         : kind === "answer"
@@ -173,7 +186,7 @@ export async function POST(req: NextRequest) {
               interpretation: str(body.interpretation),
               unknown: str(body.unknown),
               alternativeExplanation: str(body.alternativeExplanation),
-            });
+            }));
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 422 });
     return NextResponse.json(
       { data: { request: result.value, status: computeStrategyDraftStatus(result.value) } },
@@ -185,13 +198,14 @@ export async function POST(req: NextRequest) {
     const auth = await requirePermissionAsync(req, PERMISSIONS.ADD_OVERSIGHT);
     if (auth instanceof NextResponse) return auth;
 
-    const result = recordManagerDecision(requestId, {
-      decidedBy: str(body.decidedBy) ?? "",
-      decidedByRole: str(body.decidedByRole) ?? auth.role,
+    const decidedBy = await staffName(auth.userId);
+    const result = await withSavedLists(LISTS, () => recordManagerDecision(requestId, {
+      decidedBy,
+      decidedByRole: auth.role,
       requestDiscussion: body.requestDiscussion === true,
       reasoning: str(body.reasoning) ?? "",
       ethicalEventId: str(body.ethicalEventId),
-    });
+    }));
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 422 });
     const request = getStrategyRequest(requestId);
     return NextResponse.json(

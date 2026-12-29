@@ -30,7 +30,7 @@ import {
   UtensilsCrossed,
   Thermometer,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, londonTimeStr, todayStr } from "@/lib/utils";
 import { getStaffName } from "@/lib/seed-data";
 import { toast } from "sonner";
 import type { FoodHygieneRecord, FoodHygieneCheckType, FoodHygieneCompliance } from "@/types/extended";
@@ -40,10 +40,23 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import { currentUserId } from "@/lib/auth/current-user";
+import type { NewRecord } from "@/types/new-record";
 /* ── helpers ───────────────────────────────────────────────────────────────── */
 
 const COMPLIANCE_CLR: Record<FoodHygieneCompliance, string> = { pass: "bg-green-100 text-green-800", fail: "bg-red-100 text-red-800", action_required: "bg-amber-100 text-amber-800", n_a: "bg-slate-100 text-[var(--cs-navy)]" };
 const BORDER_COMP: Record<FoodHygieneCompliance, string> = { pass: "border-l-green-400", fail: "border-l-red-600", action_required: "border-l-amber-400", n_a: "border-l-slate-300" };
+
+const BLANK_FORM = {
+  date: "",
+  time: "",
+  check_type: "" as FoodHygieneCheckType | "",
+  area: "",
+  temperature: "",
+  compliance: "" as FoodHygieneCompliance | "",
+  details: "",
+  action_required: "",
+};
 
 /* ── page ──────────────────────────────────────────────────────────────────── */
 
@@ -55,7 +68,7 @@ export default function FoodHygienePage() {
   });
   const records = useMemo(() => res?.data ?? [], [res]);
   const createMutation = useMutation({
-    mutationFn: (data: Partial<FoodHygieneRecord>) =>
+    mutationFn: (data: NewRecord<FoodHygieneRecord>) =>
       api.post("/api/v1/food-hygiene-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["food-hygiene-records"] }),
   });
@@ -66,7 +79,41 @@ export default function FoodHygienePage() {
   const [sortBy, setSortBy] = useState("date-desc");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showNew, setShowNew] = useState(false);
-  const [draft, setDraft] = useState<Partial<FoodHygieneRecord>>({});
+  const [draft, setDraft] = useState(BLANK_FORM);
+
+  const openForm = () => {
+    setDraft((p) => ({ ...p, date: todayStr(), time: londonTimeStr() }));
+    setShowNew(true);
+  };
+
+  const saveCheck = () => {
+    const { date, time, check_type, compliance } = draft;
+    const area = draft.area.trim();
+    if (!date || !time || !check_type || !area || !compliance) {
+      toast.error("Please fill in the date, time, check type, area and result.");
+      return;
+    }
+    createMutation.mutate({
+      ...draft,
+      check_type,
+      area,
+      compliance,
+      temperature: draft.temperature === "" ? null : Number(draft.temperature),
+      checked_by: currentUserId(),
+      // This form doesn't ask for these.
+      target_min: null,
+      target_max: null,
+      action_completed: false,
+      action_completed_date: null,
+      next_due_date: "",
+    }, {
+      onSuccess: () => {
+        toast.success("Food hygiene check recorded");
+        setShowNew(false);
+        setDraft(BLANK_FORM);
+      },
+    });
+  };
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -120,7 +167,7 @@ export default function FoodHygienePage() {
   return (
     <PageShell title="Food Hygiene & Safety" subtitle="Food Safety Act 1990 · HACCP · Reg 12 — Safe Environment" 
       caraContext={{ pageTitle: "Food Hygiene & Safety", sourceType: "child_record" }}
-      actions={<div className="flex items-center gap-2"><PrintButton title="Food Hygiene Records" /><ExportButton data={filtered} columns={exportCols} filename="food-hygiene" /><CaraStudioQuickActionButton context={{ record_type: "ofsted_evidence" }} /><Button size="sm" onClick={() => setShowNew(true)}><Plus className="h-4 w-4 mr-1" /> Record Check</Button></div>}>
+      actions={<div className="flex items-center gap-2"><PrintButton title="Food Hygiene Records" /><ExportButton data={filtered} columns={exportCols} filename="food-hygiene" /><CaraStudioQuickActionButton context={{ record_type: "ofsted_evidence" }} /><Button size="sm" onClick={openForm}><Plus className="h-4 w-4 mr-1" /> Record Check</Button></div>}>
       <div id="print-area">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           {[
@@ -174,7 +221,7 @@ export default function FoodHygienePage() {
                         <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Max</p><p className="text-lg font-bold">{r.target_max !== null ? `${r.target_max}°C` : "—"}</p></div>
                       </div>
                     )}
-                    <div><p className="font-medium mb-1">Details</p><p className="text-muted-foreground">{r.details}</p></div>
+                    {r.details && <div><p className="font-medium mb-1">Details</p><p className="text-muted-foreground">{r.details}</p></div>}
                     {r.action_required && (
                       <div className={cn("rounded-lg p-3", r.action_completed ? "bg-green-50" : "bg-amber-50")}>
                         <p className={cn("font-medium mb-1", r.action_completed ? "text-green-800" : "text-amber-800")}>{r.action_completed ? "✓ Action Completed" : "⚠ Action Required"}</p>
@@ -182,7 +229,7 @@ export default function FoodHygienePage() {
                         {r.action_completed && r.action_completed_date && <p className="text-xs text-green-600 mt-1">Completed: {r.action_completed_date}</p>}
                       </div>
                     )}
-                    <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground"><span>Checked by: {getStaffName(r.checked_by)}</span><span>Next due: {r.next_due_date}</span></div>
+                    <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground"><span>Checked by: {getStaffName(r.checked_by)}</span><span>Next due: {r.next_due_date || "not set"}</span></div>
                   </CardContent>
                 )}
               </Card>
@@ -200,16 +247,16 @@ export default function FoodHygienePage() {
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Record Food Hygiene Check</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-4">
-            <div><Label htmlFor="7bdd-date">Date</Label><Input id="7bdd-date" type="date" value={draft.date ?? ""} onChange={(e) => setDraft((p) => ({ ...p, date: e.target.value }))} /></div>
-            <div><Label htmlFor="7bdd-time">Time</Label><Input id="7bdd-time" type="time" value={draft.time ?? ""} onChange={(e) => setDraft((p) => ({ ...p, time: e.target.value }))} /></div>
-            <div><Label htmlFor="7bdd-check-type">Check Type</Label><Select value={draft.check_type ?? ""} onValueChange={(v) => setDraft((p) => ({ ...p, check_type: v as FoodHygieneCheckType }))}><SelectTrigger id="7bdd-check-type"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(FOOD_HYGIENE_CHECK_TYPE_LABEL) as FoodHygieneCheckType[]).map((k) => (<SelectItem key={k} value={k}>{FOOD_HYGIENE_CHECK_TYPE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
-            <div><Label htmlFor="7bdd-area">Area</Label><Input id="7bdd-area" placeholder="e.g. Main kitchen fridge" value={draft.area ?? ""} onChange={(e) => setDraft((p) => ({ ...p, area: e.target.value }))} /></div>
-            <div><Label htmlFor="7bdd-temperature-c">Temperature (°C)</Label><Input id="7bdd-temperature-c" type="number" placeholder="If applicable" value={draft.temperature ?? ""} onChange={(e) => setDraft((p) => ({ ...p, temperature: e.target.value ? Number(e.target.value) : null }))} /></div>
-            <div><Label htmlFor="7bdd-result">Result</Label><Select value={draft.compliance ?? ""} onValueChange={(v) => setDraft((p) => ({ ...p, compliance: v as FoodHygieneCompliance }))}><SelectTrigger id="7bdd-result"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(FOOD_HYGIENE_COMPLIANCE_LABEL) as FoodHygieneCompliance[]).map((k) => (<SelectItem key={k} value={k}>{FOOD_HYGIENE_COMPLIANCE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
-            <div className="col-span-2"><Label htmlFor="7bdd-details">Details</Label><Textarea id="7bdd-details" rows={3} placeholder="Details of the check…" value={draft.details ?? ""} onChange={(e) => setDraft((p) => ({ ...p, details: e.target.value }))} /></div>
-            <div className="col-span-2"><Label htmlFor="7bdd-action-required">Action Required</Label><Textarea id="7bdd-action-required" rows={2} placeholder="If failed, what actions?" value={draft.action_required ?? ""} onChange={(e) => setDraft((p) => ({ ...p, action_required: e.target.value }))} /></div>
+            <div><Label htmlFor="7bdd-date">Date *</Label><Input id="7bdd-date" type="date" value={draft.date} onChange={(e) => setDraft((p) => ({ ...p, date: e.target.value }))} /></div>
+            <div><Label htmlFor="7bdd-time">Time *</Label><Input id="7bdd-time" type="time" value={draft.time} onChange={(e) => setDraft((p) => ({ ...p, time: e.target.value }))} /></div>
+            <div><Label htmlFor="7bdd-check-type">Check Type *</Label><Select value={draft.check_type} onValueChange={(v) => setDraft((p) => ({ ...p, check_type: v as FoodHygieneCheckType }))}><SelectTrigger id="7bdd-check-type"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(FOOD_HYGIENE_CHECK_TYPE_LABEL) as FoodHygieneCheckType[]).map((k) => (<SelectItem key={k} value={k}>{FOOD_HYGIENE_CHECK_TYPE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+            <div><Label htmlFor="7bdd-area">Area *</Label><Input id="7bdd-area" placeholder="e.g. Main kitchen fridge" value={draft.area} onChange={(e) => setDraft((p) => ({ ...p, area: e.target.value }))} /></div>
+            <div><Label htmlFor="7bdd-temperature-c">Temperature (°C)</Label><Input id="7bdd-temperature-c" type="number" placeholder="If applicable" value={draft.temperature} onChange={(e) => setDraft((p) => ({ ...p, temperature: e.target.value }))} /></div>
+            <div><Label htmlFor="7bdd-result">Result *</Label><Select value={draft.compliance} onValueChange={(v) => setDraft((p) => ({ ...p, compliance: v as FoodHygieneCompliance }))}><SelectTrigger id="7bdd-result"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(FOOD_HYGIENE_COMPLIANCE_LABEL) as FoodHygieneCompliance[]).map((k) => (<SelectItem key={k} value={k}>{FOOD_HYGIENE_COMPLIANCE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+            <div className="col-span-2"><Label htmlFor="7bdd-details">Details</Label><Textarea id="7bdd-details" rows={3} placeholder="Details of the check…" value={draft.details} onChange={(e) => setDraft((p) => ({ ...p, details: e.target.value }))} /></div>
+            <div className="col-span-2"><Label htmlFor="7bdd-action-required">Action Required</Label><Textarea id="7bdd-action-required" rows={2} placeholder="If failed, what actions?" value={draft.action_required} onChange={(e) => setDraft((p) => ({ ...p, action_required: e.target.value }))} /></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => { setShowNew(false); setDraft({}); }}>Cancel</Button><Button disabled={createMutation.isPending} onClick={() => { createMutation.mutate(draft, { onSuccess: () => { toast.success("Food hygiene check recorded"); setShowNew(false); setDraft({}); } }); }}>Save Record</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => { setShowNew(false); setDraft(BLANK_FORM); }}>Cancel</Button><Button disabled={createMutation.isPending} onClick={saveCheck}>{createMutation.isPending ? "Saving…" : "Save Record"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <CareEventsPanel

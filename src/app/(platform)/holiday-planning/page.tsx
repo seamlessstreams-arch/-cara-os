@@ -433,7 +433,8 @@ function NewTripDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onSave: (data: Partial<TripPlan>) => void;
+  /** `done` clears and closes the form: call it once the trip is saved. */
+  onSave: (data: Partial<TripPlan>, done: () => void) => void;
 }) {
   const [form, setForm] = useState({
     title: "",
@@ -483,9 +484,10 @@ function NewTripDialog({
       post_trip_evaluation: null,
       status: "planning",
       notes: form.notes,
+    }, () => {
+      onClose();
+      setForm((p) => ({ ...p, title: "", destination: "", start_date: "", end_date: "", notes: "", children_views: "", emergency_plan: "" }));
     });
-    onClose();
-    setForm((p) => ({ ...p, title: "", destination: "", start_date: "", end_date: "", notes: "", children_views: "", emergency_plan: "" }));
   };
 
   return (
@@ -669,11 +671,11 @@ export default function HolidayPlanningPage() {
     return list;
   }, [trips, typeFilter, statusFilter, search, sortBy]);
 
-  const handleAddTrip = (data: Partial<TripPlan>) => {
+  const handleAddTrip = (data: Partial<TripPlan>, done: () => void) => {
     createMut.mutate(data, {
       onSuccess: () => {
         toast.success("Trip plan created");
-        setShowNew(false);
+        done();
       },
     });
   };

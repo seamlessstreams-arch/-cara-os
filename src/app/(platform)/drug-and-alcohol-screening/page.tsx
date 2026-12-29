@@ -372,7 +372,7 @@ export default function DrugAndAlcoholScreeningPage() {
                         </div>
                       ) : (
                         <p className="text-xs text-muted-foreground italic">
-                          No substances identified at this screening.
+                          None recorded at this screening.
                         </p>
                       )}
                     </div>

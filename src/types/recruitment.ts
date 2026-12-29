@@ -104,6 +104,8 @@ export interface CandidateProfile {
   adjustments_requested: boolean;
   adjustments_notes: string | null;
   notes: string | null;
+  /** The job they asked about, for somebody added without a vacancy. */
+  role_applied?: string | null;
   created_at: string;
   updated_at: string;
   created_by: string;

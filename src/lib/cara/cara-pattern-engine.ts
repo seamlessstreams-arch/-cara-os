@@ -42,6 +42,8 @@ export interface PatternScanConfig {
   lookbackDays?: number;
   minClusterSize?: number;
   escalationWindowDays?: number;
+  /** The person behind an id. Without it, titles carry the id. */
+  nameOf?: (id: string) => string;
 }
 
 interface DetectedPattern {
@@ -88,6 +90,7 @@ export function scanForPatterns(
   const escalationWindow = config.escalationWindowDays ?? 14;
   const cutoff = daysAgo(lookback);
   const today = daysAgo(0);
+  const nameOf = config.nameOf ?? ((id: string) => id);
 
   const recent = incidents
     .filter((i) => i.date >= cutoff && i.date.slice(0, 10) <= today && i.home_id === config.homeId)
@@ -116,7 +119,7 @@ export function scanForPatterns(
     if (escalating >= 2) {
       patterns.push({
         type: "escalation",
-        title: `Escalating incident severity — ${childId}`,
+        title: `Escalating incident severity — ${nameOf(childId)}`,
         description: `${escalating + 1} incidents with increasing severity over ${lookback} days. The most recent incident was ${sorted[sorted.length - 1].severity} severity. This pattern may indicate that current strategies are not effectively managing risk, or that the child's needs have changed.`,
         severity: "high",
         evidenceRefs: sorted.slice(-4).map((i) => ({
@@ -152,7 +155,7 @@ export function scanForPatterns(
       const hasHighSeverity = largest.some((i) => i.severity === "high" || i.severity === "critical");
       patterns.push({
         type: "frequency_cluster",
-        title: `${largest.length} incidents in 7 days — ${childId}`,
+        title: `${largest.length} incidents in 7 days — ${nameOf(childId)}`,
         description: `A cluster of ${largest.length} incidents within a 7-day window. This concentration may indicate a period of heightened distress, environmental triggers, or an unmet need. The manager should consider whether additional support or an urgent review is needed.`,
         severity: hasHighSeverity ? "high" : "medium",
         evidenceRefs: largest.map((i) => ({
@@ -217,14 +220,14 @@ export function scanForPatterns(
     if (staffIncidents.length >= Math.max(minCluster, avgPerStaff * 2)) {
       patterns.push({
         type: "staff_correlation",
-        title: `Disproportionate incident reporting — staff ${staffId}`,
+        title: `Disproportionate incident reporting — ${nameOf(staffId)}`,
         description: `${staffIncidents.length} incidents reported by or involving this staff member, compared to an average of ${avgPerStaff.toFixed(1)} per staff member. This does not necessarily indicate poor practice — it may reflect shift patterns, allocated children, or diligent reporting. The manager should explore the context before drawing conclusions.`,
         severity: "medium",
         evidenceRefs: staffIncidents.slice(0, 5).map((i) => ({
           type: "incident",
           id: i.id,
           date: i.date,
-          excerpt: `${i.reference} — ${i.type} reported by ${staffId}`,
+          excerpt: `${i.reference} — ${i.type} reported by ${nameOf(staffId)}`,
         })),
         reflectivePrompt: "Is this staff member working more shifts than average? Are they allocated to higher-need children? Are they reporting more diligently than colleagues, or is there a practice concern? Have they been offered support?",
         periodStart,
@@ -241,7 +244,7 @@ export function scanForPatterns(
       if (typeIncidents.length >= minCluster) {
         patterns.push({
           type: "trigger_pattern",
-          title: `Recurring ${type.replace(/_/g, " ")} — ${childId}`,
+          title: `Recurring ${type.replace(/_/g, " ")} — ${nameOf(childId)}`,
           description: `${typeIncidents.length} ${type.replace(/_/g, " ")} incidents for this child in ${lookback} days. Recurring incidents of the same type often indicate an unaddressed trigger, an ineffective strategy, or an unmet need that current plans have not resolved.`,
           severity: typeIncidents.some((i) => i.severity === "critical") ? "high" : "medium",
           evidenceRefs: typeIncidents.map((i) => ({
@@ -297,7 +300,7 @@ export function scanForPatterns(
         type: "incident",
         id: i.id,
         date: i.date,
-        excerpt: `${i.reference} — ${i.child_id} (${i.type})`,
+        excerpt: `${i.reference} — ${nameOf(i.child_id)} (${i.type})`,
       })),
       reflectivePrompt: "Is something affecting the whole home? Has there been a staffing change, a new admission, a departure, or an external event? Are the children influencing each other's behaviour? Is the atmosphere in the home settled?",
       periodStart: recentWeek[0].date,

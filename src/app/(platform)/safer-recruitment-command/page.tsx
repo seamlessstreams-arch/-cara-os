@@ -16,6 +16,7 @@ import {
   ChevronDown, ChevronUp, CheckCircle2, XCircle, CircleDashed, Phone, Link2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import type {
   CommandCandidate,
   TrafficLight,
@@ -308,7 +309,7 @@ function CandidateCard({ c }: { c: CommandCandidate }) {
             </ul>
           )}
           {c.exceptional_start.active && (
-            <p className="mt-1">Approved by {c.exceptional_start.approved_by} · no sole charge · not counted in staffing ratios.</p>
+            <p className="mt-1">Approved by {c.exceptional_start.approved_by ? staffNameOrText(c.exceptional_start.approved_by) : "—"} · no sole charge · not counted in staffing ratios.</p>
           )}
         </div>
       )}

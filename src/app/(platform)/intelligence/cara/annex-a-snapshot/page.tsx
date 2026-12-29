@@ -8,6 +8,7 @@
 
 import { useState } from "react";
 import { useHomeId } from "@/lib/auth/use-home-id";
+import { staffNameOrText } from "@/lib/seed-data";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
@@ -96,7 +97,7 @@ function SnapshotPanel({
               {snapshot.status === "locked" && snapshot.locked_at && (
                 <>
                   {" "}· <span className="font-medium text-foreground">locked</span>{" "}
-                  by {snapshot.locked_by} on{" "}
+                  by {snapshot.locked_by ? staffNameOrText(snapshot.locked_by) : "—"} on{" "}
                   {new Date(snapshot.locked_at).toLocaleString()}
                 </>
               )}

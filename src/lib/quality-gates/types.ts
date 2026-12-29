@@ -47,6 +47,8 @@ export interface GateBoardEntry {
   gate: GateKind;
   recordType: string;
   recordId: string;
+  /** What people call the record: its reference or title. Added by the route. */
+  recordName?: string;
   childId?: string;
   currentStatus: string;
   proposedTransition: string;

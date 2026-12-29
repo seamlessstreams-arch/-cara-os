@@ -9,14 +9,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { listExportsForArtifact } from "@/lib/care-events/export-history";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-
-const DEFAULT_HOME_ID = tenantHomeId();
+import { homeFor } from "@/lib/supabase/tenant";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const artifactId = searchParams.get("artifact_id");
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   if (!artifactId) {
     return NextResponse.json({ error: "artifact_id_required" }, { status: 400 });
   }

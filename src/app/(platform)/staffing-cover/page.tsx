@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/hooks/use-api";
+import { errorMessage } from "@/lib/http/error-message";
 import { CalendarRange, AlertTriangle, CheckCircle2, Sun, Moon, Users, PlusCircle, SlidersHorizontal, CalendarPlus } from "lucide-react";
 import type { CoverSeverity, CoverStatus, PeriodCover, StaffingCoverResult, StaffingPolicy } from "@/lib/rota/staffing-cover-engine";
 
@@ -352,7 +353,7 @@ export default function StaffingCoverPage() {
               <Label htmlFor={`${uid}-comment-optional`} className="text-xs">Comment (optional)</Label>
               <Textarea id={`${uid}-comment-optional`} value={comment} onChange={(e) => setComment(e.target.value)} rows={3} placeholder="e.g. Shadowing a new starter on days this week." className="mt-1 text-sm" />
             </div>
-            {logReason.isError && <p className="text-xs text-[var(--cs-risk)]">Couldn&apos;t log that just now — please try again.</p>}
+            {logReason.isError && <p className="text-xs text-[var(--cs-risk)]">{errorMessage(logReason.error)}</p>}
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setTarget(null)}>Cancel</Button>
@@ -396,7 +397,7 @@ export default function StaffingCoverPage() {
                 </div>
               </div>
               <p className="text-[11px] text-[var(--cs-text-gentle)]">The norm can&apos;t sit below the minimum — it&apos;ll be raised to match if needed.</p>
-              {updatePolicy.isError && <p className="text-xs text-[var(--cs-risk)]">Couldn&apos;t save the policy just now — please try again.</p>}
+              {updatePolicy.isError && <p className="text-xs text-[var(--cs-risk)]">{errorMessage(updatePolicy.error)}</p>}
             </div>
           )}
           <DialogFooter>
@@ -417,7 +418,7 @@ export default function StaffingCoverPage() {
           </DialogHeader>
 
           {generate.isPending && !gen && <p className="py-4 text-sm text-[var(--cs-text-muted)]">Working out the rota…</p>}
-          {generate.isError && <p className="py-2 text-sm text-[var(--cs-risk)]">Couldn&apos;t generate the rota just now — please try again.</p>}
+          {generate.isError && <p className="py-2 text-sm text-[var(--cs-risk)]">{errorMessage(generate.error)}</p>}
 
           {gen && gen.mode === "preview" && (
             <div className="space-y-3">

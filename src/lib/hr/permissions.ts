@@ -5,8 +5,8 @@
 // least-privilege: a user sees only what their role explicitly grants. The
 // matrix here is the source of truth for what each HR role can do.
 //
-// Roles align with how the home actually staffs HR work. Where production
-// auth claims differ, map them onto these roles in middleware.
+// Roles align with how the home actually staffs HR work. hrRoleFor() works out
+// somebody's HR role from their job in the home.
 //
 // HrRole          | Typical user
 // ─────────────── | ──────────────────────────────────────────────────────────
@@ -20,6 +20,8 @@
 // staff_self      | A staff member viewing their own record
 // none            | Default for unrecognised users
 // ══════════════════════════════════════════════════════════════════════════════
+
+import type { AppRole } from "@/lib/permissions";
 
 export type HrRole =
   | "ri"
@@ -184,6 +186,21 @@ export const HR_PERMISSIONS: Matrix = {
 export function can(role: HrRole, action: HrAction): boolean {
   return HR_PERMISSIONS[role]?.has(action) ?? false;
 }
+
+/** Jobs that include HR work. Administrators and directors get what HR gets, so
+ *  approving a letter or accepting a risk stays with the RI and Registered Manager. */
+const FROM_JOB: Partial<Record<AppRole, HrRole>> = {
+  responsible_individual: "ri",
+  registered_manager: "rm",
+  deputy_manager: "deputy",
+  hr_recruitment: "hr_admin",
+  organisation_director: "hr_admin",
+  super_admin: "hr_admin",
+  admin: "hr_admin",
+  auditor: "auditor",
+};
+
+export const hrRoleFor = (job: AppRole): HrRole => FROM_JOB[job] ?? "none";
 
 export interface HrPermissionContext {
   role: HrRole;

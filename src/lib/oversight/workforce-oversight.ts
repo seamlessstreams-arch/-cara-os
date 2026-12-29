@@ -10,6 +10,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { computeLatenessMinutes } from "@/lib/attendance/sign-in-service";
+import { londonDateStr } from "@/lib/utils";
 import type { SignInVerification } from "@/lib/attendance/presence-verification";
 import type { EmergencyAlert } from "@/lib/staffing/emergency-types";
 import type { SafeStaffingAssessment } from "@/lib/staffing/safe-staffing";
@@ -88,8 +89,6 @@ export interface WorkforceOversight {
   flags: OversightFlag[];
 }
 
-const isClockedIn = (s: ShiftLike) => s.status === "in_progress" || (!!s.clock_in_at && !s.clock_out_at);
-
 function tally<T>(items: T[], key: (t: T) => string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const it of items) {
@@ -102,7 +101,7 @@ function tally<T>(items: T[], key: (t: T) => string): Record<string, number> {
 /** Pure: build the workforce oversight summary. */
 export function buildWorkforceOversight(input: WorkforceOversightInput): WorkforceOversight {
   const periodDays = input.periodDays ?? 7;
-  const today = input.nowIso.slice(0, 10);
+  const today = londonDateStr(new Date(input.nowIso));
   const periodStart = new Date(Date.parse(input.nowIso) - periodDays * 86400_000).toISOString();
   const inHome = <T extends { home_id?: string }>(x: T) => (x.home_id ?? input.homeId) === input.homeId;
   const inPeriod = (iso: string) => iso >= periodStart;
@@ -112,7 +111,8 @@ export function buildWorkforceOversight(input: WorkforceOversightInput): Workfor
   const clockedToday = todays.filter((s) => s.clock_in_at);
   const attendance = {
     clock_ins_today: clockedToday.length,
-    currently_on_shift: todays.filter(isClockedIn).length,
+    // Not from today's shifts: a waking night is filed under the day it began.
+    currently_on_shift: input.staffing.on_shift_count,
     late_today: clockedToday.filter((s) => s.clock_in_at && computeLatenessMinutes(s.date, s.start_time, s.clock_in_at) > 0).length,
   };
 

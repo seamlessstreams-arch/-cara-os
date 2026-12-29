@@ -56,8 +56,10 @@ import { formatDate } from "@/lib/utils";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { RecordActivityFeed } from "@/components/audit/record-activity-feed";
 import { ChangeHistoryFeed } from "@/components/audit/change-history-feed";
+import { FeedError } from "@/components/audit/feed-error";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import { auditDetailInWords } from "@/lib/care-events/audit-detail";
 
 // ── Action metadata ───────────────────────────────────────────────────────────
 
@@ -66,6 +68,7 @@ const ACTION_META: Record<
   { label: string; colour: string; icon: React.ReactNode }
 > = {
   care_event_created:          { label: "Created",          colour: "bg-blue-100 text-blue-800",   icon: <Zap className="h-3 w-3" /> },
+  care_event_edited:           { label: "Draft edited",     colour: "bg-slate-100 text-slate-700", icon: <FileText className="h-3 w-3" /> },
   care_event_submitted:        { label: "Submitted",        colour: "bg-indigo-100 text-indigo-800", icon: <FileText className="h-3 w-3" /> },
   care_event_routed:           { label: "Routed",           colour: "bg-green-100 text-green-800", icon: <CheckCircle2 className="h-3 w-3" /> },
   care_event_route_failed:     { label: "Route Failed",     colour: "bg-red-100 text-red-800",     icon: <XCircle className="h-3 w-3" /> },
@@ -76,10 +79,15 @@ const ACTION_META: Record<
   care_event_locked:           { label: "Locked",           colour: "bg-slate-100 text-slate-700", icon: <Lock className="h-3 w-3" /> },
   evidence_prompt_completed:   { label: "Evidence Prompt",  colour: "bg-teal-100 text-teal-800",   icon: <CheckCircle2 className="h-3 w-3" /> },
   manager_review_completed:    { label: "Manager Review",   colour: "bg-indigo-100 text-indigo-800", icon: <User className="h-3 w-3" /> },
+  reg40_triage_decided:        { label: "Reg 40 Decision",  colour: "bg-orange-100 text-orange-800", icon: <ShieldCheck className="h-3 w-3" /> },
   reg45_evidence_suggested:    { label: "Reg 45 Suggested", colour: "bg-purple-100 text-purple-800", icon: <ShieldCheck className="h-3 w-3" /> },
   reg45_evidence_accepted:     { label: "Reg 45 Accepted",  colour: "bg-green-100 text-green-800", icon: <CheckCircle2 className="h-3 w-3" /> },
   reg45_evidence_rejected:     { label: "Reg 45 Rejected",  colour: "bg-red-100 text-red-800",     icon: <XCircle className="h-3 w-3" /> },
+  reg45_evidence_deferred:     { label: "Reg 45 Deferred",  colour: "bg-slate-100 text-slate-700", icon: <RotateCcw className="h-3 w-3" /> },
   annex_a_evidence_suggested:  { label: "Annex A Suggested",colour: "bg-cyan-100 text-cyan-800",   icon: <ShieldCheck className="h-3 w-3" /> },
+  annex_a_evidence_accepted:   { label: "Annex A Accepted", colour: "bg-green-100 text-green-800", icon: <CheckCircle2 className="h-3 w-3" /> },
+  annex_a_evidence_rejected:   { label: "Annex A Rejected", colour: "bg-red-100 text-red-800",     icon: <XCircle className="h-3 w-3" /> },
+  annex_a_evidence_deferred:   { label: "Annex A Deferred", colour: "bg-slate-100 text-slate-700", icon: <RotateCcw className="h-3 w-3" /> },
   annex_a_snapshot_generated:  { label: "Annex A Snapshot", colour: "bg-cyan-100 text-cyan-800",   icon: <FileText className="h-3 w-3" /> },
   export_generated:            { label: "Export",           colour: "bg-slate-100 text-slate-700", icon: <FileText className="h-3 w-3" /> },
   permission_denied:           { label: "Permission Denied",colour: "bg-red-100 text-red-800",     icon: <AlertTriangle className="h-3 w-3" /> },
@@ -109,6 +117,8 @@ function AuditEntryRow({ entry }: { entry: AuditLogEntryEnriched }) {
     icon: <List className="h-3 w-3" />,
   };
 
+  const details = auditDetailInWords(entry.detail);
+
   return (
     <div className="flex items-start gap-3 py-3 border-b border-slate-100 last:border-0">
       <div className="mt-0.5 shrink-0">
@@ -126,13 +136,8 @@ function AuditEntryRow({ entry }: { entry: AuditLogEntryEnriched }) {
             {entry.care_event.title}
           </Link>
         )}
-        {Object.keys(entry.detail).length > 0 && (
-          <p className="text-xs text-slate-400 mt-0.5 truncate">
-            {Object.entries(entry.detail)
-              .slice(0, 3)
-              .map(([k, v]) => `${k}: ${String(v)}`)
-              .join(" · ")}
-          </p>
+        {details.length > 0 && (
+          <p className="text-xs text-slate-400 mt-0.5 truncate">{details.slice(0, 3).join(" · ")}</p>
         )}
       </div>
       <div className="shrink-0 text-right text-xs text-slate-400 space-y-0.5">
@@ -167,7 +172,7 @@ export default function AuditTrailPage() {
   if (params?.limit) qs.set("limit", String(params.limit));
   const query = qs.toString() ? `?${qs.toString()}` : "";
 
-  const { data, isLoading } = useQuery<{ entries: AuditLogEntryEnriched[]; meta: AuditLogMeta }>({
+  const { data, isLoading, error } = useQuery<{ entries: AuditLogEntryEnriched[]; meta: AuditLogMeta }>({
     queryKey: ["care-event-audit", params],
     queryFn: () => api.get(`/care-event-audit${query}`),
   });
@@ -234,7 +239,7 @@ export default function AuditTrailPage() {
         </Card>
       </div>
 
-      {/* Record Activity — universal "Enter Once" orchestrator audit stream */}
+      {/* What was recorded, whichever form it came from */}
       <div className="mb-6">
         <RecordActivityFeed limit={25} />
       </div>
@@ -272,6 +277,8 @@ export default function AuditTrailPage() {
         <div className="flex items-center justify-center py-16 text-slate-400">
           <Clock className="h-5 w-5 animate-pulse mr-2" /> Loading audit trail...
         </div>
+      ) : error ? (
+        <Card className="border-red-200"><CardContent><FeedError error={error} /></CardContent></Card>
       ) : entries.length === 0 ? (
         <Card className="border-dashed border-slate-200">
           <CardContent className="py-12 text-center text-slate-400">

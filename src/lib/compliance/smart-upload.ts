@@ -4,8 +4,8 @@
 // The one implementation of "file a document with its deterministic analysis",
 // shared by POST /api/v1/doc-intelligence (the SmartUploadButton path) and the
 // admission intake (filing the initial referral against the child). Writes the
-// durable documents row via the dual-mode dal, the full UploadedDocument smart
-// record in the store, and the audit trail. No AI anywhere.
+// durable documents row via the dual-mode dal and the document's history. No AI
+// anywhere.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { dal } from "@/lib/db/dal";
@@ -17,7 +17,9 @@ import {
   fileTypeFromMime,
   statusForAnalysis,
 } from "@/lib/compliance/uploaded-document-bridge";
-import type { UploadedDocument } from "@/types/documents";
+import type { DocumentAuditEntry, UploadedDocument } from "@/types/documents";
+import { idOrNull, logRecordingFailure } from "@/lib/supabase/recording";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
 import { STORAGE_SENTINEL } from "@/lib/compliance/document-file";
 import { normaliseStoredObjectPath } from "@/lib/supabase/document-storage";
 
@@ -85,6 +87,7 @@ export async function performSmartUpload(input: SmartUploadInput): Promise<Uploa
     linked_staff_id: input.linkedStaffId ?? null,
     linked_incident_id: input.linkedIncidentId ?? null,
     tags: ctx ? [ctx] : [],
+    created_by: idOrNull(actorId) ?? undefined,
   });
   const docId = doc?.id ?? generateId("doc");
 
@@ -119,9 +122,14 @@ export async function performSmartUpload(input: SmartUploadInput): Promise<Uploa
     created_at: now,
     updated_at: now,
   };
-  db.uploadedDocuments.create(uploaded);
+  // On a live home this is worked out again from the documents table when it is
+  // wanted, and stored once somebody reviews it (lib/compliance/uploaded-documents).
+  if (!isSupabaseEnabled()) db.uploadedDocuments.create(uploaded);
 
-  db.documentAuditLog.append({
+  // The document is stored by now, so a history that can't be kept doesn't undo it.
+  const note = (entry: DocumentAuditEntry) => dal.documentAuditLog.append(entry)
+    .catch((err) => logRecordingFailure(`document history for ${docId}`, err));
+  await note({
     id: generateId("dal"),
     document_id: docId,
     action: "document_uploaded",
@@ -130,7 +138,7 @@ export async function performSmartUpload(input: SmartUploadInput): Promise<Uploa
     details: `Uploaded "${name}" (${text.length} chars extracted)`,
     ai_confidence: null,
   });
-  db.documentAuditLog.append({
+  await note({
     id: generateId("dal"),
     document_id: docId,
     action: "analysis_completed",

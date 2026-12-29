@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +32,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { getStaffName } from "@/lib/seed-data";
+import { usePostHolder } from "@/components/staff/staff-select";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
@@ -79,6 +80,8 @@ export default function BusinessContinuityPage() {
     sc_fire: true,
     sc_death: true,
   });
+  const live = isLiveTenant();
+  const rm = usePostHolder("registered_manager") || "Nobody recorded", deputy = usePostHolder("deputy_manager") || "Nobody recorded", ri = usePostHolder("responsible_individual") || "Nobody recorded";
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
   if (isLoading) {
@@ -106,8 +109,10 @@ export default function BusinessContinuityPage() {
             <p className="font-semibold text-emerald-800">Document Review Status</p>
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-emerald-700">
-            <span>Last reviewed: <strong>{offsetDate(-45)}</strong> by {getStaffName("staff_darren")} (RM)</span>
-            <span>Next review due: <strong>{offsetDate(45)}</strong></span>
+            {live ? <span>Cara doesn&apos;t record when this plan was last reviewed.</span> : <>
+              <span>Last reviewed: <strong>{offsetDate(-45)}</strong> by {rm} (RM)</span>
+              <span>Next review due: <strong>{offsetDate(45)}</strong></span>
+            </>}
             <span>Review frequency: Every 6 months or after any activation</span>
           </div>
         </div>
@@ -123,15 +128,21 @@ export default function BusinessContinuityPage() {
           <CardContent>
             <div className="grid gap-3 sm:grid-cols-2">
               {[
-                { role: "Emergency On-Call", name: getStaffName("staff_darren"), detail: "07XXX XXXXXX (24/7)", tag: "Primary" },
-                { role: "Deputy On-Call", name: getStaffName("staff_ryan"), detail: "07XXX XXXXXX (backup)", tag: "Secondary" },
-                { role: "Responsible Individual", name: getStaffName("staff_alicia"), detail: "07XXX XXXXXX", tag: "Escalation" },
+                ...(live ? [
+                { role: "Registered Manager", name: rm, detail: "Number: see Emergency Contacts", tag: "Primary" },
+                { role: "Deputy Manager", name: deputy, detail: "Number: see Emergency Contacts", tag: "Secondary" },
+                { role: "Responsible Individual", name: ri, detail: "Number: see Emergency Contacts", tag: "Escalation" },
+                ] : [
+                { role: "Emergency On-Call", name: rm, detail: "07XXX XXXXXX (24/7)", tag: "Primary" },
+                { role: "Deputy On-Call", name: deputy, detail: "07XXX XXXXXX (backup)", tag: "Secondary" },
+                { role: "Responsible Individual", name: ri, detail: "07XXX XXXXXX", tag: "Escalation" },
                 { role: "Head Office", name: "Avisaar Childrens Care Ltd", detail: "01332 XXX XXXX", tag: "Corporate" },
                 { role: "LA Emergency Duty (Derby)", name: "Derby City Council", detail: "0300 XXX XXXX", tag: "External" },
                 { role: "LA Emergency Duty (Notts)", name: "Nottinghamshire CC", detail: "0300 XXX XXXX", tag: "External" },
                 { role: "Emergency Maintenance", name: "HomeFix 24/7", detail: "0800 XXX XXXX (ref: OAK-001)", tag: "Utilities" },
                 { role: "Water Emergency", name: "Severn Trent", detail: "0800 783 4444", tag: "Utilities" },
-                { role: "Power Emergency", name: "Western Power Distribution", detail: "105 (free call)", tag: "Utilities" },
+                ]),
+                { role: "Power Emergency", name: live ? "Your local network" : "Western Power Distribution", detail: "105 (free call)", tag: "Utilities" },
                 { role: "Gas Emergency", name: "National Gas", detail: "0800 111 999", tag: "Utilities" },
               ].map((c, i) => (
                 <div key={i} className="flex items-start justify-between rounded-lg border p-3">
@@ -282,11 +293,11 @@ export default function BusinessContinuityPage() {
             <div className="space-y-3">
               {[
                 { step: 1, who: "Staff on duty (discovering staff member)", contacts: "999 (if applicable) + On-call Manager", timeframe: "Immediately" },
-                { step: 2, who: `${getStaffName("staff_darren")} (RM / On-call)`, contacts: `${getStaffName("staff_alicia")} (RI) + ${getStaffName("staff_ryan")} (Deputy)`, timeframe: "Within 15 minutes" },
-                { step: 3, who: `${getStaffName("staff_ryan")} (Deputy)`, contacts: "All rostered staff + agency if needed", timeframe: "Within 30 minutes" },
-                { step: 4, who: `${getStaffName("staff_darren")} (RM)`, contacts: "Young people's social workers + LA emergency duty", timeframe: "Within 1 hour" },
-                { step: 5, who: `${getStaffName("staff_alicia")} (RI)`, contacts: "Ofsted + Head Office + insurance", timeframe: "Within 24 hours" },
-                { step: 6, who: `${getStaffName("staff_darren")} (RM)`, contacts: "Parents/carers as per placement plans", timeframe: "Within 24 hours" },
+                { step: 2, who: `${rm} (RM / On-call)`, contacts: `${ri} (RI) + ${deputy} (Deputy)`, timeframe: "Within 15 minutes" },
+                { step: 3, who: `${deputy} (Deputy)`, contacts: "All rostered staff + agency if needed", timeframe: "Within 30 minutes" },
+                { step: 4, who: `${rm} (RM)`, contacts: "Young people's social workers + LA emergency duty", timeframe: "Within 1 hour" },
+                { step: 5, who: `${ri} (RI)`, contacts: "Ofsted + Head Office + insurance", timeframe: "Within 24 hours" },
+                { step: 6, who: `${rm} (RM)`, contacts: "Parents/carers as per placement plans", timeframe: "Within 24 hours" },
               ].map((s) => (
                 <div key={s.step} className="flex items-start gap-3 rounded-lg border p-3">
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 text-sm font-bold">{s.step}</div>
@@ -338,7 +349,7 @@ export default function BusinessContinuityPage() {
                 change to the home&apos;s operation.
               </p>
               <p className="mt-2">
-                Document owner: {getStaffName("staff_darren")} (Registered Manager) · Approved by: {getStaffName("staff_alicia")} (Responsible Individual) · Version: 3.1 · Classification: Internal — All Staff
+                Document owner: {rm} (Registered Manager){!live && ` · Approved by: ${ri} (Responsible Individual) · Version: 3.1`} · Classification: Internal — All Staff
               </p>
             </div>
           </div>

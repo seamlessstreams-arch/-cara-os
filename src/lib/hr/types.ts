@@ -199,7 +199,9 @@ export type HrAuditEventType =
   | "approved"
   | "rejected"
   | "sent"
+  | "withdrawn"
   | "signed_off"
+  | "senior_risk_acceptance"
   | "escalated"
   | "restricted_access"
   | "rights_assertion";

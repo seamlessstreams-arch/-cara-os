@@ -11,10 +11,9 @@
 //     about a real child. These return an HONEST, shape-matched scaffold (the
 //     practitioner completes it) using the prompts' own "not_identified" /
 //     "insufficient_information" enum values — never invented conclusions.
-//   - compute_experience_snapshot / compute_home_climate are scoring modes. The
-//     prompts themselves default to a neutral score when evidence is missing
-//     (50 / 70). The fallback returns those neutral defaults with a narrative
-//     that is explicit they are placeholders, not an assessment.
+//   - compute_experience_snapshot / compute_home_climate are scoring modes.
+//     Nobody scored anything, so every score is null. They used to come back as
+//     a neutral 50 / 70, and the screens stored those as the child's scores.
 //
 // Every object matches the exact shape the consuming page expects, and arrays the
 // pages map over are present (empty is safe; `.map()` on [] renders nothing).
@@ -127,25 +126,25 @@ function interactiveSessionSummary() {
 
 // ── Scoring modes → neutral defaults (as the prompts themselves specify) ──────
 function computeExperienceSnapshot() {
-  const s = 50;
+  const s = null;
   return {
     safety_score: s, belonging_score: s, regulation_score: s, engagement_score: s,
     relationships_score: s, participation_score: s, health_score: s, education_score: s,
     stability_score: s, achievement_score: s, overall_score: s,
-    narrative: "AI wellbeing scoring is unavailable in this environment. These are neutral placeholders (50/100), not an assessment — review this child's records and recent key work directly for an accurate picture.",
-    trend: "mixed",
-    strengths: ["Review the child's recent records to identify current strengths"],
-    concerns: ["Deterministic scoring unavailable — assess from the records and recent key work"],
+    narrative: "AI wellbeing scoring is unavailable, so nothing has been scored. Review this child's records and recent key work directly for an accurate picture.",
+    trend: null,
+    strengths: [] as string[],
+    concerns: [] as string[],
   };
 }
 
 function computeHomeClimate() {
-  const s = 70;
+  const s = null;
   return {
     staffing_consistency_score: s, incident_frequency_score: s, missing_episode_score: s,
     complaints_score: s, safeguarding_score: s, peer_tension_score: s,
     training_compliance_score: s, maintenance_score: s, overall_climate_score: s,
-    narrative: "AI climate analysis is unavailable in this environment. These are neutral placeholder scores (70/100), not an assessment — use the home's live intelligence dashboards (incidents, safeguarding, staffing, complaints) for the real picture.",
+    narrative: "AI climate analysis is unavailable, so nothing has been scored. Use the home's live intelligence dashboards (incidents, safeguarding, staffing, complaints) for the real picture.",
     hotspot_times: [] as string[],
     risk_flags: [] as string[],
   };

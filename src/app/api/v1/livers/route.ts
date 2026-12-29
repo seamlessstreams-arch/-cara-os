@@ -1,25 +1,26 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { LiversAnalysis } from "@/types/extended";
 import { canPerformLiversAction, resolveLiversRole } from "@/lib/livers-access";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const childId = searchParams.get("child_id");
-  const homeId = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId = homeFor(searchParams.get("home_id"));
 
   const results = childId
-    ? intelligenceDb.liversAnalyses.findByChild(childId)
-    : intelligenceDb.liversAnalyses.findAll(homeId);
+    ? await intelligenceDal.liversAnalyses.findByChild(childId)
+    : await intelligenceDal.liversAnalyses.findAll(homeId);
 
   return NextResponse.json({ data: results, meta: { total: results.length } });
 }
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
+export const POST = saving("This analysis", async (req: NextRequest) => {
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<LiversAnalysis> & { user_role?: string };
   // Practice record: author is the authenticated caller; an unresolved live
@@ -36,8 +37,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "child_id is required" }, { status: 400 });
   }
 
-  const record = intelligenceDb.liversAnalyses.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.liversAnalyses.create({
+    home_id: homeFor(body.home_id),
     child_id: body.child_id,
     linked_record_id: body.linked_record_id,
     linked_record_type: body.linked_record_type,
@@ -68,4 +69,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

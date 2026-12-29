@@ -1,108 +1,38 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // API: /api/cara/reports/[id]
 //
-// GET   — Fetch a single report by ID, including sections and evidence.
-// PUT   — Update a report section (action: "update_section").
+// GET   — One report with its sections and evidence.
+// PUT   — Reword a section by hand (action: "update_section").
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { NextRequest, NextResponse } from "next/server";
-import {
-  getReport,
-  updateReportSection,
-} from "@/lib/cara/reports/report-generator";
+import { NextResponse, type NextRequest } from "next/server";
+import { noSuchReport, reportActor } from "@/lib/cara/reports/report-actor";
+import { getReport, updateReportSection } from "@/lib/cara/reports/report-generator";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { readChoice, requireText } from "@/lib/recording/read-input";
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id } = await params;
+type Params = { params: Promise<{ id: string }> };
 
-    const result = await getReport(id);
-    if (!result) {
-      return NextResponse.json(
-        { ok: false, error: "Report not found" },
-        { status: 404 },
-      );
-    }
+export const GET = loading("This report", async (req: NextRequest, { params }: Params) => {
+  const who = await reportActor(req, "read");
+  if (who instanceof NextResponse) return who;
+  const data = await getReport((await params).id);
+  return data ? NextResponse.json({ ok: true, data }) : noSuchReport();
+});
 
-    return NextResponse.json({ ok: true, data: result });
-  } catch (err) {
-    console.error("[api/cara/reports/[id]] GET error:", err);
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Internal server error",
-      },
-      { status: 500 },
-    );
-  }
-}
+export const PUT = saving("This section", async (req: NextRequest, { params }: Params) => {
+  const who = await reportActor(req, "write");
+  if (who instanceof NextResponse) return who;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id: reportId } = await params;
-
-    let body: Record<string, unknown>;
-    try {
-      const __parsed = await readJsonBody(req);
-      if (!__parsed.ok) return __parsed.response;
-      body = __parsed.data;
-    } catch {
-      return NextResponse.json(
-        { ok: false, error: "Invalid JSON body" },
-        { status: 400 },
-      );
-    }
-
-    const action = body.action as string | undefined;
-
-    if (action === "update_section") {
-      const sectionId = body.sectionId as string | undefined;
-      const content = body.content as string | undefined;
-      const updatedBy = body.updatedBy as string | undefined;
-
-      if (!sectionId || !content || !updatedBy) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error:
-              "update_section requires sectionId, content, and updatedBy fields",
-          },
-          { status: 400 },
-        );
-      }
-
-      const updated = await updateReportSection(sectionId, reportId, content, updatedBy);
-      if (!updated) {
-        return NextResponse.json(
-          { ok: false, error: "Section not found on this report" },
-          { status: 404 },
-        );
-      }
-
-      return NextResponse.json({ ok: true, data: updated });
-    }
-
-    return NextResponse.json(
-      {
-        ok: false,
-        error: `Unknown action: "${action}". Supported actions: update_section`,
-      },
-      { status: 400 },
-    );
-  } catch (err) {
-    console.error("[api/cara/reports/[id]] PUT error:", err);
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Internal server error",
-      },
-      { status: 500 },
-    );
-  }
-}
+  readChoice(body.action, ["update_section"] as const, "change");
+  const data = await updateReportSection(
+    requireText(body.sectionId, "The section"), (await params).id, requireText(body.content, "The wording"), who.userId,
+  );
+  return data
+    ? NextResponse.json({ ok: true, data })
+    : NextResponse.json({ ok: false, error: "That section isn't on this report." }, { status: 404 });
+});

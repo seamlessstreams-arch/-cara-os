@@ -96,7 +96,7 @@ export async function getOutcomeLoopSummary(childId?: string): Promise<OutcomeLo
   if (childId) query = query.eq("child_id", childId);
 
   const { data: artifacts, error } = await query;
-  if (error || !artifacts) return getDemoSummary();
+  if (error) throw error;
 
   const records: OutcomeLoopRecord[] = [];
   for (const art of artifacts as CaraStudioArtifact[]) {

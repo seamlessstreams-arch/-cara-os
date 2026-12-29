@@ -135,14 +135,7 @@ function useCreateSupervision() {
   const qc = useQueryClient();
   return useMutation<Supervision, Error, Partial<Supervision>>({
     mutationFn: async (data) => {
-      const res = await fetch(SUPERVISION_API, {
-        method: "POST",
-        headers: supervisionAuthHeaders(),
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create supervision");
-      const json: { data: Supervision } = await res.json();
-      return json.data;
+      return (await api.post<{ data: Supervision }>("/supervision", data)).data;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: SUPERVISION_KEYS.all }),
   });
@@ -152,14 +145,7 @@ function useUpdateSupervision() {
   const qc = useQueryClient();
   return useMutation<Supervision, Error, { id: string } & Partial<Supervision> & { action?: string }>({
     mutationFn: async ({ id, ...data }) => {
-      const res = await fetch(`${SUPERVISION_API}/${id}`, {
-        method: "PATCH",
-        headers: supervisionAuthHeaders(),
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to update supervision");
-      const json: { data: Supervision } = await res.json();
-      return json.data;
+      return (await api.patch<{ data: Supervision }>(`/supervision/${id}`, data)).data;
     },
     onSuccess: (sup) => {
       qc.invalidateQueries({ queryKey: SUPERVISION_KEYS.all });
@@ -594,7 +580,6 @@ function SupervisionCard({ sup }: { sup: Supervision }) {
 
 function ScheduleModal({ onClose, prefill }: { onClose: () => void; prefill?: { staff_id?: string; type?: Supervision["type"] } }) {
   const { currentUser } = useAuthContext();
-  const homeId = currentUser?.home_id ?? "";
   const createSupervision = useCreateSupervision();
   const modalStaffQuery = useStaff();
   const modalAllStaff = (modalStaffQuery.data?.data ?? []).filter((s) => s.is_active);
@@ -617,9 +602,6 @@ function ScheduleModal({ onClose, prefill }: { onClose: () => void; prefill?: { 
       {
         ...form,
         status: "scheduled",
-        home_id: homeId,
-        created_by: currentUser?.id ?? "",
-        updated_by: currentUser?.id ?? "",
         actions_agreed: [],
         discussion_points: "",
         staff_signature: false,

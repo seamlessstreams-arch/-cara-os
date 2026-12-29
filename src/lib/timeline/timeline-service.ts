@@ -9,7 +9,6 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { getStore } from "@/lib/db/store";
-import { generateId } from "@/lib/utils";
 
 /** Defensive dynamic read over drift-prone record shapes — the timeline
  *  aggregates 12+ collections whose fields vary; same object, typed for
@@ -25,6 +24,7 @@ import type {
   TimelineRiskLevel,
   TimelineVisibility,
 } from "./types";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -194,11 +194,11 @@ function aggregateMissingEpisodes(): TimelineEvent[] {
       staff_id: ep.created_by,
       home_id: ep.home_id ?? "home_oak",
       title: hasReturned ? "Returned from missing episode" : "Missing from care reported",
-      summary: `${hasReturned ? "Returned" : "Reported missing"} — ${ep.risk_level ?? "unknown"} risk`,
+      summary: `${hasReturned ? "Returned" : "Reported missing"} — ${missingRiskLabel(ep.risk_level).toLowerCase()}`,
       linked_record_type: "missing_episode",
       linked_record_id: ep.id,
       tags: ["missing", "safeguarding", ep.risk_level ?? "unknown"],
-      risk_level: (ep.risk_level === "high" || ep.risk_level === "critical" ? "critical" : ep.risk_level === "medium" ? "high" : "medium") as TimelineRiskLevel,
+      risk_level: (["high", "critical"].includes(missingRiskForScoring(ep.risk_level)) ? "critical" : ep.risk_level === "medium" ? "high" : "medium") as TimelineRiskLevel,
       visibility_level: "safeguarding" as TimelineVisibility,
       metadata: { risk_level: ep.risk_level },
       created_at: ep.created_at ?? new Date().toISOString(),
@@ -532,29 +532,13 @@ function paginate(events: TimelineEvent[], limit?: number, offset?: number): Tim
   return events.slice(start, end);
 }
 
-// ── In-memory recorded events (for recordEvent) ─────────────────────────────
-
-const recordedEvents: TimelineEvent[] = [];
-
 // ── Public API ───────────────────────────────────────────────────────────────
-
-export function recordEvent(
-  event: Omit<TimelineEvent, "id" | "created_at">
-): TimelineEvent {
-  const full: TimelineEvent = {
-    ...event,
-    id: generateId("tl"),
-    created_at: new Date().toISOString(),
-  };
-  recordedEvents.push(full);
-  return full;
-}
 
 export function getChildTimeline(
   childId: string,
   filter?: TimelineFilter
 ): TimelineEvent[] {
-  const allEvents = [...aggregateAllEvents(), ...recordedEvents];
+  const allEvents = aggregateAllEvents();
   const childFilter: TimelineFilter = { ...filter, child_id: childId };
   return paginate(
     sortByDate(applyFilter(allEvents, childFilter)),
@@ -567,7 +551,7 @@ export function getStaffTimeline(
   staffId: string,
   filter?: TimelineFilter
 ): TimelineEvent[] {
-  const allEvents = [...aggregateAllEvents(), ...recordedEvents];
+  const allEvents = aggregateAllEvents();
   const staffFilter: TimelineFilter = { ...filter, staff_id: staffId };
   return paginate(
     sortByDate(applyFilter(allEvents, staffFilter)),
@@ -580,7 +564,7 @@ export function getHomeTimeline(
   homeId: string,
   filter?: TimelineFilter
 ): TimelineEvent[] {
-  const allEvents = [...aggregateAllEvents(), ...recordedEvents];
+  const allEvents = aggregateAllEvents();
   const homeFilter: TimelineFilter = { ...filter, home_id: homeId };
   return paginate(
     sortByDate(applyFilter(allEvents, homeFilter)),
@@ -593,7 +577,7 @@ export function searchTimeline(
   query: string,
   filter?: TimelineFilter
 ): TimelineEvent[] {
-  const allEvents = [...aggregateAllEvents(), ...recordedEvents];
+  const allEvents = aggregateAllEvents();
   const searchFilter: TimelineFilter = { ...filter, search: query };
   return paginate(
     sortByDate(applyFilter(allEvents, searchFilter)),
@@ -603,7 +587,7 @@ export function searchTimeline(
 }
 
 export function getRecentEvents(limit: number = 50): TimelineEvent[] {
-  const allEvents = [...aggregateAllEvents(), ...recordedEvents];
+  const allEvents = aggregateAllEvents();
   return sortByDate(allEvents).slice(0, limit);
 }
 
@@ -611,7 +595,7 @@ export function getFilteredTimeline(filter: TimelineFilter): {
   data: TimelineEvent[];
   total: number;
 } {
-  const allEvents = [...aggregateAllEvents(), ...recordedEvents];
+  const allEvents = aggregateAllEvents();
   const filtered = sortByDate(applyFilter(allEvents, filter));
   const total = filtered.length;
   const data = paginate(filtered, filter.limit, filter.offset);

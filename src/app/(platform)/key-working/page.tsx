@@ -48,6 +48,8 @@ import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { WritingAssistantInline } from "@/components/writing-assistant/writing-assistant-inline";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { ChildSelect } from "@/components/young-people/child-select";
+import type { NewRecord } from "@/types/new-record";
 // ── Key-working queries (inlined from the former hook wrapper) ──────────────
 
 type KeyWorkingListResponse = { data: KeyWorkingSession[]; meta: { total: number; this_week: number } };
@@ -69,7 +71,7 @@ function useKeyWorkingSessions(params?: { childId?: string; staffId?: string }) 
 function useCreateKeyWorkingSession() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<KeyWorkingSession>) =>
+    mutationFn: (data: NewRecord<KeyWorkingSession>) =>
       api.post<KeyWorkingSingleResponse>("/key-working", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["key-working-sessions"] });
@@ -153,8 +155,13 @@ const TYPE_META: Record<SessionType, { label: string; icon: React.ReactNode; col
   therapeutic:     { label: "Therapeutic",          icon: <Heart className="h-4 w-4" />,         color: "bg-rose-100 text-rose-800" },
 };
 
+/** The mood that was picked, or null when nobody picked one. */
+const pickedMood = (picked: string) => (picked ? (Number(picked) as MoodRating) : null);
+
 const MOOD_LABELS: Record<MoodRating, string> = { 1: "Very Low", 2: "Low", 3: "Okay", 4: "Good", 5: "Great" };
 const MOOD_EMOJI: Record<MoodRating, string> = { 1: "\u{1F622}", 2: "\u{1F61F}", 3: "\u{1F610}", 4: "\u{1F642}", 5: "\u{1F60A}" };
+
+const signedAverage = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(1)}`;
 
 // ── Export columns ──────────────────────────────────────────────────────────
 const EXPORT_COLS: ExportColumn<SessionView>[] = [
@@ -163,7 +170,7 @@ const EXPORT_COLS: ExportColumn<SessionView>[] = [
   { header: "Key Worker",       accessor: (r: SessionView) => getStaffName(r.keyWorker) },
   { header: "Date",             accessor: (r: SessionView) => r.date },
   { header: "Type",             accessor: (r: SessionView) => TYPE_META[r.type].label },
-  { header: "Duration (mins)",  accessor: (r: SessionView) => String(r.duration) },
+  { header: "Duration (mins)",  accessor: (r: SessionView) => (r.duration ? String(r.duration) : "Not recorded") },
   { header: "Location",         accessor: (r: SessionView) => r.location },
   { header: "Topics",           accessor: (r: SessionView) => r.topicsDiscussed.join("; ") },
   { header: "Child Voice",      accessor: (r: SessionView) => r.childVoice },
@@ -201,7 +208,7 @@ export default function KeyWorkingPage() {
   // Form refs
   const formRef = useRef<HTMLFormElement>(null);
   const [formChildId, setFormChildId] = useState("");
-  const [formType, setFormType] = useState("");
+  const [formType, setFormType] = useState<SessionType | "">("");
   const [formMoodBefore, setFormMoodBefore] = useState("");
   const [formMoodAfter, setFormMoodAfter] = useState("");
   const [childVoiceText, setChildVoiceText] = useState("");
@@ -244,12 +251,13 @@ export default function KeyWorkingPage() {
   const stats = useMemo(() => {
     const total = sessions.length;
     const thisWeek = sessions.filter((s) => s.date >= d(-7)).length;
-    const avgDuration = total > 0 ? Math.round(sessions.reduce((a, s) => a + s.duration, 0) / total) : null;
+    const timed = sessions.filter((s) => s.duration > 0); // 0 when nobody said how long it lasted
+    const avgDuration = timed.length > 0 ? Math.round(timed.reduce((a, s) => a + s.duration, 0) / timed.length) : null;
     const pendingFollowUp = sessions.filter((s) => s.followUp && !s.followUpCompleted).length;
     // Averaged over sessions WITH a recorded mood — unrecorded sessions say nothing.
     const moodRecorded = sessions.filter((s) => s.moodBefore != null && s.moodAfter != null);
     const avgMoodImprovement = moodRecorded.length > 0
-      ? (moodRecorded.reduce((a, s) => a + ((s.moodAfter ?? 0) - (s.moodBefore ?? 0)), 0) / moodRecorded.length).toFixed(1)
+      ? signedAverage(moodRecorded.reduce((a, s) => a + ((s.moodAfter ?? 0) - (s.moodBefore ?? 0)), 0) / moodRecorded.length)
       : "—";
     return { total, thisWeek, avgDuration, pendingFollowUp, avgMoodImprovement };
   }, [sessions]);
@@ -269,6 +277,11 @@ export default function KeyWorkingPage() {
   function handleNewSession(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
+    const duration = Number(fd.get("duration"));
+    if (!formChildId || !formType || !(duration > 0)) {
+      toast.error("Please fill in the young person, the session type and how many minutes it lasted.");
+      return;
+    }
     const topicsRaw = (fd.get("topics") as string) || "";
     const actionsRaw = (fd.get("actions") as string) || "";
 
@@ -277,20 +290,21 @@ export default function KeyWorkingPage() {
         child_id: formChildId,
         staff_id: currentUserId(),
         date: (fd.get("date") as string) || todayStr(),
-        type: formType as SessionType,
-        duration: Number(fd.get("duration")) || 30,
+        type: formType,
+        duration,
         location: (fd.get("location") as string) || "",
         topics: topicsRaw.split(",").map((t) => t.trim()).filter(Boolean),
         child_voice: (fd.get("child_voice") as string) || "",
         worker_observations: (fd.get("worker_observations") as string) || "",
         actions_agreed: actionsRaw.split("\n").map((a) => a.trim()).filter(Boolean),
-        mood_before: (Number(formMoodBefore) || 3) as 1 | 2 | 3 | 4 | 5,
-        mood_after: (Number(formMoodAfter) || 3) as 1 | 2 | 3 | 4 | 5,
-        follow_up: "",
-        follow_up_date: "",
-        follow_up_completed: false,
+        mood_before: pickedMood(formMoodBefore),
+        mood_after: pickedMood(formMoodAfter),
+        // This form doesn't ask about these.
+        follow_up: null,
+        follow_up_date: null,
+        follow_up_completed: null,
         linked_goals: [],
-        confidential: false,
+        confidential: null,
       },
       {
         onSuccess: () => {
@@ -358,9 +372,9 @@ export default function KeyWorkingPage() {
           {[
             { label: "Total Sessions",    value: stats.total,              icon: <ListChecks className="h-4 w-4" />,     color: "text-blue-600" },
             { label: "This Week",         value: stats.thisWeek,           icon: <Calendar className="h-4 w-4" />,       color: "text-green-600" },
-            { label: "Avg Duration",      value: `${stats.avgDuration}m`,  icon: <Clock className="h-4 w-4" />,          color: "text-purple-600" },
+            { label: "Avg Duration",      value: stats.avgDuration === null ? "—" : `${stats.avgDuration}m`,  icon: <Clock className="h-4 w-4" />,          color: "text-purple-600" },
             { label: "Pending Follow-Up", value: stats.pendingFollowUp,    icon: <AlertTriangle className="h-4 w-4" />,  color: "text-amber-600" },
-            { label: "Avg Mood Change",   value: `+${stats.avgMoodImprovement}`, icon: <Heart className="h-4 w-4" />,   color: "text-pink-600" },
+            { label: "Avg Mood Change",   value: stats.avgMoodImprovement, icon: <Heart className="h-4 w-4" />,   color: "text-pink-600" },
           ].map((s) => (
             <Card key={s.label}>
               <CardContent className="p-3 flex items-center gap-3">
@@ -450,10 +464,10 @@ export default function KeyWorkingPage() {
                         {s.confidential && <Badge variant="outline" className="text-xs text-red-600 border-red-300">Confidential</Badge>}
                         {s.followUp && !s.followUpCompleted && <Badge variant="outline" className="text-xs text-amber-600 border-amber-300">Follow-up needed</Badge>}
                       </div>
-                      <p className="font-semibold">{getYPName(s.youngPersonId)} &mdash; {s.topicsDiscussed.slice(0, 2).join(", ")}{s.topicsDiscussed.length > 2 ? "…" : ""}</p>
+                      <p className="font-semibold">{getYPName(s.youngPersonId)}{s.topicsDiscussed.length > 0 && <> &mdash; {s.topicsDiscussed.slice(0, 2).join(", ")}{s.topicsDiscussed.length > 2 ? "…" : ""}</>}</p>
                       <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
                         <span>{s.date}</span>
-                        <span>{s.duration} mins</span>
+                        <span>{s.duration ? `${s.duration} mins` : "Length not recorded"}</span>
                         <span>{getStaffName(s.keyWorker)}</span>
                         <span>{s.location}</span>
                       </div>
@@ -476,28 +490,32 @@ export default function KeyWorkingPage() {
 
                   {open && (
                     <div className="mt-4 space-y-3 border-t pt-3 text-sm">
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Topics Discussed</p>
-                        <div className="flex flex-wrap gap-1">
-                          {s.topicsDiscussed.map((t, i) => <Badge key={i} variant="secondary" className="text-xs">{t}</Badge>)}
+                      {s.topicsDiscussed.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Topics Discussed</p>
+                          <div className="flex flex-wrap gap-1">
+                            {s.topicsDiscussed.map((t, i) => <Badge key={i} variant="secondary" className="text-xs">{t}</Badge>)}
+                          </div>
                         </div>
-                      </div>
+                      )}
                       <div>
                         <p className="font-medium text-muted-foreground mb-1">Child&apos;s Voice</p>
                         <div className="bg-pink-50 p-3 rounded-lg border border-pink-200 italic text-pink-900">
-                          &ldquo;{s.childVoice}&rdquo;
+                          {s.childVoice ? <>&ldquo;{s.childVoice}&rdquo;</> : "Not recorded yet."}
                         </div>
                       </div>
                       <div>
                         <p className="font-medium text-muted-foreground mb-1">Worker Observations</p>
-                        <p>{s.workerObservations}</p>
+                        <p>{s.workerObservations || "Not recorded yet."}</p>
                       </div>
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Actions Agreed</p>
-                        <ul className="list-disc list-inside space-y-1">
-                          {s.actionsAgreed.map((a, i) => <li key={i}>{a}</li>)}
-                        </ul>
-                      </div>
+                      {s.actionsAgreed.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Actions Agreed</p>
+                          <ul className="list-disc list-inside space-y-1">
+                            {s.actionsAgreed.map((a, i) => <li key={i}>{a}</li>)}
+                          </ul>
+                        </div>
+                      )}
                       {s.followUp && (
                         <div className="flex items-center gap-2">
                           <p className="text-xs text-muted-foreground">Follow-up:</p>
@@ -522,8 +540,8 @@ export default function KeyWorkingPage() {
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                         <div><p className="text-xs text-muted-foreground">Mood Before</p><p className="font-medium">{s.moodBefore != null ? `${MOOD_EMOJI[s.moodBefore]} ${MOOD_LABELS[s.moodBefore]}` : "Not recorded"}</p></div>
                         <div><p className="text-xs text-muted-foreground">Mood After</p><p className="font-medium">{s.moodAfter != null ? `${MOOD_EMOJI[s.moodAfter]} ${MOOD_LABELS[s.moodAfter]}` : "Not recorded"}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Duration</p><p className="font-medium">{s.duration} minutes</p></div>
-                        <div><p className="text-xs text-muted-foreground">Location</p><p className="font-medium">{s.location}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Duration</p><p className="font-medium">{s.duration ? `${s.duration} minutes` : "Not recorded"}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Location</p><p className="font-medium">{s.location || "Not recorded"}</p></div>
                       </div>
                       {/* Smart Link Panel */}
                       <SmartLinkPanel
@@ -556,17 +574,14 @@ export default function KeyWorkingPage() {
           <DialogHeader><DialogTitle>New Key Working Session</DialogTitle></DialogHeader>
           <form ref={formRef} onSubmit={handleNewSession} className="space-y-3">
             <div>
-              <label htmlFor="da15-young-person" className="text-sm font-medium">Young Person</label>
-              <Select value={formChildId} onValueChange={setFormChildId}>
-                <SelectTrigger id="da15-young-person"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>{children.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <label htmlFor="da15-young-person" className="text-sm font-medium">Young Person *</label>
+              <ChildSelect id="da15-young-person" value={formChildId} onChange={setFormChildId} />
             </div>
             {formChildId && <InlinePracticeReasoning childId={formChildId} childName={getYPName(formChildId)} />}
             {formChildId && <InlineRelationalPanel childId={formChildId} />}
             <div>
-              <label htmlFor="da15-session-type" className="text-sm font-medium">Session Type</label>
-              <Select value={formType} onValueChange={setFormType}>
+              <label htmlFor="da15-session-type" className="text-sm font-medium">Session Type *</label>
+              <Select value={formType} onValueChange={(v) => setFormType(v as SessionType)}>
                 <SelectTrigger id="da15-session-type"><SelectValue placeholder="Select type" /></SelectTrigger>
                 <SelectContent>{Object.entries(TYPE_META).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent>
               </Select>
@@ -577,8 +592,8 @@ export default function KeyWorkingPage() {
                 <Input id="da15-date" type="date" name="date" />
               </div>
               <div>
-                <label htmlFor="da15-duration-mins" className="text-sm font-medium">Duration (mins)</label>
-                <Input id="da15-duration-mins" type="number" name="duration" placeholder="30" />
+                <label htmlFor="da15-duration-mins" className="text-sm font-medium">Duration (mins) *</label>
+                <Input id="da15-duration-mins" type="number" min="1" name="duration" placeholder="e.g. 30" />
               </div>
             </div>
             <div>

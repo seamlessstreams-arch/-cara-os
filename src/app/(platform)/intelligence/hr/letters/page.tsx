@@ -4,13 +4,13 @@
 // HR — LETTER GENERATOR (UI)
 //
 // Pick a letter type, fill in the context, generate the draft, see the HR
-// Process Guardian's review, edit if needed, and approve / send. The Guardian
-// gate is enforced server-side: a letter cannot be approved or sent while the
-// fairness judgement is do_not_approve_yet, unless an RI supplies a written
-// senior risk acceptance.
+// Process Guardian's review, edit if needed, approve it, and record that it was
+// sent. The server decides who can do each step, and won't let a letter the
+// Guardian says not to approve yet through without the RI's written reason.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/ui/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,7 +24,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { SavedForPerson, savedKey, SignedInAs, useHrActor } from "@/components/hr/hr-work";
+import { StaffSelect } from "@/components/staff/staff-select";
+import { api } from "@/hooks/use-api";
+import { errorMessage } from "@/lib/http/error-message";
+import { staffNameOrText } from "@/lib/seed-data";
+import { cn, formatDate } from "@/lib/utils";
 import {
   Sparkles,
   Loader2,
@@ -67,15 +72,6 @@ const LETTER_TYPES = [
   { value: "safeguarding_allegation_holding", label: "Safeguarding allegation holding" },
 ];
 
-const HR_ROLES = [
-  { value: "rm", label: "Registered Manager" },
-  { value: "ri", label: "Responsible Individual" },
-  { value: "deputy", label: "Deputy Manager" },
-  { value: "hr_admin", label: "HR Admin" },
-  { value: "hr_caseworker", label: "HR Caseworker" },
-  { value: "safeguarding", label: "Designated Safeguarding Lead" },
-];
-
 interface Flag {
   category: string;
   severity: "info" | "advisory" | "warning" | "block";
@@ -99,13 +95,36 @@ interface GuardianReview {
   llmUsed: boolean;
 }
 
+interface Letter {
+  id?: string;
+  letter_type: string;
+  status: string;
+  draft_body: string;
+  approved_body?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  sent_at?: string | null;
+}
+
 interface Result {
-  letterId?: string;
-  letter: { id?: string; draftBody: string; status: string; letterType: string };
-  guardianReviewId?: string | null;
+  letter: Letter;
   guardianReview?: GuardianReview;
   persisted: boolean;
 }
+
+const LETTERS = "/api/hr/letters";
+
+const typeLabel = (type?: string) => LETTER_TYPES.find((t) => t.value === type)?.label ?? "Letter";
+
+/** Where a letter has got to. */
+function progress(letter: Letter): string {
+  const approved = letter.approved_by ? `Approved by ${staffNameOrText(letter.approved_by)} on ${formatDate(letter.approved_at)}.` : "";
+  if (letter.status === "sent") return `${approved} Marked as sent on ${formatDate(letter.sent_at)}.`;
+  if (letter.status === "withdrawn") return "This letter has been withdrawn.";
+  return approved || "This letter is waiting for approval.";
+}
+
+const DONE = { edit: "The new wording is saved.", approve: "Approved.", send: "Marked as sent.", withdraw: "Withdrawn." };
 
 const JUDGEMENT_COLOUR: Record<GuardianReview["fairnessJudgement"], string> = {
   safe_to_approve: "bg-emerald-100 text-emerald-800 border-emerald-200",
@@ -121,9 +140,8 @@ const SEVERITY_COLOUR: Record<Flag["severity"], string> = {
 };
 
 export default function HrLettersPage() {
-  // Identity
-  const [actorUserId, setActorUserId] = useState("manager_demo_user");
-  const [actorRole, setActorRole] = useState("rm");
+  const actor = useHrActor();
+  const queryClient = useQueryClient();
 
   // Letter selection
   const [letterType, setLetterType] = useState("disciplinary_invite");
@@ -161,7 +179,7 @@ export default function HrLettersPage() {
   const [decisionPending, setDecisionPending] = useState<null | string>(null);
   const [decisionMessage, setDecisionMessage] = useState<string | null>(null);
 
-  const canGenerate = useMemo(() => staffId.trim().length > 0 && recipientName.trim().length > 0, [staffId, recipientName]);
+  const canGenerate = useMemo(() => staffId.length > 0 && recipientName.trim().length > 0, [staffId, recipientName]);
 
   async function handleGenerate() {
     setGenerating(true);
@@ -169,87 +187,83 @@ export default function HrLettersPage() {
     setResult(null);
     setDecisionMessage(null);
     try {
-      const res = await fetch("/api/hr/letters", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actorUserId,
-          actorRole,
-          letterType,
-          staffId: staffId.trim(),
-          caseId: caseId.trim() || undefined,
-          letterContext: {
-            recipientName: recipientName.trim(),
-            homeName: homeName.trim() || undefined,
-            caseRefDisplay: caseId.trim() || undefined,
-            meetingDate: meetingDate || undefined,
-            meetingTime: meetingTime || undefined,
-            meetingLocation: meetingLocation || undefined,
-            managerName: managerName.trim() || undefined,
-            managerRole: managerRole.trim() || undefined,
-            contactName: contactName.trim() || undefined,
-            contactDetails: contactDetails.trim() || undefined,
-            effectiveFromDate: effectiveFromDate || undefined,
-            reviewDate: reviewDate || undefined,
-            appealDeadlineDays: Number.isFinite(appealDeadlineDays) ? appealDeadlineDays : 5,
-            concernNarrative: concernNarrative.trim() || undefined,
-            outcomeNarrative: outcomeNarrative.trim() || undefined,
-            basisNarrative: basisNarrative.trim() || undefined,
-            improvementsExpected: improvementsExpected.trim() || undefined,
-            supportProvided: supportProvided.trim() || undefined,
-          },
-          runGuardian: true,
-        }),
+      const { data, not_updated = [] } = await api.post<{ data: Result; not_updated?: string[] }>(LETTERS, {
+        letterType,
+        staffId,
+        caseId: caseId.trim() || undefined,
+        letterContext: {
+          recipientName: recipientName.trim(),
+          homeName: homeName.trim() || undefined,
+          caseRefDisplay: caseId.trim() || undefined,
+          meetingDate: meetingDate || undefined,
+          meetingTime: meetingTime || undefined,
+          meetingLocation: meetingLocation || undefined,
+          managerName: managerName.trim() || undefined,
+          managerRole: managerRole.trim() || undefined,
+          contactName: contactName.trim() || undefined,
+          contactDetails: contactDetails.trim() || undefined,
+          effectiveFromDate: effectiveFromDate || undefined,
+          reviewDate: reviewDate || undefined,
+          appealDeadlineDays: Number.isFinite(appealDeadlineDays) ? appealDeadlineDays : 5,
+          concernNarrative: concernNarrative.trim() || undefined,
+          outcomeNarrative: outcomeNarrative.trim() || undefined,
+          basisNarrative: basisNarrative.trim() || undefined,
+          improvementsExpected: improvementsExpected.trim() || undefined,
+          supportProvided: supportProvided.trim() || undefined,
+        },
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Engine error");
-      } else {
-        setResult(data.data);
-        setEditedBody(data.data.letter.draftBody);
-      }
+      show(data, not_updated.join(" "));
+      queryClient.invalidateQueries({ queryKey: savedKey(LETTERS, staffId) });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setGenerating(false);
     }
   }
 
-  async function decide(decision: "edit" | "approve" | "send" | "withdraw") {
-    if (!result?.letterId) {
-      setDecisionMessage("Persistence is not active in this environment. Decisions cannot be audit-logged.");
-      return;
+  function show(next: Result, message = "") {
+    setResult(next);
+    setEditedBody(next.letter.approved_body || next.letter.draft_body);
+    setEditing(false);
+    setSeniorRiskAcceptance("");
+    setDecisionMessage(message || null);
+  }
+
+  async function openSaved(id: string) {
+    setError(null);
+    try {
+      show((await api.get<{ data: Result }>(`${LETTERS}?id=${encodeURIComponent(id)}`)).data);
+    } catch (e) {
+      setError(errorMessage(e));
     }
+  }
+
+  async function decide(decision: keyof typeof DONE) {
+    if (!result) return;
     setDecisionPending(decision);
     setDecisionMessage(null);
     try {
-      const res = await fetch("/api/hr/letters", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          letterId: result.letterId,
-          decision,
-          actorUserId,
-          actorRole,
-          editedBody: decision === "edit" || (decision === "approve" && editing) ? editedBody : undefined,
-          seniorRiskAcceptance: seniorRiskAcceptance.trim() || undefined,
-        }),
+      const { data, not_updated = [] } = await api.patch<{ data: { letter: Letter }; not_updated?: string[] }>(LETTERS, {
+        letterId: result.letter.id,
+        decision,
+        editedBody: decision === "edit" || decision === "approve" ? editedBody : undefined,
+        seniorRiskAcceptance: seniorRiskAcceptance.trim() || undefined,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setDecisionMessage(data.error ?? "Decision failed");
-      } else {
-        setDecisionMessage(`Recorded: ${decision}.`);
-      }
+      show({ ...result, letter: data.letter }, [DONE[decision], ...not_updated].join(" "));
+      queryClient.invalidateQueries({ queryKey: savedKey(LETTERS, staffId) });
     } catch (e) {
-      setDecisionMessage(e instanceof Error ? e.message : String(e));
+      setDecisionMessage(errorMessage(e));
     } finally {
       setDecisionPending(null);
     }
   }
 
   const guardian = result?.guardianReview;
-  const blocking = guardian?.fairnessJudgement === "do_not_approve_yet";
+  const open = !!result && ["cara_draft", "manager_review"].includes(result.letter.status);
+  const approved = result?.letter.status === "approved";
+  const blocking = open && guardian?.fairnessJudgement === "do_not_approve_yet";
+  // The demo shows a letter but doesn't keep it, so there is nothing to decide on.
+  const busy = decisionPending !== null || !result?.letter.id;
 
   return (
     <PageShell title="HR — Letter Generator">
@@ -261,8 +275,9 @@ export default function HrLettersPage() {
             Pick a letter type, fill in the context, and Cara will produce a starting-point draft and run it through
             the HR Process Guardian. The Guardian checks fairness, ACAS alignment, safeguarding handling,
             proportionality, discrimination risk, evidence quality, representation rights, appeal rights, and the
-            wording itself. Letters cannot be approved or sent while the fairness judgement is
-            do_not_approve_yet, unless an RI supplies a written senior risk acceptance.
+            wording itself. While the Guardian says not to approve a letter yet, only the Responsible Individual
+            can approve it, with a written reason. Cara doesn&apos;t send letters: print or email it yourself, then
+            mark it as sent here.
           </p>
         </div>
       </div>
@@ -274,6 +289,7 @@ export default function HrLettersPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <SignedInAs needs="letter.draft" />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div>
               <label htmlFor="6a1d-letter-type" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Letter type</label>
@@ -287,50 +303,31 @@ export default function HrLettersPage() {
               </Select>
             </div>
             <div>
-              <label htmlFor="6a1d-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Staff id</label>
-              <Input id="6a1d-staff-id" value={staffId} onChange={(e) => setStaffId(e.target.value)} placeholder="e.g. staff_123" />
+              <label htmlFor="6a1d-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Member of staff *</label>
+              <StaffSelect id="6a1d-staff-id" value={staffId} onChange={setStaffId} includeFormer />
             </div>
             <div>
-              <label htmlFor="6a1d-case-id-optional" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Case id (optional)</label>
+              <label htmlFor="6a1d-case-id-optional" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Case reference (optional)</label>
               <Input id="6a1d-case-id-optional" value={caseId} onChange={(e) => setCaseId(e.target.value)} />
             </div>
-            <div>
-              <label htmlFor="6a1d-acting-as" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Acting as</label>
-              <Select value={actorRole} onValueChange={setActorRole}>
-                <SelectTrigger id="6a1d-acting-as"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {HR_ROLES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="sm:col-span-2">
-              <label htmlFor="6a1d-actor-user-id-audit-log" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Actor user id (audit log)</label>
-              <Input id="6a1d-actor-user-id-audit-log" value={actorUserId} onChange={(e) => setActorUserId(e.target.value)} />
-            </div>
           </div>
+          {actor.can("case.read") ? (
+            <SavedForPerson path={LETTERS} staffId={staffId} what="letters" label={(item) => typeLabel(item.letter_type)} onOpen={openSaved} />
+          ) : null}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <Input value={recipientName} onChange={(e) => setRecipientName(e.target.value)} placeholder="Recipient name" />
-            <Input value={homeName} onChange={(e) => setHomeName(e.target.value)} placeholder="Home name" />
-            <Input value={managerName} onChange={(e) => setManagerName(e.target.value)} placeholder="Manager name" />
-            <Input value={managerRole} onChange={(e) => setManagerRole(e.target.value)} placeholder="Manager role" />
-            <Input value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Welfare / point of contact name" />
-            <Input value={contactDetails} onChange={(e) => setContactDetails(e.target.value)} placeholder="Welfare / point of contact details" />
-            <Input type="date" value={meetingDate} onChange={(e) => setMeetingDate(e.target.value)} placeholder="Meeting date" />
-            <Input type="time" value={meetingTime} onChange={(e) => setMeetingTime(e.target.value)} placeholder="Meeting time" />
-            <Input value={meetingLocation} onChange={(e) => setMeetingLocation(e.target.value)} placeholder="Meeting location" />
-            <Input type="date" value={effectiveFromDate} onChange={(e) => setEffectiveFromDate(e.target.value)} placeholder="Effective from" />
-            <Input type="date" value={reviewDate} onChange={(e) => setReviewDate(e.target.value)} placeholder="Review date" />
-            <Input
-              type="number"
-              min={1}
-              max={28}
-              value={appealDeadlineDays}
-              onChange={(e) => setAppealDeadlineDays(Math.max(1, parseInt(e.target.value || "5", 10)))}
-              placeholder="Appeal deadline (days)"
-            />
+            <Field label="Recipient's name *" value={recipientName} onChange={setRecipientName} />
+            <Field label="Home's name" value={homeName} onChange={setHomeName} />
+            <Field label="Manager's name" value={managerName} onChange={setManagerName} />
+            <Field label="Manager's role" value={managerRole} onChange={setManagerRole} />
+            <Field label="Contact's name (welfare or questions)" value={contactName} onChange={setContactName} />
+            <Field label="Contact's details" value={contactDetails} onChange={setContactDetails} />
+            <Field label="Meeting date" type="date" value={meetingDate} onChange={setMeetingDate} />
+            <Field label="Meeting time" type="time" value={meetingTime} onChange={setMeetingTime} />
+            <Field label="Meeting place" value={meetingLocation} onChange={setMeetingLocation} />
+            <Field label="Takes effect from" type="date" value={effectiveFromDate} onChange={setEffectiveFromDate} />
+            <Field label="Review date" type="date" value={reviewDate} onChange={setReviewDate} />
+            <Field label="Days to appeal" type="number" value={String(appealDeadlineDays)} onChange={(v) => setAppealDeadlineDays(Math.max(1, parseInt(v || "5", 10)))} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -357,7 +354,7 @@ export default function HrLettersPage() {
           </div>
 
           <div className="flex items-center justify-end gap-2">
-            <Button onClick={handleGenerate} disabled={!canGenerate || generating} className="gap-2">
+            <Button onClick={handleGenerate} disabled={!canGenerate || generating || !actor.can("letter.draft")} className="gap-2">
               {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
               {generating ? "Generating..." : "Generate draft and run Guardian"}
             </Button>
@@ -413,9 +410,11 @@ export default function HrLettersPage() {
                   <span className="flex items-center gap-2">
                     <Mail className="h-4 w-4 text-[var(--cs-cara-gold)]" /> Draft letter
                   </span>
-                  <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)} className="gap-1.5">
-                    <Pencil className="h-3.5 w-3.5" /> {editing ? "Stop editing" : "Edit"}
-                  </Button>
+                  {open ? (
+                    <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)} className="gap-1.5">
+                      <Pencil className="h-3.5 w-3.5" /> {editing ? "Stop editing" : "Edit"}
+                    </Button>
+                  ) : null}
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -475,7 +474,7 @@ export default function HrLettersPage() {
                 </CardContent>
               </Card>
 
-              {guardian?.suggestedSaferWording ? (
+              {open && guardian?.suggestedSaferWording ? (
                 <Card>
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2 text-base">
@@ -498,22 +497,22 @@ export default function HrLettersPage() {
               <CardTitle className="text-base">Decision</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="text-xs text-[var(--cs-text-muted)]">
-                Acting as <span className="font-medium text-[var(--cs-text-secondary)]">{actorUserId}</span> ({actorRole}).
-                {result.letterId ? ` Letter ${result.letterId}.` : " Persistence not active."}
-              </div>
+              <p className="text-sm text-[var(--cs-text-secondary)]">
+                {typeLabel(result.letter.letter_type)}. {result.persisted ? progress(result.letter) : "The demo doesn't keep letters, so there is nothing to approve here."}
+              </p>
 
               {blocking ? (
                 <div className="rounded-md border border-red-200 bg-red-50 p-3 space-y-2">
                   <div className="flex items-start gap-2 text-sm text-red-800">
                     <AlertTriangle className="h-4 w-4 mt-0.5" />
                     <div>
-                      <div className="font-semibold">Process Guardian gate active</div>
-                      <p>The fairness judgement is do_not_approve_yet. Approval and sending are blocked. An RI may override by supplying a written senior risk acceptance below.</p>
+                      <div className="font-semibold">The Process Guardian says not to approve this yet</div>
+                      <p>Change the wording and have it checked again, or the Responsible Individual can approve it as it stands with a written reason of at least 30 characters, which is kept.</p>
                     </div>
                   </div>
-                  {actorRole === "ri" ? (
+                  {actor.role === "ri" ? (
                     <Textarea
+                      aria-label="Your reason for approving it as it stands"
                       value={seniorRiskAcceptance}
                       onChange={(e) => setSeniorRiskAcceptance(e.target.value)}
                       placeholder="As Responsible Individual, I have considered the Guardian's findings and accept the following residual risk because..."
@@ -524,26 +523,34 @@ export default function HrLettersPage() {
               ) : null}
 
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => decide("edit")} disabled={decisionPending !== null || !editing} className="gap-1.5">
-                  {decisionPending === "edit" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-                  Save edit
-                </Button>
-                <Button onClick={() => decide("approve")} disabled={decisionPending !== null} className="gap-1.5 bg-emerald-600 hover:bg-emerald-700">
-                  {decisionPending === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                  Approve
-                </Button>
-                <Button onClick={() => decide("send")} disabled={decisionPending !== null} className="gap-1.5">
-                  {decisionPending === "send" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                  Send
-                </Button>
-                <Button variant="outline" onClick={() => decide("withdraw")} disabled={decisionPending !== null} className="gap-1.5 border-red-200 text-red-700 hover:bg-red-50">
-                  {decisionPending === "withdraw" ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
-                  Withdraw
-                </Button>
+                {open ? (
+                  <Button variant="outline" onClick={() => decide("edit")} disabled={busy || !actor.can("letter.draft") || editedBody === result.letter.draft_body} className="gap-1.5">
+                    {decisionPending === "edit" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                    Save new wording
+                  </Button>
+                ) : null}
+                {open && actor.can("letter.approve") ? (
+                  <Button onClick={() => decide("approve")} disabled={busy || (blocking && actor.role !== "ri")} className="gap-1.5 bg-emerald-600 hover:bg-emerald-700">
+                    {decisionPending === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                    Approve
+                  </Button>
+                ) : null}
+                {approved && actor.can("letter.send") ? (
+                  <Button onClick={() => decide("send")} disabled={busy} className="gap-1.5">
+                    {decisionPending === "send" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                    Mark as sent
+                  </Button>
+                ) : null}
+                {(open && actor.can("letter.draft")) || (approved && actor.can("letter.approve")) ? (
+                  <Button variant="outline" onClick={() => decide("withdraw")} disabled={busy} className="gap-1.5 border-red-200 text-red-700 hover:bg-red-50">
+                    {decisionPending === "withdraw" ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
+                    Withdraw
+                  </Button>
+                ) : null}
               </div>
 
               {decisionMessage ? (
-                <div className="text-sm text-[var(--cs-text-secondary)] bg-slate-50 border border-[var(--cs-border)] rounded-md px-3 py-2">{decisionMessage}</div>
+                <div role="status" className="text-sm text-[var(--cs-text-secondary)] bg-slate-50 border border-[var(--cs-border)] rounded-md px-3 py-2">{decisionMessage}</div>
               ) : null}
             </CardContent>
           </Card>
@@ -551,12 +558,21 @@ export default function HrLettersPage() {
       ) : (
         <Card>
           <CardContent className="p-6 text-sm text-[var(--cs-text-secondary)]">
-            <p className="font-medium text-[var(--cs-navy)] mb-1">Empty state</p>
+            <p className="font-medium text-[var(--cs-navy)] mb-1">No letter open</p>
             <p>Pick a letter type and fill in the context. Cara generates a starting-point draft and runs it through the Process Guardian.</p>
           </CardContent>
         </Card>
       )}
     </PageShell>
+  );
+}
+
+function Field({ label, value, onChange, type }: { label: string; value: string; onChange: (value: string) => void; type?: string }) {
+  return (
+    <label className="block text-xs font-semibold text-[var(--cs-text-secondary)]">
+      {label}
+      <Input type={type} value={value} onChange={(e) => onChange(e.target.value)} className="mt-1 font-normal" />
+    </label>
   );
 }
 

@@ -108,7 +108,7 @@ export function HomePolicyComplianceIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.policy_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.policy_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.policy_score)}</span>
             )}
           </CardTitle>
         </div>

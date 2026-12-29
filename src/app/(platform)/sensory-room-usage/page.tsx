@@ -83,7 +83,7 @@ export default function SensoryRoomUsagePage() {
 
   const total = records.length;
   const selfInitiated = records.filter((u) => u.initiated_by === "self").length;
-  const avgImprovement = total > 0 ? (records.reduce((sum, u) => sum + (u.post_state_rating - u.pre_state_rating), 0) / total).toFixed(1) : "0";
+  const improvement = total > 0 ? records.reduce((sum, u) => sum + (u.post_state_rating - u.pre_state_rating), 0) / total : null;
   const totalMinutes = records.reduce((sum, u) => sum + u.duration_minutes, 0);
 
   const exportCols: ExportColumn<SensoryRoomUsageRecord>[] = [
@@ -130,7 +130,7 @@ export default function SensoryRoomUsagePage() {
           <p className="text-xs text-muted-foreground">Self-Initiated</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-blue-600">+{avgImprovement}</p>
+          <p className="text-2xl font-bold text-blue-600">{improvement === null ? "—" : `${improvement > 0 ? "+" : ""}${improvement.toFixed(1)}`}</p>
           <p className="text-xs text-muted-foreground">Avg State Improvement</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

@@ -6,7 +6,7 @@
 // In production, replace the localStorage stub with NextAuth / Clerk session.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import { useClientValue } from "@/hooks/use-client-value";
@@ -113,11 +113,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ? sessionUserId
     : (switchedUserId ?? (storedUserId || DEFAULT_USER_ID));
 
-  // Publish it to the synchronous helper the ~30 non-React call sites use, so
-  // their `x-user-id` headers carry the real actor instead of the demo id.
-  useEffect(() => {
-    publishSessionUserId(live ? sessionUserId : null);
-  }, [live, sessionUserId]);
+  // Publish it to the synchronous helper the non-React call sites use, so their
+  // `x-user-id` headers carry the real actor. While rendering, not in an effect:
+  // forms start their "recorded by" from it as they first render, and an effect
+  // runs after that. Browser only: on the server everybody shares this module.
+  if (typeof window !== "undefined") publishSessionUserId(live ? sessionUserId : null);
 
   const mounted = useMounted();
   const isLoaded = live ? mounted && !meQuery.isPending : mounted;

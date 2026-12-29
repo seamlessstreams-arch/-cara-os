@@ -27,7 +27,7 @@ export function makeQueryClient(): QueryClient {
       onError: (error, query) => {
         if (query.meta?.silentError) return;
         const detail =
-          error instanceof Error && error.message ? error.message.slice(0, 140) : undefined;
+          error instanceof Error && error.message ? error.message.slice(0, 300) : undefined;
         toast.error("Couldn't load that", {
           id: `query-error:${JSON.stringify(query.queryKey)}`,
           description:
@@ -40,7 +40,7 @@ export function makeQueryClient(): QueryClient {
         if (mutation.options.onError) return;
         if (mutation.meta?.silentError) return;
         const detail =
-          error instanceof Error && error.message ? error.message.slice(0, 140) : undefined;
+          error instanceof Error && error.message ? error.message.slice(0, 300) : undefined;
         toast.error("That didn't go through", {
           description: detail ?? "The change was not recorded — please try again.",
         });

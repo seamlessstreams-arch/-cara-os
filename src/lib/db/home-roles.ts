@@ -58,3 +58,13 @@ export function registeredManagerId(): Promise<string | null> {
 export function deputyOrSeniorId(): Promise<string | null> {
   return activeWithRole("deputy_manager", "team_leader", "registered_manager");
 }
+
+/** Who to alert when something needs a manager: the Registered Manager, or the
+ *  senior standing in while the post is vacant. */
+export async function managerToAlertId(): Promise<string | null> {
+  return (await registeredManagerId()) ?? (await deputyOrSeniorId());
+}
+
+export function responsibleIndividualId(): Promise<string | null> {
+  return activeWithRole("responsible_individual");
+}

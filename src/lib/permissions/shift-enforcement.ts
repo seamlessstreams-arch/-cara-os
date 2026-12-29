@@ -6,9 +6,9 @@
 // access to operational child-facing records when they are NOT on shift — while
 // managers and senior leaders keep full access off shift (per the brief).
 //
-// FEATURE-FLAGGED, DEFAULT OFF. With the flag off, computeShiftActive() always
-// returns true → the engine's existing `requiresShift` gate never fires → ZERO
-// behaviour change. Flip SHIFT_BASED_ACCESS_ENFORCED=true (server env) to enforce.
+// ON unless SHIFT_BASED_ACCESS_ENFORCED=false (server env). With it off,
+// computeShiftActive() always returns true, so the engine's `requiresShift` gate
+// never fires.
 // A non-mutating `preview` mode lets the UI show what WOULD change before enabling.
 //
 // This REUSES the existing engine (checkAccess + role rules) — it does not create a
@@ -17,6 +17,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { db } from "@/lib/db/store";
+import { loadCurrentShifts } from "@/lib/attendance/clocking";
 import { isStaffOnShift } from "@/lib/attendance/sign-in-service";
 import { checkAccess } from "./access-decision-service";
 import type { Role, ResourceType, Action, UserContext, EmploymentStatus } from "./types";
@@ -82,6 +83,13 @@ const SYSTEM_TO_PERMISSION_ROLE: Record<string, Role> = {
 /** Map a staff SystemRole (or already-a-Role string) to the permission `Role`. */
 export function toPermissionRole(role: string | null | undefined): Role {
   return (role && SYSTEM_TO_PERMISSION_ROLE[role]) || "rsw";
+}
+
+/** Await this before asking whether somebody is on shift, so that the answer comes
+ *  from the record and not from what this server happens to remember. Managers
+ *  aren't shift-gated, so nothing is read for them. */
+export async function refreshShiftsFor(role: string): Promise<void> {
+  if (isShiftEnforcementEnabled() && !keepsOffShiftAccess(toPermissionRole(role))) await loadCurrentShifts();
 }
 
 export interface ShiftComputeOpts {

@@ -86,7 +86,7 @@ export default function AnnualOutcomesReportPage() {
   }, [data, filterYP, filterDomain, sortBy]);
 
   /* ── summary stats ── */
-  const avgProgress = data.length > 0 ? (data.reduce((sum, r) => sum + r.progress_rating, 0) / data.length).toFixed(1) : "0";
+  const avgProgress = data.length > 0 ? (data.reduce((sum, r) => sum + r.progress_rating, 0) / data.length).toFixed(1) : "—";
   const targetsAchieved = data.filter((r) => r.progress_rating >= 4).length;
   const childrenReviewed = new Set(data.map((r) => r.child_id)).size;
   const domainsCovered = new Set(data.map((r) => r.domain)).size;

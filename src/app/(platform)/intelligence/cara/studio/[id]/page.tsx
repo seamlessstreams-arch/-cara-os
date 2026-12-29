@@ -8,6 +8,7 @@
 
 import { use, useState } from "react";
 import { currentUserId } from "@/lib/auth/current-user";
+import { childNameOrText, staffNameOrText } from "@/lib/seed-data";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/hooks/use-api";
@@ -199,9 +200,7 @@ export default function CaraStudioDetailPage({
       actor_id: currentUserId(),
       generated_content: editedContent!,
       change_summary: changeSummary || "Content edited",
-    });
-    setChangeSummary("");
-    setEditedContent(null);
+    }, { onSuccess: () => { setChangeSummary(""); setEditedContent(null); } });
   }
 
   function handleSubmit() {
@@ -209,21 +208,21 @@ export default function CaraStudioDetailPage({
   }
 
   function handleApprove() {
-    updateMutation.mutate({ id, action: "approve", actor_id: currentUserId(), comment: approveComment });
-    setApproveDialog(false);
-    setApproveComment("");
+    updateMutation.mutate({ id, action: "approve", actor_id: currentUserId(), comment: approveComment }, {
+      onSuccess: () => { setApproveDialog(false); setApproveComment(""); },
+    });
   }
 
   function handleRequestChanges() {
-    updateMutation.mutate({ id, action: "request_changes", actor_id: currentUserId(), changes: requestedChanges });
-    setChangesDialog(false);
-    setRequestedChanges("");
+    updateMutation.mutate({ id, action: "request_changes", actor_id: currentUserId(), changes: requestedChanges }, {
+      onSuccess: () => { setChangesDialog(false); setRequestedChanges(""); },
+    });
   }
 
   function handleReject() {
-    updateMutation.mutate({ id, action: "reject", actor_id: currentUserId(), reason: rejectReason });
-    setRejectDialog(false);
-    setRejectReason("");
+    updateMutation.mutate({ id, action: "reject", actor_id: currentUserId(), reason: rejectReason }, {
+      onSuccess: () => { setRejectDialog(false); setRejectReason(""); },
+    });
   }
 
   function handleRunQC() {
@@ -232,8 +231,7 @@ export default function CaraStudioDetailPage({
   }
 
   function handleCommit() {
-    updateMutation.mutate({ id, action: "commit", actor_id: currentUserId() });
-    setCommitDialog(false);
+    updateMutation.mutate({ id, action: "commit", actor_id: currentUserId() }, { onSuccess: () => setCommitDialog(false) });
   }
 
   return (
@@ -346,7 +344,7 @@ export default function CaraStudioDetailPage({
             {artifact.child_id && (
               <>
                 <span>·</span>
-                <span>Child: {artifact.child_id}</span>
+                <span>Child: {childNameOrText(artifact.child_id)}</span>
               </>
             )}
             {artifact.quality_score !== null && (
@@ -513,7 +511,7 @@ export default function CaraStudioDetailPage({
                             {format(new Date(entry.created_at), "d MMM HH:mm")}
                           </span>
                         </div>
-                        <p className="text-muted-foreground">{entry.actor_id}</p>
+                        <p className="text-muted-foreground">{staffNameOrText(entry.actor_id)}</p>
                         {entry.after_state && Object.keys(entry.after_state).length > 0 && (
                           <p className="text-muted-foreground truncate">
                             {JSON.stringify(entry.after_state)}

@@ -258,7 +258,7 @@ export default function MediaPublicityConsentPage() {
                   {isDeclined && (
                     <div className="bg-red-50 rounded-lg p-3 flex items-start gap-2">
                       <AlertCircle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
-                      <p className="text-sm">Child declined. No use of image/quote/artwork. Decision fully respected.</p>
+                      <p className="text-sm">Child declined: their image, words and artwork must not be used.</p>
                     </div>
                   )}
 

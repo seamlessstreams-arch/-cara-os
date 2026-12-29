@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getYPName, getStaffName } from "@/lib/seed-data";
@@ -72,7 +73,8 @@ export default function YoungCarerStatusPage() {
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold">{total}</p><p className="text-xs text-muted-foreground">Records</p></div>
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-amber-600">{identified}/{total}</p><p className="text-xs text-muted-foreground">Carer Status Identified</p></div>
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-blue-600">{formallyAssessed}</p><p className="text-xs text-muted-foreground">Formal LA Assessment</p></div>
-        <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-green-600">100%</p><p className="text-xs text-muted-foreground">Child Voice Captured</p></div>
+        {/* Nothing records this, so a live home isn't shown a figure for it. */}
+        {!isLiveTenant() && <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-green-600">100%</p><p className="text-xs text-muted-foreground">Child Voice Captured</p></div>}
       </div>
       <div className="rounded-lg bg-purple-50 border border-purple-200 p-3 mb-6 flex items-start gap-2">
         <Heart className="h-4 w-4 text-purple-600 mt-0.5 shrink-0" />

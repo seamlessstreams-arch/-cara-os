@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
         .filter((c) => (c.status ?? "current") === "current") // real union: current|planned|ended|emergency — "former"/"discharged" never existed
         // childDisplayName, not `preferred_name ?? c.id`: that fell through to the
         // database id, so a child with no preferred name was named to staff as
-        // "44aeb910-4a20-4e90-bc66-2233080fc56e" on a safeguarding alert, while
+        // "7d3f1c52-8a4b-4c6e-9f10-2b5e6a7c8d90" on a safeguarding alert, while
         // their first and last name sat unread on the same record.
         .map((c) => ({ id: String(c.id), name: childDisplayName(c) })),
       tasks: (tasksList ?? []).map((t) => ({ id: String(t.id), title: String(t.title ?? "Action"), due_date: day(t.due_date), status: String(t.status ?? ""), child_id: t.linked_child_id ? String(t.linked_child_id) : undefined })),

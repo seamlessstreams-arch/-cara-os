@@ -2,24 +2,24 @@
 // Turn a document's suggested actions into real, tracked compliance tasks — so
 // they get a due date, surface in the calendar, and trigger reminders instead of
 // being forgotten in a folder. Default: track all not-yet-created suggestions.
-import { NextResponse } from "next/server";
-import { db } from "@/lib/db/store";
-import type { Task } from "@/types";
-import type { DocumentSuggestedTask, UploadedDocument } from "@/types/documents";
+import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
+import { changeUploadedDocument, findUploadedDocument, makeSuggestedTasks, tickOff } from "@/lib/compliance/uploaded-documents";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saveFailure, saving } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+export const POST = saving("These tasks", async (req: NextRequest, ctx: { params: Promise<{ id: string }> }) => {
   const { id } = await ctx.params;
-  const actor = req.headers.get("x-user-id") || req.headers.get("cs_user_id") || "system";
-  let body: Record<string, unknown> = {};
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
-  try { body = __parsed.data; } catch { body = {}; }
-  const only: string[] | null = Array.isArray(body.taskIds) ? body.taskIds.map(String) : null;
+  const body = __parsed.data;
+  const only: string[] | null = Array.isArray(body?.taskIds) ? body.taskIds.map(String) : null;
 
-  const doc = db.uploadedDocuments.findById(id) as UploadedDocument | undefined;
+  const doc = await findUploadedDocument(id);
   if (!doc || !doc.ai_result) return NextResponse.json({ error: "Compliance document not found." }, { status: 404 });
 
   const suggestions = doc.ai_result.suggested_tasks.filter(
@@ -29,54 +29,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return NextResponse.json({ error: "No untracked actions to create." }, { status: 400 });
   }
 
-  const created: Task[] = [];
-  const idMap = new Map<string, string>(); // suggestion id → created task id
-  for (const s of suggestions) {
-    const task = db.tasks.create({
-      title: s.title,
-      description: s.description || s.title,
-      category: "compliance",
-      priority: s.priority,
-      status: "not_started",
-      assigned_to: null,
-      assigned_role: null,
-      due_date: s.due_date,
-      start_date: null,
-      completed_at: null,
-      completed_by: null,
-      recurring: false,
-      recurring_schedule: null,
-      requires_sign_off: false,
-      signed_off_by: null,
-      signed_off_at: null,
-      evidence_note: null,
-      evidence_files: [],
-      escalated: false,
-      escalated_to: null,
-      escalation_reason: null,
-      linked_child_id: null,
-      linked_incident_id: null,
-      linked_document_id: doc.id,
-      parent_task_id: null,
-      home_id: doc.linked_home_id,
-      tags: ["compliance", doc.document_category ?? "document"],
-      created_by: actor,
-      updated_by: actor,
-    });
-    created.push(task);
-    idMap.set(s.id, task.id);
-  }
-
-  // Stamp the suggestions as tracked and advance the document lifecycle.
-  const updatedSuggestions: DocumentSuggestedTask[] = doc.ai_result.suggested_tasks.map((s) =>
-    idMap.has(s.id) ? { ...s, approved: true, created_task_id: idMap.get(s.id)! } : s,
-  );
-  const allTracked = updatedSuggestions.every((s) => !!s.created_task_id);
-  db.uploadedDocuments.patch(id, {
-    ai_result: { ...doc.ai_result, suggested_tasks: updatedSuggestions },
-    tasks_created: [...doc.tasks_created, ...created.map((t) => t.id)],
-    document_status: allTracked ? "actioned" : doc.document_status,
+  const { made, refusal } = await makeSuggestedTasks(doc, suggestions, auth.userId, (s) => ({ description: s.description || s.title, dueDate: s.due_date }));
+  const updated = await changeUploadedDocument(id, (d) => {
+    tickOff(d, made);
+    // Every action is now a task, so there is nothing left to do with the document itself.
+    if (d.ai_result?.suggested_tasks.every((s) => !!s.created_task_id)) d.document_status = "actioned";
+    return { action: "document_updated", actor_id: auth.userId, ai_confidence: null, details: `${made.size} task(s) created from this document.` };
   });
+  if (refusal) return saveFailure(made.size > 0 ? "The rest of these tasks" : "These tasks", refusal);
 
-  return NextResponse.json({ data: { created_count: created.length, created_task_ids: created.map((t) => t.id), all_tracked: allTracked } }, { status: 201 });
-}
+  return NextResponse.json({
+    data: {
+      created_count: made.size,
+      created_task_ids: [...made.values()].map((t) => t.id),
+      all_tracked: updated?.ai_result?.suggested_tasks.every((s) => !!s.created_task_id) ?? false,
+    },
+  }, { status: 201 });
+});

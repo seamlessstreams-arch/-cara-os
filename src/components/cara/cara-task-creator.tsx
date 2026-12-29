@@ -12,6 +12,8 @@
 
 import React, { useState, useMemo } from "react";
 import { cn, daysFromNow } from "@/lib/utils";
+import { api } from "@/hooks/use-api";
+import { careToast } from "@/lib/toast";
 import {
   ListTodo,
   Check,
@@ -42,7 +44,6 @@ interface CaraTaskCreatorProps {
   /** Cara output ID for linking */
   outputId?: string;
   /** Home to create tasks in */
-  homeId?: string;
   /** Optional child to link tasks to */
   linkedChildId?: string;
   /** Optional incident to link tasks to */
@@ -170,7 +171,6 @@ function finaliseTask(partial: Partial<ParsedTask>, index: number): ParsedTask {
 export function CaraTaskCreator({
   generatedText,
   outputId,
-  homeId,
   linkedChildId,
   linkedIncidentId,
   onTaskCreated,
@@ -206,35 +206,24 @@ export function CaraTaskCreator({
     try {
       const dueDate = task.dueDays ? daysFromNow(task.dueDays) : null;
 
-      const res = await fetch("/api/v1/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: task.title,
-          description: `${task.description}\n\n[Created by Cara${outputId ? ` — output ${outputId}` : ""}]`,
-          priority: task.priority,
-          category: task.category ?? "general",
-          status: "not_started",
-          assigned_role: task.assignedRole ?? null,
-          due_date: dueDate,
-          home_id: homeId,
-          linked_child_id: linkedChildId ?? null,
-          linked_incident_id: linkedIncidentId ?? null,
-          auto_generated: true,
-          tags: ["cara-suggested"],
-        }),
+      const { data } = await api.post<{ data: { id: string } }>("/tasks", {
+        title: task.title,
+        description: `${task.description}\n\n[Created by Cara${outputId ? ` — output ${outputId}` : ""}]`,
+        priority: task.priority,
+        category: task.category ?? null,
+        assigned_role: task.assignedRole ?? null,
+        due_date: dueDate,
+        linked_child_id: linkedChildId ?? null,
+        linked_incident_id: linkedIncidentId ?? null,
+        auto_generated: true,
+        tags: ["cara-suggested"],
       });
-
-      if (res.ok) {
-        const data = await res.json();
-        setTaskStates((prev) => ({ ...prev, [task.id]: "created" }));
-        onTaskCreated?.({ id: data?.data?.id ?? task.id, title: task.title });
-      } else {
-        // Revert to pending on failure
-        setTaskStates((prev) => ({ ...prev, [task.id]: "pending" }));
-      }
-    } catch {
+      setTaskStates((prev) => ({ ...prev, [task.id]: "created" }));
+      onTaskCreated?.({ id: data.id, title: task.title });
+    } catch (err) {
+      // Back to "pending", so it can be tried again.
       setTaskStates((prev) => ({ ...prev, [task.id]: "pending" }));
+      careToast.actionFailed("Create task", err);
     }
   }
 

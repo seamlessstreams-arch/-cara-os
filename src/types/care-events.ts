@@ -15,6 +15,9 @@ export type CareEventStatus =
   | "locked"
   | "routing_failed";
 
+/** Submitted, and not yet verified or returned by a manager. */
+export const AWAITING_MANAGER: CareEventStatus[] = ["submitted", "routing", "routed", "manager_review_required", "routing_failed"];
+
 export type CareEventCategory =
   | "general"
   | "behaviour"
@@ -86,6 +89,13 @@ export type JobStatus =
 
 export type ManagerDecision = "pending" | "approved" | "accepted" | "rejected" | "deferred";
 
+/** Regulation 40: a manager's answer to "does Ofsted have to be told about this?" */
+export const REG40_DECISION_LABELS = {
+  notify_ofsted: "Ofsted to be told",
+  no_notification_required: "Ofsted doesn't need to be told",
+} as const;
+export type Reg40Decision = keyof typeof REG40_DECISION_LABELS;
+
 // ── Evidence prompt ───────────────────────────────────────────────────────────
 
 export interface EvidencePrompt {
@@ -154,6 +164,12 @@ export interface CareEvent {
   manager_notes: string | null;
   return_reason: string | null;
   returned_at: string | null;
+
+  // Regulation 40: blank until a manager has decided
+  reg40_decision?: Reg40Decision | null;
+  reg40_decision_note?: string | null;
+  reg40_decided_by?: string | null;
+  reg40_decided_at?: string | null;
 
   // Submission
   submitted_at: string | null;
@@ -230,11 +246,12 @@ export interface CareEventJob {
 // ── Audit Log ─────────────────────────────────────────────────────────────────
 
 export const AUDIT_ACTION_VALUES = [
-  "care_event_created", "care_event_submitted", "care_event_routed", "care_event_route_failed",
+  "care_event_created", "care_event_edited", "care_event_submitted", "care_event_routed", "care_event_route_failed",
   "care_event_route_retried", "care_event_verified", "care_event_returned",
   "care_event_amended", "care_event_locked", "evidence_prompt_completed",
-  "manager_review_completed", "reg45_evidence_suggested", "reg45_evidence_accepted",
-  "reg45_evidence_rejected", "annex_a_evidence_suggested", "annex_a_snapshot_generated",
+  "manager_review_completed", "reg40_triage_decided", "reg45_evidence_suggested", "reg45_evidence_accepted",
+  "reg45_evidence_rejected", "reg45_evidence_deferred", "annex_a_evidence_suggested", "annex_a_evidence_accepted",
+  "annex_a_evidence_rejected", "annex_a_evidence_deferred", "annex_a_snapshot_generated",
   "export_generated", "permission_denied", "validation_failed"
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTION_VALUES)[number];
@@ -448,17 +465,19 @@ export const FILING_CATEGORY_LABEL: Record<FilingCategory, string> = {
   other: "Other",
 };
 
+/** Words that stay true however the step ends: a care event cannot complete a
+ *  restraint record, a MAR chart or a contact record by itself. */
 export const ROUTE_TYPE_LABEL: Record<RouteType, string> = {
   daily_log: "Daily Log",
   child_daily_summary: "Child Daily Summary",
   incident: "Incident Record",
   missing_episode: "Missing Episode",
-  physical_intervention: "Physical Intervention Record",
+  physical_intervention: "Physical Intervention Record (for staff to complete)",
   health_record: "Health Record",
-  medication_record: "Medication Record",
+  medication_record: "Medication Note on the Chronology",
   education_record: "Education Record",
-  family_contact_record: "Family Contact Record",
-  professional_contact_record: "Professional Contact Record",
+  family_contact_record: "Family Contact Note on the Chronology",
+  professional_contact_record: "Professional Contact Note on the Chronology",
   complaint_record: "Complaint Record",
   safeguarding_record: "Safeguarding Record",
   risk_assessment_task: "Risk Assessment Review Task",

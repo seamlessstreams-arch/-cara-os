@@ -15,6 +15,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/ui/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import { useQuery } from "@tanstack/react-query";
 import { ilFetch } from "@/lib/intelligence/il-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -474,7 +475,7 @@ export default function HrRiskCommandCentrePage() {
                       </Badge>
                     </div>
                     <div className="text-muted-foreground text-xs">
-                      {t.assignedTo} &middot; {t.daysOverdue} day{t.daysOverdue !== 1 ? "s" : ""} overdue
+                      {staffNameOrText(t.assignedTo)} &middot; {t.daysOverdue} day{t.daysOverdue !== 1 ? "s" : ""} overdue
                     </div>
                   </div>
                 ))

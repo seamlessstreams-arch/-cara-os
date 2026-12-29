@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
-import { getYPName, getStaffName } from "@/lib/seed-data";
+import { getYPName } from "@/lib/seed-data";
 import { cn } from "@/lib/utils";
 import {
   ChevronDown,
@@ -352,7 +352,7 @@ export default function HouseholdTasksRotaPage() {
           <strong>Regulatory Context:</strong> Required by Quality Standard 12 (preparation for adulthood
           / independence). Tasks evidence age-appropriate skill-building and contribute to each child&apos;s
           Pathway Plan. Co-chosen tasks reflect UNCRC Article 12 (right to be heard). Reviewed alongside
-          Pocket Money agreements, Pathway Plans, and Key-Work records. Staff: {getStaffName("staff_darren")}, {getStaffName("staff_anna")}.
+          Pocket Money agreements, Pathway Plans, and Key-Work records.
         </p>
       </div>
       <CareEventsPanel

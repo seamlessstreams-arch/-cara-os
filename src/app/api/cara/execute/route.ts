@@ -5,7 +5,7 @@
 // Never exposes raw provider errors. Returns structured CaraTaskResult.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { readJsonBody } from "@/lib/http/read-json";
+import { readActorBody } from "@/lib/http/read-actor";
 import { errorStatus } from "@/lib/http/error-message";
 import { NextRequest, NextResponse } from "next/server";
 import { CaraModelRouter } from "@/lib/cara/router/model-router";
@@ -14,6 +14,7 @@ import { CaraApprovalEngine } from "@/lib/cara/approval/approval-engine";
 import { CaraCostControlService } from "@/lib/cara/cost/cost-control";
 import { sanitiseErrorForClient } from "@/lib/cara/core/errors";
 import type { CaraTaskRequest } from "@/lib/cara/core/types";
+import { routerRoleFor } from "@/lib/cara/rbac/ai-permissions";
 
 const router = new CaraModelRouter();
 const auditLogger = new CaraAuditLogger();
@@ -22,7 +23,7 @@ const costControl = new CaraCostControlService();
 
 export async function POST(req: NextRequest) {
   try {
-    const __jb0 = await readJsonBody(req); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
+    const __jb0 = await readActorBody(req, routerRoleFor); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
 
     // Validate required fields
     if (!body.taskType || !body.prompt || !body.userId || !body.userRole || !body.organisationId) {

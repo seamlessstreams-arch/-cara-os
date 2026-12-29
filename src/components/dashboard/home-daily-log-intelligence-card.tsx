@@ -102,7 +102,7 @@ export function HomeDailyLogIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.log_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.log_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.log_score)}</span>
             )}
           </CardTitle>
         </div>

@@ -89,12 +89,19 @@ function buildInput(c: Collections): GateBoardInput {
   };
 }
 
+function recordNames(c: Collections): Map<string, string> {
+  const records = [...c.incidents, ...c.restraints, ...c.missingEpisodes, ...c.tasks] as { id: string; reference?: string | null; title?: string | null; date?: string | null }[];
+  return new Map(records.map((r) => [r.id, r.reference || r.title || r.date || ""]));
+}
+
 export async function GET(req: NextRequest) {
   try {
     const identity = await getRequestIdentity(req);
     if (identity instanceof NextResponse) return identity;
     const collections = await loadCollections();
-    return NextResponse.json({ data: buildGateBoard(buildInput(collections)) });
+    const names = recordNames(collections);
+    const board = buildGateBoard(buildInput(collections));
+    return NextResponse.json({ data: { ...board, entries: board.entries.map((e) => ({ ...e, recordName: names.get(e.recordId) })) } });
   } catch (err) {
     console.error("[quality-gate] board failed", err);
     return NextResponse.json({ error: "Failed to build gate board" }, { status: 500 });

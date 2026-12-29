@@ -19,14 +19,16 @@
 // session is the only trustworthy answer, and only the server can read it.
 //
 // So: AuthProvider resolves /api/v1/me once and calls setSessionUserId() with
-// what comes back. Until it does, this returns the demo default — which is
-// correct in demo and merely unresolved-yet in live, where the routes that
-// matter read the session themselves and ignore the header entirely.
+// what comes back. Until it does, demo gets its default and live gets "". Forms
+// start their "checked by" from this, so a live home that was handed the demo's
+// manager filed real checks under somebody who has never worked there.
 //
 // Kept SYNCHRONOUS deliberately: ~30 call sites spread across pages, hooks and
 // event handlers, most of them building a fetch header. Making it async would
 // turn a one-line fix into a refactor of all of them.
 // ══════════════════════════════════════════════════════════════════════════════
+
+import { isLiveTenant } from "@/lib/db/live-mode";
 
 /** The demo's default actor — must match AuthProvider's initial user. */
 export const DEMO_DEFAULT_USER_ID = "staff_darren";
@@ -45,10 +47,11 @@ export function hasSessionUserId(): boolean {
   return sessionUserId !== null;
 }
 
-/** The current user id: the session's on a live tenant once resolved, the demo
- *  switcher's otherwise. Never empty. */
+/** The current user id: the session's on a live tenant ("" until it is known),
+ *  the demo switcher's otherwise. */
 export function currentUserId(): string {
   if (sessionUserId) return sessionUserId;
+  if (isLiveTenant()) return "";
   if (typeof window === "undefined") return DEMO_DEFAULT_USER_ID;
   try {
     return localStorage.getItem("cs_user_id") || DEMO_DEFAULT_USER_ID;
@@ -58,7 +61,7 @@ export function currentUserId(): string {
   }
 }
 
-/** `x-user-id` header, always populated. Spread into fetch headers. */
+/** `x-user-id` header. Spread into fetch headers. */
 export function userIdHeaders(): Record<string, string> {
   return { "x-user-id": currentUserId() };
 }

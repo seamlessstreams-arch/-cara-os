@@ -1,9 +1,10 @@
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { CaraRecommendation, CaraRecommendationType, CaraRecommendationStatus } from "@/types/extended";
-import { readJsonBody } from "@/lib/http/read-json";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -13,12 +14,12 @@ export async function GET(req: NextRequest) {
   if (identity instanceof NextResponse) return identity;
   const denied = assertChildHomeAccess(identity, childId);
   if (denied) return denied;
-  const homeId  = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId  = homeFor(searchParams.get("home_id"));
   const status  = searchParams.get("status");
 
   let results = childId
-    ? intelligenceDb.caraRecommendations.findByChild(childId)
-    : intelligenceDb.caraRecommendations.findAll(homeId);
+    ? await intelligenceDal.caraRecommendations.findByChild(childId)
+    : await intelligenceDal.caraRecommendations.findAll(homeId);
 
   if (status) results = results.filter((r) => r.status === status);
 
@@ -28,12 +29,12 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ data: results, meta: { total: results.length, pending, urgent } });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This recommendation", async (req: NextRequest) => {
 
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
   let body: Partial<CaraRecommendation>;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   try { body = __parsed.data; }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
@@ -43,8 +44,8 @@ export async function POST(req: NextRequest) {
     if (!body[field]) return NextResponse.json({ error: `Missing required field: ${field}` }, { status: 400 });
   }
 
-  const rec = intelligenceDb.caraRecommendations.create({
-    home_id:             body.home_id ?? tenantHomeId(),
+  const rec = await intelligenceDal.caraRecommendations.create({
+    home_id:             homeFor(body.home_id),
     child_id:            body.child_id,
     source_type:         body.source_type,
     source_id:           body.source_id,
@@ -59,7 +60,7 @@ export async function POST(req: NextRequest) {
     status:              (body.status as CaraRecommendationStatus) ?? "pending",
   });
 
-  intelligenceDb.caraAuditTrail.create({
+  await intelligenceDal.caraAuditTrail.create({
     home_id:      rec.home_id,
     user_id:      identity.userId,
     child_id:     rec.child_id,
@@ -69,4 +70,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: rec }, { status: 201 });
-}
+});

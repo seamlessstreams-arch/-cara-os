@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { ChildSelect } from "@/components/young-people/child-select";
+import { ChildSelect, useChildren } from "@/components/young-people/child-select";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -71,6 +71,7 @@ const exportCols: ExportColumn<CardRecord>[] = [
 ];
 
 export default function BirthdayCardTrackerPage() {
+  const { children } = useChildren();
   const { data: res, isLoading } = useCardRecords();
   const data = useMemo(() => res?.data ?? [], [res]);
   const [filterYP, setFilterYP] = useState("all");
@@ -129,7 +130,7 @@ export default function BirthdayCardTrackerPage() {
           <p className="text-xs text-muted-foreground">Cards Received</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allKept ? "100%" : `${data.filter((c) => c.child_kept_card).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allKept ? "100%" : `${data.filter((c) => c.child_kept_card).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Children Kept</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
@@ -137,7 +138,7 @@ export default function BirthdayCardTrackerPage() {
           <p className="text-xs text-muted-foreground">Acknowledged Back</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-purple-600">{uniqueChildren}/3</p>
+          <p className="text-2xl font-bold text-purple-600">{uniqueChildren}/{children.length}</p>
           <p className="text-xs text-muted-foreground">Children Receiving</p>
         </div>
       </div>

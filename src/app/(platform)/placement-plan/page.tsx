@@ -52,6 +52,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import { ChildSelect } from "@/components/young-people/child-select";
+import { toast } from "sonner";
 const OBJECTIVE_KEY = "placement-objectives";
 const OBJECTIVE_API = "/api/v1/placement-objectives";
 
@@ -211,9 +213,13 @@ export default function PlacementPlanPage() {
       review_date: (() => { const dt = new Date(); dt.setDate(dt.getDate() + 90); return dt.toISOString().slice(0, 10); })(),
       progress_notes: "",
       last_updated: todayStr(),
+    }, {
+      onSuccess: () => {
+        toast.success("Placement objective saved");
+        setShowNew(false);
+        setNChild(""); setNArea(""); setNTitle(""); setNDesc(""); setNTarget("");
+      },
     });
-    setShowNew(false);
-    setNChild(""); setNArea(""); setNTitle(""); setNDesc(""); setNTarget("");
   };
 
   /* ── loading state ──────────────────────────────────────────────────────── */
@@ -455,12 +461,7 @@ export default function PlacementPlanPage() {
           <div className="space-y-4 py-2">
             <div>
               <label htmlFor="f24a-child" className="text-sm font-medium mb-1 block">Child *</label>
-              <Select value={nChild} onValueChange={setNChild}>
-                <SelectTrigger id="f24a-child"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>
-                  {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ChildSelect id="f24a-child" value={nChild} onChange={setNChild} />
             </div>
             <div>
               <label htmlFor="f24a-development-area" className="text-sm font-medium mb-1 block">Development Area *</label>
@@ -488,7 +489,7 @@ export default function PlacementPlanPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!nChild || !nArea || !nTitle || !nDesc || !nTarget}>Save Objective</Button>
+            <Button onClick={handleCreate} disabled={!nChild || !nArea || !nTitle || !nDesc || !nTarget || createMut.isPending}>{createMut.isPending ? "Saving…" : "Save Objective"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

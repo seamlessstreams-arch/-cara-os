@@ -34,6 +34,9 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 
 import { api } from "@/hooks/use-api";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ChildSelect } from "@/components/young-people/child-select";
+import { currentUserId } from "@/lib/auth/current-user";
+import type { NewRecord } from "@/types/new-record";
 // ── Local meta (keeps color / icon info that doesn't belong in shared types) ─
 const CATEGORY_META: Record<ConsentCategory, { label: string; color: string }> = {
   medical:             { label: "Medical Treatment",      color: "bg-red-100 text-red-800" },
@@ -83,7 +86,7 @@ export default function ConsentRecordsPage() {
   const records = data?.data ?? [];
   const qc = useQueryClient();
   const createMutation = useMutation({
-    mutationFn: (data: Partial<ConsentRecord>) =>
+    mutationFn: (data: NewRecord<ConsentRecord>) =>
       api.post("/api/v1/consent-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["consent-records"] }),
   });
@@ -169,17 +172,25 @@ export default function ConsentRecordsPage() {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newChildId || !newCategory || !newDescription.trim() || !newConsentorName.trim() || !newConsentorType) {
+      toast.error("Please fill in the young person, the category, what is being consented to, and who is being asked.");
+      return;
+    }
     createMutation.mutate(
       {
         child_id: newChildId,
         category: newCategory as ConsentCategory,
-        description: newDescription,
-        consentor_name: newConsentorName,
+        description: newDescription.trim(),
+        consentor_name: newConsentorName.trim(),
         consentor_type: newConsentorType as ConsentorType,
         date_requested: newDateRequested || today,
         expiry_date: newExpiryDate,
-        conditions: newConditions,
-        status: "pending" as ConsentStatus,
+        conditions: newConditions.trim(),
+        status: "pending",
+        date_decided: "",
+        recorded_by: currentUserId(),
+        notes: "",
+        review_date: "",
       },
       {
         onSuccess: () => {
@@ -393,29 +404,26 @@ export default function ConsentRecordsPage() {
           <DialogHeader><DialogTitle>New Consent Record</DialogTitle></DialogHeader>
           <form onSubmit={handleCreate} className="space-y-3">
             <div>
-              <label htmlFor="c79c-young-person" className="text-sm font-medium">Young Person</label>
-              <Select value={newChildId} onValueChange={setNewChildId}>
-                <SelectTrigger id="c79c-young-person"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>{children.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <label htmlFor="c79c-young-person" className="text-sm font-medium">Young Person *</label>
+              <ChildSelect id="c79c-young-person" value={newChildId} onChange={setNewChildId} />
             </div>
             <div>
-              <label htmlFor="c79c-category" className="text-sm font-medium">Category</label>
+              <label htmlFor="c79c-category" className="text-sm font-medium">Category *</label>
               <Select value={newCategory} onValueChange={setNewCategory}>
                 <SelectTrigger id="c79c-category"><SelectValue placeholder="Select category" /></SelectTrigger>
                 <SelectContent>{Object.entries(CATEGORY_META).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div>
-              <label htmlFor="c79c-description" className="text-sm font-medium">Description</label>
+              <label htmlFor="c79c-description" className="text-sm font-medium">Description *</label>
               <Textarea id="c79c-description" placeholder="What is being consented to?" rows={3} value={newDescription} onChange={(e) => setNewDescription(e.target.value)} />
             </div>
             <div>
-              <label htmlFor="c79c-consentor-name" className="text-sm font-medium">Consentor Name</label>
+              <label htmlFor="c79c-consentor-name" className="text-sm font-medium">Consentor Name *</label>
               <Input id="c79c-consentor-name" placeholder="Name of person giving consent" value={newConsentorName} onChange={(e) => setNewConsentorName(e.target.value)} />
             </div>
             <div>
-              <label htmlFor="c79c-consentor-type" className="text-sm font-medium">Consentor Type</label>
+              <label htmlFor="c79c-consentor-type" className="text-sm font-medium">Consentor Type *</label>
               <Select value={newConsentorType} onValueChange={setNewConsentorType}>
                 <SelectTrigger id="c79c-consentor-type"><SelectValue placeholder="Select" /></SelectTrigger>
                 <SelectContent>{Object.entries(CONSENTOR_TYPE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>

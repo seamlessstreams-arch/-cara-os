@@ -9,6 +9,7 @@
 
 import { useMemo, useState } from "react";
 import { useHomeId } from "@/lib/auth/use-home-id";
+import { staffNameOrText } from "@/lib/seed-data";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { Badge } from "@/components/ui/badge";
@@ -238,7 +239,7 @@ export default function CaraAuditTrailPage() {
                         {new Date(entry.created_at).toLocaleString()}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        · {entry.actor_id}
+                        · {staffNameOrText(entry.actor_id)}
                       </span>
                       {entry.artifact_id && (
                         <span className="text-xs text-muted-foreground">

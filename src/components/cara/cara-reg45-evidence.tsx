@@ -8,19 +8,22 @@
 // staffing, education, and quality of care. This widget links to Cara's
 // automatic Reg 45 evidence collection.
 //
-// NB: this component previously rendered a hardcoded demo Reg 45 summary
-// (fictional children and fabricated gaps) unconditionally — which surfaced on
-// the live tenant as evidence about children who are not resident. Fabricated
-// records must never appear on a live care-record system, so the demo generator
-// has been removed. The widget
-// takes no Reg 45 data source of its own, so it renders an honest empty state
-// and points to the full Reg 45 report where real evidence is built.
+// On a live home it counts the evidence taken from the home's approved reports,
+// for people who may decide on it. It never shows sample evidence: an earlier
+// version did, and it read as evidence about children who don't live here.
 //
 // Usage:
-//   <CaraReg45Evidence homeId="demo-home" />
+//   <CaraReg45Evidence />
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { useQuery } from "@tanstack/react-query";
+import { FeedError } from "@/components/audit/feed-error";
+import { api } from "@/hooks/use-api";
+import { usePermissions } from "@/hooks/use-permissions";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { PERMISSIONS } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
+import type { Regulation45EvidenceItem } from "@/types/cara-reports";
 import Link from "next/link";
 import { Scale, ChevronRight, Sparkles } from "lucide-react";
 
@@ -40,13 +43,21 @@ const STATUS_CONFIG: Record<EvidenceStatus, { label: string; colour: string; bg:
 // ── Component ──────────────────────────────────────────────────────────────
 
 interface CaraReg45EvidenceProps {
-  homeId?: string;
   className?: string;
 }
 
 export function CaraReg45Evidence({
   className,
 }: CaraReg45EvidenceProps) {
+  const mayRead = usePermissions().can(PERMISSIONS.MANAGE_INSPECTION);
+  const live = isLiveTenant();
+  const { data: evidence, error } = useQuery({
+    queryKey: ["cara-reg45-evidence"], enabled: live && mayRead,
+    queryFn: async () => (await api.get<{ data: Regulation45EvidenceItem[] }>("/api/cara/reg45-evidence")).data,
+  });
+  if (live && !mayRead) return null;
+  const count = (status: Regulation45EvidenceItem["status"]) => (evidence ?? []).filter((item) => item.status === status).length;
+
   return (
     <div className={cn("rounded-2xl border border-[var(--cs-border)] bg-white overflow-hidden", className)}>
       {/* Header */}
@@ -65,8 +76,15 @@ export function CaraReg45Evidence({
         </Link>
       </div>
 
-      {/* Honest empty state — no fabricated evidence is ever shown here */}
+      {/* Never sample evidence: what the home has, or an honest empty state */}
       <div className="px-5 pb-5">
+        {error ? <FeedError error={error} /> : live && !evidence ? (
+          <p className="text-sm text-[var(--cs-text-muted)]">Loading…</p>
+        ) : evidence?.length ? (
+          <p className="text-sm text-[var(--cs-text-secondary)]">
+            {count("suggested")} waiting for a decision · {count("accepted")} accepted · {count("rejected")} rejected
+          </p>
+        ) : (
         <div className="rounded-lg border border-dashed border-[var(--cs-border)] bg-slate-50 p-6 text-center">
           <Scale className="h-5 w-5 text-[var(--cs-text-muted)] mx-auto mb-2" />
           <p className="text-sm font-medium text-[var(--cs-text-secondary)]">
@@ -78,6 +96,7 @@ export function CaraReg45Evidence({
             month&apos;s evidence.
           </p>
         </div>
+        )}
       </div>
 
       {/* Cara note */}

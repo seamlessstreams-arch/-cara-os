@@ -449,7 +449,7 @@ export default function ChildAllergiesEpipenPlanPage() {
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-slate-100 text-[var(--cs-text-secondary)]">
-                          No known allergies
+                          No allergens recorded
                         </span>
                       )}
 
@@ -509,8 +509,7 @@ export default function ChildAllergiesEpipenPlanPage() {
                     </h4>
                     {plan.allergens.length === 0 ? (
                       <p className="text-sm text-muted-foreground">
-                        No documented allergens. Screening recorded on plan
-                        date {plan.plan_date}.
+                        No allergens are recorded on this plan ({plan.plan_date}).
                       </p>
                     ) : (
                       <ul className="space-y-2">
@@ -618,9 +617,7 @@ export default function ChildAllergiesEpipenPlanPage() {
                         Adrenaline Auto-Injector
                       </h4>
                       <p className="text-sm text-muted-foreground">
-                        No AAI prescribed for this child. Reactions managed with
-                        antihistamine and avoidance. Reassess at any new
-                        reaction or change in severity.
+                        No adrenaline auto-injector is recorded on this plan.
                       </p>
                     </div>
                   )}
@@ -642,7 +639,7 @@ export default function ChildAllergiesEpipenPlanPage() {
                       </p>
                     ) : (
                       <p className="text-sm text-muted-foreground">
-                        No AAI training required (no AAI prescribed).
+                        No trained staff are recorded on this plan.
                       </p>
                     )}
                   </div>

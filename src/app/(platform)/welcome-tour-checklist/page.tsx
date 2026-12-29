@@ -101,7 +101,7 @@ export default function WelcomeTourChecklistPage() {
           <p className="text-xs text-muted-foreground">Tours Recorded</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allCalm ? "100%" : `${data.filter((t) => t.childCalmAtNightOne).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allCalm ? "100%" : `${data.filter((t) => t.childCalmAtNightOne).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Calm Night One</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
@@ -109,7 +109,7 @@ export default function WelcomeTourChecklistPage() {
           <p className="text-xs text-muted-foreground">Pace Adjusted</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-purple-600">{allWelcomed ? "100%" : `${data.filter((t) => t.childGivenPersonalisedWelcomePack).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-purple-600">{data.length === 0 ? "—" : allWelcomed ? "100%" : `${data.filter((t) => t.childGivenPersonalisedWelcomePack).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Welcome Pack</p>
         </div>
       </div>

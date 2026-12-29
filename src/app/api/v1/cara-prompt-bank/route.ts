@@ -12,22 +12,31 @@
 
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { dal } from "@/lib/db";
 import { generateId } from "@/lib/utils";
-import { INCIDENT_TYPES, buildWorkflowChecklist, type PromptBankEntry } from "@/lib/cara-incident/cara-incident-engine";
-import { currentUserId, logIncidentAudit } from "@/lib/cara-incident/incident-service";
+import { INCIDENT_TYPES, buildWorkflowChecklist, defaultPromptBank, type PromptBankEntry } from "@/lib/cara-incident/cara-incident-engine";
+import { logIncidentAudit } from "@/lib/cara-incident/incident-service";
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 
 const CATEGORIES = ["co_regulation", "deescalation", "restorative", "safeguarding", "recording", "child_voice", "manager_oversight", "staff_reflection", "compliance", "post_incident_learning"];  // seed-actor-ok: keywork/prompt category, not a person
 
+/** Cara's own prompts, then the ones this home has added. */
+async function allPrompts(): Promise<PromptBankEntry[]> {
+  return [...defaultPromptBank(), ...(await dal.caraPromptBank.findAll()).filter((p) => p.custom)];
+}
+
 export async function GET() {
-  const bank: PromptBankEntry[] = await dal.caraPromptBank.findAll();
+  const bank = await allPrompts();
   const workflows = INCIDENT_TYPES.map((t) => ({ ...t, steps: buildWorkflowChecklist(t.key) }));
   return NextResponse.json({ data: { bank, categories: CATEGORIES, incident_types: INCIDENT_TYPES, workflows } });
 }
 
-export async function POST(req: Request) {
+export const POST = saving("This prompt", async (req: NextRequest) => {
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
   const __parsed2 = await readJsonBody(req);
   if (!__parsed2.ok) return __parsed2.response;
   const body = (__parsed2.data);
@@ -52,28 +61,28 @@ export async function POST(req: Request) {
     updated_at: now,
   };
   await dal.caraPromptBank.create(entry);
-  logIncidentAudit({ action_type: "human_edit_made", user_id: currentUserId(req), source_id: entry.id, note: `prompt-bank add category=${category}` });
+  await logIncidentAudit({ action_type: "human_edit_made", user_id: auth.userId, source_id: entry.id, note: `prompt-bank add category=${category}` });
   return NextResponse.json({ ok: true, data: entry }, { status: 201 });
-}
+});
 
-export async function PATCH(req: Request) {
+export const PATCH = saving("This change", async (req: NextRequest) => {
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = (__parsed.data);
   const id = String(body.id ?? "").trim();
-  const bank: PromptBankEntry[] = await dal.caraPromptBank.findAll();
-  const entry = bank.find((p) => p.id === id);
+  const entry = (await allPrompts()).find((p) => p.id === id);
   if (!entry) return NextResponse.json({ ok: false, error: "Prompt not found." }, { status: 404 });
   if (!entry.custom) return NextResponse.json({ ok: false, error: "Core prompts are versioned in code and can't be edited here." }, { status: 400 });
 
   if (body.remove === true) {
     await dal.caraPromptBank.remove(id);
   } else if (typeof body.is_active === "boolean") {
-    entry.is_active = body.is_active;
-    entry.updated_at = new Date().toISOString();
+    await dal.caraPromptBank.setActive(id, body.is_active);
   } else {
     return NextResponse.json({ ok: false, error: "Nothing to change." }, { status: 400 });
   }
-  logIncidentAudit({ action_type: "human_edit_made", user_id: currentUserId(req), source_id: id, note: body.remove ? "prompt-bank remove" : `prompt-bank active=${body.is_active}` });
+  await logIncidentAudit({ action_type: "human_edit_made", user_id: auth.userId, source_id: id, note: body.remove ? "prompt-bank remove" : `prompt-bank active=${body.is_active}` });
   return NextResponse.json({ ok: true });
-}
+});

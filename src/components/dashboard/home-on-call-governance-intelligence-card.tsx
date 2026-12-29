@@ -106,7 +106,7 @@ export function HomeOnCallGovernanceIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.on_call_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.on_call_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.on_call_score)}</span>
             )}
           </CardTitle>
         </div>

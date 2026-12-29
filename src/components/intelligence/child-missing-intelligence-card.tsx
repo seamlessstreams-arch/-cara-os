@@ -110,7 +110,7 @@ export function ChildMissingIntelligenceCard({ childId }: { childId: string }) {
               {riskStyle.label}
             </span>
             {d.missing_risk !== "no_episodes" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.missing_risk_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.missing_risk_score)}</span>
             )}
           </CardTitle>
         </div>

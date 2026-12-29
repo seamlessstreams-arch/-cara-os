@@ -17,8 +17,10 @@ import {
   Search,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { cn, londonDayDiff } from "@/lib/utils";
-import { useQuery } from "@tanstack/react-query";
+import { cn, londonDayDiff, todayStr } from "@/lib/utils";
+import { getStaffName } from "@/lib/seed-data";
+import { toast } from "sonner";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
@@ -268,8 +270,8 @@ function rtwStatusLabel(status: RecruitmentCheck["status"]): string {
     in_progress: "In Progress",
     received: "Needs Attention",
     verified: "Verified",
-    blocked: "Blocked",
-    override: "Override",
+    override_approved: "Override",
+    concern_flagged: "Concern Flagged",
   };
   return map[status] ?? status;
 }
@@ -323,11 +325,8 @@ function RTWRow({ candidate, rtwCheck }: RTWRowProps) {
       <td className="px-4 py-3 text-xs text-[var(--cs-text-secondary)]">
         {rtwCheck?.document_type ?? "—"}
       </td>
-      <td className="px-4 py-3 text-xs text-[var(--cs-text-secondary)] font-mono">
-        —
-      </td>
       <td className="px-4 py-3 text-xs text-[var(--cs-text-secondary)]">
-        {rtwCheck?.verified_by ?? "—"}
+        {rtwCheck?.verified_by ? getStaffName(rtwCheck.verified_by) : "—"}
       </td>
       <td className="px-4 py-3 text-xs text-[var(--cs-text-secondary)]">
         {formatDate(rtwCheck?.verified_at ?? null)}
@@ -349,6 +348,71 @@ function RTWRow({ candidate, rtwCheck }: RTWRowProps) {
         </Badge>
       </td>
     </tr>
+  );
+}
+
+// ── Record a check ────────────────────────────────────────────────────────────
+
+const DOCUMENTS = ["UK Passport", "EU Settled Status", "BRP Card", "Birth Certificate + NI Evidence", "Visa / Leave to Remain"];
+const TIME_LIMITED = ["BRP Card", "Visa / Leave to Remain"];
+
+function VerificationForm({ candidates, onClose }: { candidates: CandidateDetail[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({ candidate_id: "", document_type: "", verified_date: todayStr(), expiry_date: "" });
+  const set = (part: Partial<typeof form>) => setForm((f) => ({ ...f, ...part }));
+  const save = useMutation({
+    mutationFn: () => api.patch("/recruitment/checks", { ...form, check_type: "right_to_work", status: "verified" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["recruitment"] });
+      toast.success("Right to work check saved.");
+      onClose();
+    },
+  });
+
+  function submit() {
+    if (!form.candidate_id) { toast.error("Please choose the candidate."); return; }
+    if (!form.document_type) { toast.error("Please choose which document you checked."); return; }
+    if (TIME_LIMITED.includes(form.document_type) && !form.expiry_date) { toast.error("Please give the date that document runs out."); return; }
+    save.mutate();
+  }
+
+  const box = "w-full rounded-xl border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900";
+  const label = "text-xs font-medium text-[var(--cs-text-muted)] mb-1 block";
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+      <div role="dialog" aria-modal="true" aria-labelledby="rtw-title" className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md mx-4 overflow-y-auto overflow-x-hidden max-h-[calc(100dvh-2rem)]">
+        <div id="rtw-title" className="text-sm font-semibold text-[var(--cs-navy)] mb-4">Add Right to Work Verification</div>
+        <div className="space-y-3">
+          <div>
+            <label htmlFor="rtw-candidate" className={label}>Candidate *</label>
+            <select id="rtw-candidate" className={box} value={form.candidate_id} onChange={(e) => set({ candidate_id: e.target.value })}>
+              <option value="">Choose a candidate…</option>
+              {candidates.map((c) => <option key={c.id} value={c.id}>{c.first_name} {c.last_name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="rtw-document" className={label}>Document you checked *</label>
+            <select id="rtw-document" className={box} value={form.document_type} onChange={(e) => set({ document_type: e.target.value })}>
+              <option value="">Choose a document…</option>
+              {DOCUMENTS.map((d) => <option key={d}>{d}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="rtw-date" className={label}>Date you checked it *</label>
+            <input id="rtw-date" type="date" max={todayStr()} className={box} value={form.verified_date} onChange={(e) => set({ verified_date: e.target.value })} />
+          </div>
+          <div>
+            <label htmlFor="rtw-expiry" className={label}>Date it runs out {TIME_LIMITED.includes(form.document_type) ? "*" : "(if it does)"}</label>
+            <input id="rtw-expiry" type="date" className={box} value={form.expiry_date} onChange={(e) => set({ expiry_date: e.target.value })} />
+          </div>
+          <p className="text-xs text-[var(--cs-text-muted)]">This is recorded in your name.</p>
+        </div>
+        <div className="flex gap-2 mt-5">
+          <Button size="sm" className="flex-1" onClick={submit} disabled={save.isPending}>{save.isPending ? "Saving…" : "Save Verification"}</Button>
+          <Button size="sm" variant="outline" onClick={onClose}>Cancel</Button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -380,7 +444,7 @@ export default function RightToWorkPage() {
     if (!search.trim()) return rows;
     const q = search.toLowerCase();
     return rows.filter(({ candidate, rtwCheck }) => {
-      const hay = [candidate.first_name, candidate.last_name, candidate.role_applied, rtwCheck?.document_type || "", rtwCheck?.verified_by || "", rtwStatusLabel(rtwCheck?.status ?? "not_started")].join(" ").toLowerCase();
+      const hay = [candidate.first_name, candidate.last_name, candidate.role_applied, rtwCheck?.document_type || "", rtwCheck?.verified_by ? getStaffName(rtwCheck.verified_by) : "", rtwStatusLabel(rtwCheck?.status ?? "not_started")].join(" ").toLowerCase();
       return hay.includes(q);
     });
   }, [rows, search]);
@@ -500,7 +564,6 @@ export default function RightToWorkPage() {
                   <tr className="border-b border-[var(--cs-border-subtle)]">
                     <th className="px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">Candidate</th>
                     <th className="px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">Document Type</th>
-                    <th className="px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">Document Ref</th>
                     <th className="px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">Verified By</th>
                     <th className="px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">Verified Date</th>
                     <th className="px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-wide text-[var(--cs-text-muted)]">Expiry</th>
@@ -518,51 +581,7 @@ export default function RightToWorkPage() {
         </CardContent>
       </Card>
 
-      {/* Add verification modal (simple inline) */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md mx-4 overflow-y-auto overflow-x-hidden max-h-[calc(100dvh-2rem)]">
-            <div className="text-sm font-semibold text-[var(--cs-navy)] mb-4">Add Right to Work Verification</div>
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="fc5a-candidate" className="text-xs font-medium text-[var(--cs-text-muted)] mb-1 block">Candidate</label>
-                <select id="fc5a-candidate" className="w-full rounded-xl border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900">
-                  <option value="">Select candidate...</option>
-                  {(data?.candidates ?? []).map((c: CandidateDetail) => (
-                    <option key={c.id} value={c.id}>{c.first_name} {c.last_name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="fc5a-document-type" className="text-xs font-medium text-[var(--cs-text-muted)] mb-1 block">Document Type</label>
-                <select id="fc5a-document-type" className="w-full rounded-xl border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900">
-                  <option>UK Passport</option>
-                  <option>EU Settled Status</option>
-                  <option>BRP Card</option>
-                  <option>Birth Certificate + NI Evidence</option>
-                  <option>Visa / Leave to Remain</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="fc5a-verified-by" className="text-xs font-medium text-[var(--cs-text-muted)] mb-1 block">Verified By</label>
-                <input id="fc5a-verified-by" type="text" placeholder="Name of person who verified" className="w-full rounded-xl border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
-              </div>
-              <div>
-                <label htmlFor="fc5a-verification-date" className="text-xs font-medium text-[var(--cs-text-muted)] mb-1 block">Verification Date</label>
-                <input id="fc5a-verification-date" type="date" className="w-full rounded-xl border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
-              </div>
-              <div>
-                <label htmlFor="fc5a-expiry-date-if-time-limited" className="text-xs font-medium text-[var(--cs-text-muted)] mb-1 block">Expiry Date (if time-limited)</label>
-                <input id="fc5a-expiry-date-if-time-limited" type="date" className="w-full rounded-xl border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
-              </div>
-            </div>
-            <div className="flex gap-2 mt-5">
-              <Button size="sm" className="flex-1" onClick={() => setShowModal(false)}>Save Verification</Button>
-              <Button size="sm" variant="outline" onClick={() => setShowModal(false)}>Cancel</Button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showModal && <VerificationForm candidates={data?.candidates ?? []} onClose={() => setShowModal(false)} />}
       </div>{/* close #rtw-content */}
       <CaraPanel
         mode="assist"

@@ -13,6 +13,7 @@ import {
   ShieldAlert, ChevronRight, AlertTriangle, Brain,
   Target, TrendingDown, Loader2,
 } from "lucide-react";
+import { getYPName } from "@/lib/seed-data";
 import { cn } from "@/lib/utils";
 import { formatRate, meets } from "@/lib/metrics/rate";
 import { useQuery } from "@tanstack/react-query";
@@ -126,7 +127,7 @@ export function ChildRiskAssessmentReviewCard() {
             {intel.child_profiles.map((cp) => (
               <div key={cp.child_id} className="rounded border p-2.5 text-xs space-y-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-medium capitalize">{cp.child_id.replace("yp_", "")}</span>
+                  <span className="font-medium">{getYPName(cp.child_id)}</span>
                   <Badge variant="outline" className={cn("text-[10px]", LEVEL_STYLES[cp.highest_level] ?? LEVEL_STYLES.medium)}>
                     {cp.highest_level.replace("_", " ")}
                   </Badge>

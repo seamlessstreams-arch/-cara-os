@@ -32,24 +32,12 @@ import {
   AlertTriangle,
   CheckCircle2,
   Shield,
-  Save,
-  ChevronDown,
   Activity,
-  BookOpen,
-  Clipboard,
-  Users,
-  Eye,
 } from "lucide-react";
 import { useAudioRecorder } from "@/hooks/use-audio-recorder";
+import { RecordAnythingButton } from "@/components/forms/record-anything-button";
 
 // ── Types ────────────────────────────────────────────────────────────────────
-
-type VoiceRecordType =
-  | "daily_log"
-  | "supervision_note"
-  | "handover"
-  | "reflective_journal"
-  | "management_oversight";
 
 type InputType = "dictation" | "reflection" | "supervision_prep" | "handover" | "other";
 
@@ -93,14 +81,6 @@ interface HistoryEntry {
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
-
-const RECORD_TYPE_OPTIONS: { value: VoiceRecordType; label: string; icon: typeof FileText }[] = [
-  { value: "daily_log", label: "Daily Log Entry", icon: FileText },
-  { value: "supervision_note", label: "Supervision Note", icon: Users },
-  { value: "handover", label: "Handover Record", icon: Clipboard },
-  { value: "reflective_journal", label: "Reflective Journal", icon: BookOpen },
-  { value: "management_oversight", label: "Management Oversight", icon: Eye },
-];
 
 const INPUT_TYPE_OPTIONS: { value: InputType; label: string }[] = [
   { value: "dictation", label: "Manager Dictation" },
@@ -148,11 +128,6 @@ function VoiceIntelligenceContent() {
   const [processing, setProcessing] = useState(false);
   const [processError, setProcessError] = useState<string | null>(null);
   const [caraResponse, setCaraResponse] = useState<VoiceProcessResponse | null>(null);
-
-  const [saving, setSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saveDropdownOpen, setSaveDropdownOpen] = useState(false);
 
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -226,8 +201,6 @@ function VoiceIntelligenceContent() {
     setProcessing(true);
     setProcessError(null);
     setCaraResponse(null);
-    setSaveSuccess(null);
-    setSaveError(null);
 
     try {
       const res = await fetch("/api/cara/voice-process", {
@@ -255,52 +228,6 @@ function VoiceIntelligenceContent() {
     }
   }
 
-  // ── Save to Record ───────────────────────────────────────────────────────
-  const saveToRecord = useCallback(
-    async (recordType: VoiceRecordType) => {
-      if (!caraResponse) return;
-      setSaving(true);
-      setSaveError(null);
-      setSaveSuccess(null);
-      setSaveDropdownOpen(false);
-
-      try {
-        const res = await fetch("/api/cara/voice-save", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            recordType,
-            content: caraResponse.answer,
-            homeId: sessionHomeId,
-            userId: sessionUserId,
-            sessionId: caraResponse.sessionId,
-            metadata: {
-              riskLevel: caraResponse.riskLevel,
-              agentUsed: caraResponse.agentUsed,
-              inputType,
-              auditId: caraResponse.auditId,
-            },
-          }),
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          setSaveError(data.error ?? "Save failed.");
-        } else {
-          const label = RECORD_TYPE_OPTIONS.find((o) => o.value === recordType)?.label ?? recordType;
-          setSaveSuccess(`Saved as ${label} (${data.data?.recordId?.slice(0, 8) ?? "ok"})`);
-          // Refresh history
-          loadHistory();
-        }
-      } catch (e) {
-        setSaveError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setSaving(false);
-      }
-    },
-    [caraResponse, inputType, loadHistory, sessionHomeId, sessionUserId],
-  );
-
   // ── Reset everything ─────────────────────────────────────────────────────
   function resetAll() {
     recorder.reset();
@@ -309,8 +236,6 @@ function VoiceIntelligenceContent() {
     setProcessing(false);
     setProcessError(null);
     setCaraResponse(null);
-    setSaveSuccess(null);
-    setSaveError(null);
   }
 
   // ── Render ───────────────────────────────────────────────────────────────
@@ -678,57 +603,17 @@ function VoiceIntelligenceContent() {
                   </div>
                 )}
 
-                {/* Save to record dropdown */}
+                {/* Cara's wording is a draft: whoever saves it checks it, says who it is
+                    about, and signs it. */}
                 <div className="flex items-center gap-3 border-t border-[var(--cs-border)] pt-4">
-                  <div className="relative">
-                    <Button
-                      onClick={() => setSaveDropdownOpen(!saveDropdownOpen)}
-                      disabled={saving || caraResponse.blocked}
-                      className="gap-1.5 bg-emerald-600 hover:bg-emerald-700"
-                      size="sm"
-                    >
-                      {saving ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" />
-                      )}
-                      Save to Record
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </Button>
-
-                    {saveDropdownOpen && (
-                      <div className="absolute bottom-full left-0 z-10 mb-1 w-56 rounded-md border border-[var(--cs-border)] bg-white py-1 shadow-lg">
-                        {RECORD_TYPE_OPTIONS.map((opt) => {
-                          const Icon = opt.icon;
-                          return (
-                            <button
-                              key={opt.value}
-                              onClick={() => saveToRecord(opt.value)}
-                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50"
-                            >
-                              <Icon className="h-4 w-4 text-[var(--cs-text-muted)]" />
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  {!caraResponse.blocked && (
+                    <RecordAnythingButton label="Check and save" initialText={caraResponse.answer} variant="solid" />
+                  )}
 
                   <Button variant="outline" size="sm" onClick={resetAll} className="gap-1.5">
                     <RotateCw className="h-3.5 w-3.5" /> New Capture
                   </Button>
 
-                  {saveSuccess && (
-                    <span className="flex items-center gap-1 text-xs text-emerald-700">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> {saveSuccess}
-                    </span>
-                  )}
-                  {saveError && (
-                    <span className="flex items-center gap-1 text-xs text-red-700">
-                      <AlertTriangle className="h-3.5 w-3.5" /> {saveError}
-                    </span>
-                  )}
                 </div>
 
                 {/* Audit ID */}
@@ -773,7 +658,6 @@ function VoiceIntelligenceContent() {
                       onLoadTranscript={(text) => {
                         setTranscript(text);
                         setCaraResponse(null);
-                        setSaveSuccess(null);
                       }}
                     />
                   ))}

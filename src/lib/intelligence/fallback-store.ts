@@ -1203,6 +1203,8 @@ export interface IntelligenceAttentionItemRow {
   oversight_note?: string | null;
   oversight_by?: string | null;
   oversight_at?: string | null;
+  /** Which of Cara's own alerts this is, when it is one. */
+  source_key?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

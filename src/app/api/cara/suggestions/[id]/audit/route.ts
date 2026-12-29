@@ -6,11 +6,13 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import {
+  appRoleToCaraRole,
   checkCaraAccess,
   type CaraActor,
   type CaraRole,
 } from "@/lib/cara/cara-permissions";
 import { getAuditTimeline } from "@/lib/cara/cara-suggestions";
+import { actAsSignedIn } from "@/lib/http/read-actor";
 
 export async function GET(
   req: NextRequest,
@@ -18,6 +20,8 @@ export async function GET(
 ) {
   const { id: suggestionId } = await params;
   const { searchParams } = req.nextUrl;
+  const refused = await actAsSignedIn(req, searchParams, appRoleToCaraRole);
+  if (refused) return refused;
 
   const actorUserId = searchParams.get("actorUserId");
   if (!actorUserId) {

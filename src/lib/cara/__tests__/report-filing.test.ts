@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("@/lib/supabase/server", () => ({
   createServerClient: vi.fn(() => null),
+  isSupabaseEnabled: () => false,
 }));
 
 import {

@@ -2,18 +2,19 @@
 // API: /api/cara/regulatory-pulse
 //
 // GET — Returns a weekly regulatory compliance pulse for the home.
-//       Scans recording patterns, oversight completion, supervision rates,
-//       training compliance, and care plan currency. Maps findings to specific
-//       CHR 2015 regulations and SCCIF judgement areas.
+//       A live home is scored on daily logs, oversight of incidents and key
+//       work. Maps findings to specific CHR 2015 regulations and SCCIF
+//       judgement areas.
 //
 // This is the "am I inspection-ready right now?" endpoint.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import { isLiveTenant } from "@/lib/db/live-mode";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import type { SB } from "@/lib/supabase/loose-client";
+import { dal } from "@/lib/db/dal";
+import { loading } from "@/lib/http/storage-error";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { homeFor } from "@/lib/supabase/tenant";
+import { daysFromNow, todayStr } from "@/lib/utils";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -161,37 +162,39 @@ function getDemoRegulatoryPulse(homeId: string): RegulatoryPulse {
   };
 }
 
-// ── Live pulse (Supabase) ────────────────────────────────────────────────────
+// ── Live pulse ───────────────────────────────────────────────────────────────
 
+/** Measured from the home's own records. A check with nothing to measure is left
+ *  out, never scored as if all were well. Open safeguarding concerns are left out
+ *  too: no record says whether one is still open. */
 async function generateLivePulse(homeId: string): Promise<RegulatoryPulse> {
-  const sb = createServerClient();
-  if (!sb) return getDemoRegulatoryPulse(homeId);
-
-  const today = new Date();
-  const sevenDaysAgo = new Date(today.getTime() - 7 * 86400000).toISOString().slice(0, 10);
-  const thirtyDaysAgo = new Date(today.getTime() - 30 * 86400000).toISOString().slice(0, 10);
+  const today = todayStr();
+  const weekAgo = daysFromNow(-7);
+  const monthAgo = daysFromNow(-30);
+  const [children, logs, incidents, keyWork] = await Promise.all([
+    dal.youngPeople.findAll(),
+    dal.dailyLog.findAll({ days: 7 }),
+    dal.incidents.findAll(),
+    dal.keyWorkingSessions.findAll(),
+  ]);
+  const current = new Set(children.filter((child) => child.status === "current").map((child) => child.id));
+  const childCount = current.size;
+  // Several logs about one child on one day are still one day covered.
+  const daysLogged = new Set(
+    logs.filter((log) => current.has(log.child_id) && log.date > weekAgo).map((log) => `${log.child_id} ${log.date}`),
+  ).size;
+  const recentIncidents = incidents.filter((incident) => incident.date >= weekAgo);
+  const keyWorkCount = keyWork.filter((session) => session.date >= monthAgo && session.date <= today).length;
 
   const checks: RegulationCheck[] = [];
 
   // Reg 36 — Records: daily log coverage
-  const { data: children } = await (sb.from("cs_children_homes") as SB)
-    .select("child_id")
-    .eq("home_id", homeId)
-    .eq("status", "active");
-
-  const childCount = children?.length ?? 0;
-
-  const { count: logCount } = await (sb.from("cs_daily_logs") as SB)
-    .select("id", { count: "exact" })
-    .eq("home_id", homeId)
-    .gte("date", sevenDaysAgo);
-
   const expectedLogs = childCount * 7;
   // Skip the daily-log check on a fresh home with no children — the previous
   // default (100% compliant on zero expected) told a manager "records look
   // great" while the register was empty. Don't push a check we can't measure.
   if (expectedLogs > 0) {
-    const logScore = Math.min(100, Math.round(((logCount ?? 0) / expectedLogs) * 100));
+    const logScore = Math.min(100, Math.round((daysLogged / expectedLogs) * 100));
     const logStatus: ComplianceStatus = logScore >= 80 ? "green" : logScore >= 60 ? "amber" : "red";
 
     checks.push({
@@ -199,63 +202,36 @@ async function generateLivePulse(homeId: string): Promise<RegulatoryPulse> {
       description: "Individual case records maintained and up to date",
       status: logStatus,
       score: logScore,
-      detail: `${logCount ?? 0} daily logs recorded in the last 7 days across ${childCount} young people (${logScore}% of expected).`,
+      detail: `Daily logs written on ${daysLogged} of ${expectedLogs} days (the last 7 for each of ${childCount} young people).`,
       actionRequired: logStatus !== "green" ? "Review daily recording compliance with the team" : undefined,
       sccifArea: "Leadership & Management",
     });
   }
 
   // Reg 40 — Monitoring: incidents with oversight
-  const { data: recentIncidents } = await (sb.from("cs_incidents") as SB)
-    .select("id, oversight_by")
-    .eq("home_id", homeId)
-    .gte("date", sevenDaysAgo);
+  const totalIncidents = recentIncidents.length;
+  if (totalIncidents > 0) {
+    const oversightDone = recentIncidents.filter((incident) => incident.oversight_by).length;
+    const oversightScore = Math.round((oversightDone / totalIncidents) * 100);
+    const oversightStatus: ComplianceStatus = oversightScore >= 80 ? "green" : oversightScore >= 50 ? "amber" : "red";
 
-  const totalIncidents = recentIncidents?.length ?? 0;
-  const oversightDone = recentIncidents?.filter((i: { oversight_by: string | null }) => i.oversight_by).length ?? 0;
-  const oversightScore = totalIncidents > 0 ? Math.round((oversightDone / totalIncidents) * 100) : 100;
-  const oversightStatus: ComplianceStatus = oversightScore >= 80 ? "green" : oversightScore >= 50 ? "amber" : "red";
-
-  checks.push({
-    regulation: "Reg 40 — Monitoring",
-    description: "RM monitors care quality and makes improvements",
-    status: oversightStatus,
-    score: oversightScore,
-    detail: `${oversightDone} of ${totalIncidents} incidents this week have management oversight.`,
-    actionRequired: oversightStatus !== "green" ? "Add oversight to unreviewed incidents" : undefined,
-    sccifArea: "Leadership & Management",
-  });
-
-  // Reg 11 — Duty of care: safeguarding
-  const { count: openSafeguarding } = await (sb.from("cs_safeguarding_concerns") as SB)
-    .select("id", { count: "exact" })
-    .eq("home_id", homeId)
-    .eq("status", "open");
-
-  const safeguardingScore = (openSafeguarding ?? 0) === 0 ? 95 : (openSafeguarding ?? 0) <= 2 ? 70 : 50;
-  const safeguardingStatus: ComplianceStatus = safeguardingScore >= 80 ? "green" : safeguardingScore >= 60 ? "amber" : "red";
-
-  checks.push({
-    regulation: "Reg 11 — Duty of Care",
-    description: "Children's welfare safeguarded and promoted",
-    status: safeguardingStatus,
-    score: safeguardingScore,
-    detail: `${openSafeguarding ?? 0} open safeguarding concern${(openSafeguarding ?? 0) !== 1 ? "s" : ""}.`,
-    actionRequired: safeguardingStatus !== "green" ? "Review and progress open safeguarding concerns" : undefined,
-    sccifArea: "Safety",
-  });
+    checks.push({
+      regulation: "Reg 40 — Monitoring",
+      description: "RM monitors care quality and makes improvements",
+      status: oversightStatus,
+      score: oversightScore,
+      detail: `${oversightDone} of ${totalIncidents} incidents this week have management oversight.`,
+      actionRequired: oversightStatus !== "green" ? "Add oversight to unreviewed incidents" : undefined,
+      sccifArea: "Leadership & Management",
+    });
+  }
 
   // Reg 9 — Quality: key work sessions
-  const { count: keyWorkCount } = await (sb.from("cs_key_work_sessions") as SB)
-    .select("id", { count: "exact" })
-    .eq("home_id", homeId)
-    .gte("date", thirtyDaysAgo);
-
   const expectedKeyWork = childCount * 2; // 2 per child per month
   // Skip the key-work check on a home with no children — same class of
   // fabrication as the daily-log check above.
   if (expectedKeyWork > 0) {
-    const keyWorkScore = Math.min(100, Math.round(((keyWorkCount ?? 0) / expectedKeyWork) * 100));
+    const keyWorkScore = Math.min(100, Math.round((keyWorkCount / expectedKeyWork) * 100));
     const keyWorkStatus: ComplianceStatus = keyWorkScore >= 80 ? "green" : keyWorkScore >= 60 ? "amber" : "red";
 
     checks.push({
@@ -263,7 +239,7 @@ async function generateLivePulse(homeId: string): Promise<RegulatoryPulse> {
       description: "Care meets assessed needs in care plans",
       status: keyWorkStatus,
       score: keyWorkScore,
-      detail: `${keyWorkCount ?? 0} key work sessions in the last 30 days (expected: ${expectedKeyWork}).`,
+      detail: `${keyWorkCount} key work sessions in the last 30 days (expected: ${expectedKeyWork}).`,
       actionRequired: keyWorkStatus !== "green" ? "Schedule overdue key work sessions" : undefined,
       sccifArea: "Experiences & Progress",
     });
@@ -280,7 +256,7 @@ async function generateLivePulse(homeId: string): Promise<RegulatoryPulse> {
     : (overallScore ?? 0) >= 80 ? "green" : (overallScore ?? 0) >= 60 ? "amber" : "red";
 
   return {
-    date: today.toISOString().slice(0, 10),
+    date: today,
     homeId,
     overallScore,
     overallStatus,
@@ -293,19 +269,8 @@ async function generateLivePulse(homeId: string): Promise<RegulatoryPulse> {
 
 // ── Route Handler ────────────────────────────────────────────────────────────
 
-export async function GET(req: NextRequest) {
-  try {
-    const homeId = req.nextUrl.searchParams.get("homeId") ?? (isLiveTenant() ? tenantHomeId() : "home_oak");
-
-    if (!isSupabaseEnabled()) {
-      return NextResponse.json({ ok: true, data: getDemoRegulatoryPulse(homeId) });
-    }
-
-    const pulse = await generateLivePulse(homeId);
-    return NextResponse.json({ ok: true, data: pulse });
-  } catch (err) {
-    console.error("[cara/regulatory-pulse] Error:", err);
-    const homeId = req.nextUrl.searchParams.get("homeId") ?? (isLiveTenant() ? tenantHomeId() : "home_oak");
-    return NextResponse.json({ ok: true, data: getDemoRegulatoryPulse(homeId) });
-  }
-}
+export const GET = loading("The regulatory pulse", async (req: NextRequest) => {
+  const homeId = homeFor(req.nextUrl.searchParams.get("homeId"));
+  const data = isSupabaseEnabled() ? await generateLivePulse(homeId) : getDemoRegulatoryPulse(homeId);
+  return NextResponse.json({ ok: true, data });
+});

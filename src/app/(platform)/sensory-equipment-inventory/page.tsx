@@ -199,7 +199,7 @@ export default function SensoryEquipmentInventoryPage() {
       </div>
       <div className="rounded-lg bg-purple-50 border border-purple-200 p-3 mb-6 flex items-start gap-2">
         <Sparkles className="h-4 w-4 text-purple-600 mt-0.5 shrink-0" />
-        <p className="text-sm text-purple-800">Sensory equipment is meaningful, individual, and respected. Casey&apos;s items are sacred — Otter is non-replaceable without consent. Items chosen with input from OT, child, and staff. Items wear; we replace responsively.</p>
+        <p className="text-sm text-purple-800">Sensory equipment is meaningful, individual, and respected. A child&apos;s own items are never replaced without their consent. Items chosen with input from OT, child, and staff. Items wear; we replace responsively.</p>
       </div>
       <div className="flex flex-wrap items-center gap-3 mb-6">
         <Select value={filterCategory} onValueChange={setFilterCategory}>

@@ -59,17 +59,27 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "candidate_checks",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "notes", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "risk_mitigation", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "candidate_profiles",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "role_applied", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "candidate_references",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "secure_token_hash", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "submission_meta", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "token_expires_at", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "token_used_at", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "cara_agent_runs",
@@ -204,12 +214,31 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "care_event_routes",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "processing_notes", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "time_saved_minutes", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "updated_at", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "care_events",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "event_date", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "event_time", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "evidence_prompts", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "is_significant", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "manager_notes", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "manager_signature", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "mood_score", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "reg40_decided_at", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "reg40_decided_by", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "reg40_decision", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "reg40_decision_note", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "staff_signature", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "staff_signed_at", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "submitted_by", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "care_forms",
@@ -219,7 +248,12 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "child_daily_summaries",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "avg_mood_score", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "categories", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "event_count", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "significant_count", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "child_pace_profiles",
@@ -249,7 +283,11 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "chronology_entries",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "care_event_id", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "imported", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "source_label", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "cs_activities",
@@ -295,6 +333,7 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
       { name: "child_mood_before", migration: "20260921060000_keywork_write_path.sql" },
       { name: "child_satisfaction", migration: "20260921110000_keywork_1to1_fields.sql" },
       { name: "flags_raised", migration: "20260921110000_keywork_1to1_fields.sql" },
+      { name: "follow_up_completed", migration: "20261227104818_live_recording_saves.sql" },
       { name: "follow_up_date", migration: "20260921110000_keywork_1to1_fields.sql" },
       { name: "notes", migration: "20260921110000_keywork_1to1_fields.sql" },
       { name: "session_format", migration: "20260921110000_keywork_1to1_fields.sql" },
@@ -325,7 +364,9 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "daily_log_entries",
     migration: "00000000000000_lean_live_baseline.sql",
-    columns: [],
+    columns: [
+      { name: "care_event_id", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "document_read_receipts",
@@ -365,7 +406,9 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "generic_records",
     migration: "20260722120000_persist_typed_tables.sql",
-    columns: [],
+    columns: [
+      { name: "source_key", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "handovers",
@@ -421,6 +464,7 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
     table: "incidents",
     migration: "00000000000000_lean_live_baseline.sql",
     columns: [
+      { name: "care_event_id", migration: "20261227104818_live_recording_saves.sql" },
       { name: "child_account", migration: "20261007120000_incident_child_account.sql" },
     ],
   },
@@ -462,7 +506,9 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "missing_episodes",
     migration: "00000000000000_lean_live_baseline.sql",
-    columns: [],
+    columns: [
+      { name: "care_event_id", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "notifications",
@@ -534,7 +580,10 @@ export const EXPECTED_TABLES: ExpectedTable[] = [
   {
     table: "tasks",
     migration: "00000000000000_lean_live_baseline.sql",
-    columns: [],
+    columns: [
+      { name: "care_event_id", migration: "20261227104818_live_recording_saves.sql" },
+      { name: "care_event_task_type", migration: "20261227104818_live_recording_saves.sql" },
+    ],
   },
   {
     table: "therapeutic_profiles",

@@ -65,7 +65,7 @@ export function MaintenanceSummaryCard() {
 
   const hasAlert = meta.urgent > 0;
   const overdueItems = items.filter(
-    (i) => i.status === "open" && new Date(i.due_date) < new Date()
+    (i) => i.status === "open" && !!i.due_date && new Date(i.due_date) < new Date()
   );
 
   return (

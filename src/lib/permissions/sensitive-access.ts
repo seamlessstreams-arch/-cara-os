@@ -23,8 +23,8 @@ import {
   requirePermissionAsync,
   getUserRoleFromRequest,
   getUserIdFromRequest,
-  getUserEmploymentStatus,
 } from "@/lib/auth-guard";
+import { dal } from "@/lib/db/dal";
 import type { AppRole, Permission } from "@/lib/permissions";
 import { recordEntityAudit, extractRequestAuditContext } from "@/lib/audit/audit-recorder";
 import type { AuditAction } from "@/types/operations";
@@ -50,6 +50,13 @@ const BLOCKED_EMPLOYMENT: ReadonlySet<string> = new Set(["suspended", "left", "l
 /** True when this employment status must be denied confidential access. */
 export function isEmploymentBlocked(status: string | null | undefined): boolean {
   return status != null && BLOCKED_EMPLOYMENT.has(status.toLowerCase().trim());
+}
+
+/** From the home's own staff list. A live home keeps nobody in memory, so looking
+ *  there found no one, and locked no one out. */
+async function employmentStatusOf(userId: string): Promise<string | undefined> {
+  const person = await dal.staff.findById(userId);
+  return person?.is_active === false ? "left" : person?.employment_status;
 }
 
 /** Run the ABAC engine in ADVISORY mode: exercise it + its audit-on-view, and
@@ -147,7 +154,7 @@ export async function requireSensitiveAccess(
   // the demo is unaffected. Logged as a blocked attempt so the access trail
   // shows the denial rather than silence.
   if (ENFORCE_EMPLOYMENT) {
-    const employmentStatus = getUserEmploymentStatus(result.userId);
+    const employmentStatus = await employmentStatusOf(result.userId);
     if (isEmploymentBlocked(employmentStatus)) {
       logAccess(result.userId, audit, permission, request, {
         blocked: true,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Send,
   Sparkles,
@@ -8,7 +9,6 @@ import {
   AlertTriangle,
   Info,
   RefreshCw,
-  Save,
   UserCheck,
   Lightbulb,
   Minimize2,
@@ -18,12 +18,12 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { api } from "@/hooks/use-api";
+import { cn, todayStr } from "@/lib/utils";
 import { CaraRiskBadge } from "./CaraRiskBadge";
 import { CaraAgentBadge } from "./CaraAgentBadge";
 import { CaraEvidencePanel } from "./CaraEvidencePanel";
 import { CaraSuggestedActionsPanel } from "./CaraSuggestedActionsPanel";
-import { CaraApprovalWorkflow } from "./CaraApprovalWorkflow";
 import type { CaraResponse } from "@/lib/cara/orchestrator/types";
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -33,8 +33,7 @@ import type { CaraResponse } from "@/lib/cara/orchestrator/types";
 // - Command bar ("What are you trying to do?")
 // - Chat message thread (user queries + Cara responses)
 // - Agent route badge, risk level banner, evidence drawer
-// - Suggested actions, approval workflow, refinement controls
-// - Draft/Save/Approve lifecycle
+// - Suggested actions and refinement controls
 // - Loading and error states
 //
 // Calls POST /api/cara/orchestrate for all queries.
@@ -46,6 +45,8 @@ type ChatMessage = {
   content: string;
   timestamp: Date;
   response?: CaraResponse;
+  /** What Cara was asked, on the answer to it. */
+  question?: string;
 };
 
 type CaraOrchestrationPanelProps = {
@@ -135,6 +136,7 @@ export function CaraOrchestrationPanel({
           content: caraResponse.answer,
           timestamp: new Date(),
           response: caraResponse,
+          question: query.trim(),
         };
 
         setMessages((prev) => [...prev, caraMessage]);
@@ -154,36 +156,6 @@ export function CaraOrchestrationPanel({
       sendQuery(refinement);
     },
     [sendQuery],
-  );
-
-  // ── Save draft ───────────────────────────────────────────────────────────
-
-  const handleSaveDraft = useCallback(
-    async (response: CaraResponse) => {
-      try {
-        const res = await fetch("/api/cara/orchestrate", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-user-id": userId,
-          },
-          body: JSON.stringify({
-            query: response.answer,
-            homeId,
-            userId,
-            role,
-            childId,
-            saveIntent: true,
-            sessionId: sessionId ?? undefined,
-            requestedAction: "save_draft",
-          }),
-        });
-        if (!res.ok) throw new Error(`API error ${res.status}`);
-      } catch {
-        setError("Failed to save draft.");
-      }
-    },
-    [homeId, userId, role, childId, sessionId],
   );
 
   // ── Submit handler ───────────────────────────────────────────────────────
@@ -251,11 +223,7 @@ export function CaraOrchestrationPanel({
               ) : (
                 <CaraMessage
                   message={message}
-                  homeId={homeId}
-                  userId={userId}
-                  sessionId={sessionId}
                   onRefinement={handleRefinement}
-                  onSaveDraft={handleSaveDraft}
                 />
               )}
             </div>
@@ -379,21 +347,26 @@ function UserMessage({ content }: { content: string }) {
 
 function CaraMessage({
   message,
-  homeId,
-  userId,
-  sessionId,
   onRefinement,
-  onSaveDraft,
 }: {
   message: ChatMessage;
-  homeId: string;
-  userId: string;
-  sessionId: string | null;
   onRefinement: (query: string) => void;
-  onSaveDraft: (response: CaraResponse) => void;
 }) {
+  const qc = useQueryClient();
   const [showExplanation, setShowExplanation] = useState(false);
   const response = message.response;
+  const tellManager = useMutation({
+    mutationFn: () => api.post("/tasks", {
+      title: "Cara recommends that a manager looks at this",
+      description: `Asked: ${message.question}\n\nCara's answer: ${message.content}`,
+      priority: "urgent",
+      due_date: todayStr(),
+      assigned_role: "registered_manager",
+      tags: ["cara-suggested"],
+      auto_generated: true,
+    }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
+  });
 
   if (!response) {
     return (
@@ -475,21 +448,13 @@ function CaraMessage({
             {response.suggestedActions.length > 0 && (
               <CaraSuggestedActionsPanel
                 actions={response.suggestedActions}
-                homeId={homeId}
-                userId={userId}
               />
             )}
 
-            {/* Approval workflow */}
-            {response.requiresApproval && (
-              <CaraApprovalWorkflow
-                draftContent={response.answer}
-                sessionId={sessionId ?? response.auditId}
-                draftId={response.auditId}
-                userId={userId}
-                riskLevel={response.riskLevel}
-              />
-            )}
+            <p className="text-xs text-[var(--cs-text-secondary)]">
+              {response.requiresApproval && "A manager needs to check this before anyone relies on it. "}
+              Answers on this page are not saved. Copy anything you need into the right record.
+            </p>
 
             {/* Explanation */}
             {showExplanation && (
@@ -542,27 +507,16 @@ function CaraMessage({
                 More concise
               </Button>
 
-              {response.canSave && !response.requiresApproval && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onSaveDraft(response)}
-                  className="h-7 gap-1 text-xs"
-                >
-                  <Save className="size-3" />
-                  Save draft
-                </Button>
-              )}
-
               {response.escalationRecommended && (
                 <Button
                   variant="warning"
                   size="sm"
-                  onClick={() => onRefinement("Send this to my manager for review with full context and evidence.")}
+                  onClick={() => tellManager.mutate()}
+                  disabled={tellManager.isPending || tellManager.isSuccess}
                   className="h-7 gap-1 text-xs"
                 >
                   <UserCheck className="size-3" />
-                  Send to manager
+                  {tellManager.isSuccess ? "Task created for the manager" : tellManager.isPending ? "Creating…" : "Create a task for the manager"}
                 </Button>
               )}
             </div>

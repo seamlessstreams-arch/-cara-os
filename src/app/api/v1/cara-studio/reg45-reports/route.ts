@@ -8,9 +8,11 @@
 //     approved/locked)
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { dal } from "@/lib/db";
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists } from "@/lib/db/saved-lists";
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import {
   buildReg45Report,
@@ -21,8 +23,6 @@ import {
 import type { CaraReg45Report } from "@/types/cara-studio";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
-
 const ALLOWED_STATUSES: Array<CaraReg45Report["status"]> = [
   "draft",
   "in_review",
@@ -32,11 +32,19 @@ const ALLOWED_STATUSES: Array<CaraReg45Report["status"]> = [
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
-  return NextResponse.json({ data: loadReg45Reports(homeId) });
+  const homeId = homeFor(searchParams.get("home_id"));
+  return NextResponse.json({ data: await withSavedLists(["caraReg45Reports"], () => loadReg45Reports(homeId)) });
 }
 
 export async function POST(req: NextRequest) {
+  try {
+    return await record(req);
+  } catch (err) {
+    return saveFailure("This Regulation 45 report", err);
+  }
+}
+
+async function record(req: NextRequest) {
   let body: Record<string, unknown> = {};
   try {
     const __parsed2 = await readJsonBody(req);
@@ -46,7 +54,7 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const homeId = typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+  const homeId = homeFor(body.home_id);
   const periodStart = typeof body.period_start === "string" ? body.period_start : undefined;
   const periodEnd = typeof body.period_end === "string" ? body.period_end : undefined;
   const title = typeof body.title === "string" ? body.title : undefined;
@@ -58,16 +66,24 @@ export async function POST(req: NextRequest) {
   });
   if (!guard.ok) return guard.response;
 
-  const report = buildReg45Report(homeId, {
+  const report = await withSavedLists(["caraReg45Reports", "caraReg45EvidenceItems"], () => buildReg45Report(homeId, {
     periodStart,
     periodEnd,
     generatedBy: guard.actor.userId,
     title,
-  });
+  }));
   return NextResponse.json({ data: report }, { status: 201 });
 }
 
 export async function PATCH(req: NextRequest) {
+  try {
+    return await change(req);
+  } catch (err) {
+    return saveFailure("This change to the Regulation 45 report", err);
+  }
+}
+
+async function change(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
     const __parsed = await readJsonBody(req);
@@ -80,7 +96,7 @@ export async function PATCH(req: NextRequest) {
   const id = typeof body.id === "string" ? body.id : null;
   if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
-  const existing = db.caraReg45Reports.findById(id);
+  const existing = await dal.caraReg45Reports.findById(id);
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
   if (existing.status === "locked") {
     return NextResponse.json({ error: "Report is locked" }, { status: 409 });
@@ -100,12 +116,12 @@ export async function PATCH(req: NextRequest) {
     });
     if (!guard.ok) return guard.response;
     const note = typeof body.note === "string" ? body.note : null;
-    const next = setReg45ReportStatus(
+    const next = await withSavedLists(["caraReg45Reports", "caraReg45EvidenceItems"], () => setReg45ReportStatus(
       id,
       body.status as CaraReg45Report["status"],
       guard.actor.userId,
       note,
-    );
+    ));
     return NextResponse.json({ data: next });
   }
 
@@ -122,11 +138,11 @@ export async function PATCH(req: NextRequest) {
       ? (body.section_narratives as Record<string, string>)
       : undefined;
 
-  const updated = editReg45Report(id, {
+  const updated = await withSavedLists(["caraReg45Reports"], () => editReg45Report(id, {
     title: typeof body.title === "string" ? body.title : undefined,
     executive_summary:
       typeof body.executive_summary === "string" ? body.executive_summary : undefined,
     section_narratives: sectionNarratives as Record<string, string> | undefined,
-  });
+  }));
   return NextResponse.json({ data: updated });
 }

@@ -114,6 +114,9 @@ interface CaraHealthStatus {
 const CARA_HEALTH_QUERY_KEY = ["cara", "health"] as const;
 const CARA_HEALTH_STALE_TIME = 5 * 60 * 1000; // 5 minutes
 
+/** The roles the endpoint answers. */
+const MAY_ASK = ["registered_manager", "responsible_individual", "deputy_manager"];
+
 async function fetchCaraHealth(deep = false): Promise<CaraHealthStatus> {
   const url = `/api/v1/cara/health${deep ? "?deep=true" : ""}`;
   const res = await fetch(url, {
@@ -151,8 +154,9 @@ function useCaraHealth(role?: string, userId?: string) {
     queryFn: () => fetchCaraHealth(false),
     staleTime: CARA_HEALTH_STALE_TIME,
     retry: 1,
-    // Don't auto-fetch if we clearly don't have auth
-    enabled: Boolean(role && userId),
+    // Only managers may ask. This badge is on every page, so asking for anybody
+    // else would put a "Couldn't load that" message in front of them each time.
+    enabled: Boolean(role && userId) && MAY_ASK.includes(role ?? ""),
   });
 }
 
@@ -326,8 +330,7 @@ export function CaraHealthPanel({
   const deepTest = useCaraHealthDeepTest();
 
   // Only render for manager roles
-  const allowedRoles = ["registered_manager", "responsible_individual", "deputy_manager"];
-  if (!allowedRoles.includes(userRole)) return null;
+  if (!MAY_ASK.includes(userRole)) return null;
 
   // ── Compact badge mode ──────────────────────────────────────────────────
   if (compact) {

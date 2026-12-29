@@ -1,9 +1,10 @@
+import { saveFailure } from "@/lib/http/storage-error";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { readJsonBody } from "@/lib/http/read-json";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { rejectFutureDates } from "@/lib/http/retrospective-dates";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { db } from "@/lib/db/store";
 import { dal } from "@/lib/db";
 import { generateId } from "@/lib/utils";
 import { getYPName } from "@/lib/seed-data";
@@ -17,6 +18,7 @@ import {
   applyAssemblySuggestions,
   type ReflectionAssemblyInput,
 } from "@/lib/post-incident-reflection/reflection-assembly";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +42,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
  */
 export async function GET(req: NextRequest) {
   try {
+    await knowPeople();
     const now = new Date().toISOString();
     const { searchParams } = new URL(req.url);
     const childId = searchParams.get("child_id");
@@ -51,13 +54,13 @@ export async function GET(req: NextRequest) {
     const incidentId = searchParams.get("incident_id");
 
     if (incidentId) {
-      const r = db.postIncidentReflections.findByIncident(incidentId);
+      const r = await dal.postIncidentReflections.findByIncident(incidentId);
       return NextResponse.json({
         data: r ? { reflection: r, analysis: analysePostIncidentReflection(r, now) } : null,
       });
     }
     if (childId) {
-      const reviews = db.postIncidentReflections.findByChild(childId);
+      const reviews = await dal.postIncidentReflections.findByChild(childId);
       return NextResponse.json({
         data: {
           childId,
@@ -71,7 +74,7 @@ export async function GET(req: NextRequest) {
 
     const overview = buildReflectionOverview({
       now,
-      reflections: db.postIncidentReflections.findAll(),
+      reflections: await dal.postIncidentReflections.findAll(),
       incidents: (await dal.incidents.findAll()) ?? [],
       children: await childrenList(),
     });
@@ -102,7 +105,7 @@ export async function POST(req: NextRequest) {
     if (!body?.incident_id) {
       return NextResponse.json({ error: "incident_id is required" }, { status: 400 });
     }
-    const existing = db.postIncidentReflections.findByIncident(String(body.incident_id));
+    const existing = await dal.postIncidentReflections.findByIncident(String(body.incident_id));
     if (existing) {
       return NextResponse.json({ data: { reflection: existing, analysis: analysePostIncidentReflection(existing, new Date().toISOString()) } });
     }
@@ -111,7 +114,9 @@ export async function POST(req: NextRequest) {
       | { child_id?: string; date?: string; severity?: string; location?: string | null; description?: string }
       | undefined;
     const now = new Date().toISOString();
-    const actor = String(req.headers.get("x-user-id") ?? body.created_by ?? "staff_unknown");
+    const identity = await getRequestIdentity(req);
+    if (identity instanceof NextResponse) return identity;
+    const actor = identity.userId;
     const childId = String(body.child_id ?? incident?.child_id ?? "");
     if (!childId) {
       return NextResponse.json({ error: "child_id is required (incident not found to derive it)" }, { status: 400 });
@@ -121,7 +126,7 @@ export async function POST(req: NextRequest) {
       id: generateId("pir"),
       incident_id: String(body.incident_id),
       child_id: childId,
-      home_id: String(body.home_id ?? tenantHomeId()),
+      home_id: tenantHomeId(),
       incident_date: str(body.incident_date) || incident?.date || now.slice(0, 10),
       severity: str(body.severity) || String(incident?.severity ?? "moderate"),
       what_happened: str(body.what_happened) || str(incident?.description),
@@ -229,7 +234,7 @@ export async function POST(req: NextRequest) {
       ({ prefilled } = applyAssemblySuggestions(reflection, assembly));
     }
 
-    db.postIncidentReflections.append(reflection);
+    await dal.postIncidentReflections.append(reflection);
     return NextResponse.json(
       {
         data: {
@@ -241,9 +246,8 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 },
     );
-  } catch (error: unknown) {
-    console.error("[api] server error:", error);
-    return NextResponse.json({ error: "A server error occurred." }, { status: 500 });
+  } catch (err) {
+    return saveFailure("This reflection", err);
   }
 }
 
@@ -255,24 +259,26 @@ export async function PATCH(req: NextRequest) {
   try {
     const __jb1 = await readJsonBody(req); if (!__jb1.ok) return __jb1.response; const body = __jb1.data;
     if (!body?.id) return NextResponse.json({ error: "id is required" }, { status: 400 });
-    const actor = String(req.headers.get("x-user-id") ?? body.updated_by ?? "staff_unknown");
+    const identity = await getRequestIdentity(req);
+    if (identity instanceof NextResponse) return identity;
+    const actor = identity.userId;
     const now = new Date().toISOString();
 
-    const patch: Partial<PostIncidentReflection> = { ...body, updated_by: actor };
-    delete (patch as { id?: string }).id;
-    if (body.sign_off === true) {
-      patch.status = "signed_off";
-      patch.signed_off_by = actor;
-      patch.signed_off_at = now;
-      delete (patch as { sign_off?: boolean }).sign_off;
+    // Who it is about, who wrote it and who signed it off aren't up to the browser.
+    const { id, sign_off, child_id: _child, home_id: _home, incident_id: _incident, created_at: _at, created_by: _by, signed_off_by: _signer, signed_off_at: _when, status, ...fields } = body;
+    const patch: Partial<PostIncidentReflection> = { ...fields, updated_by: actor };
+    if (status && status !== "signed_off") patch.status = status;
+    if (sign_off === true) {
+      if (!hasPermission(identity.role, PERMISSIONS.ADD_OVERSIGHT)) {
+        return NextResponse.json({ error: "Only a manager can sign off a reflection." }, { status: 403 });
+      }
+      Object.assign(patch, { status: "signed_off", signed_off_by: actor, signed_off_at: now });
     }
 
-    const updated = db.postIncidentReflections.update(String(body.id), patch);
+    const updated = await dal.postIncidentReflections.update(String(id), patch);
     if (!updated) return NextResponse.json({ error: "Reflection not found" }, { status: 404 });
     return NextResponse.json({ data: { reflection: updated, analysis: analysePostIncidentReflection(updated, now) } });
-  } catch (error: unknown) {
-    console.error("[api] unhandled route error:", error);
-    const message = "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (err) {
+    return saveFailure("This reflection", err);
   }
 }

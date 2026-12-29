@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { ChildSelect } from "@/components/young-people/child-select";
+import { formatRate } from "@/lib/metrics/rate";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
@@ -126,7 +127,7 @@ export default function HomeworkSupportLogPage() {
           <p className="text-xs text-muted-foreground">Recent Sessions</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{total > 0 ? Math.round((completed / total) * 100) : null}%</p>
+          <p className="text-2xl font-bold text-green-600">{formatRate(total > 0 ? Math.round((completed / total) * 100) : null)}</p>
           <p className="text-xs text-muted-foreground">Completed</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

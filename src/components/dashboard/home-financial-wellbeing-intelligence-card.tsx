@@ -108,7 +108,7 @@ export function HomeFinancialWellbeingIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.financial_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.financial_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.financial_score)}</span>
             )}
           </CardTitle>
         </div>

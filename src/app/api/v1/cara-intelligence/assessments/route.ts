@@ -1,8 +1,9 @@
-import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { CaraAssessment, CaraAssessmentType, CaraRiskLevel, CaraConfidenceLevel, CaraAssessmentStatus } from "@/types/extended";
 
 export async function GET(req: NextRequest) {
@@ -13,14 +14,14 @@ export async function GET(req: NextRequest) {
   if (identity instanceof NextResponse) return identity;
   const denied = assertChildHomeAccess(identity, childId);
   if (denied) return denied;
-  const homeId = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId = homeFor(searchParams.get("home_id"));
 
   let results: CaraAssessment[];
 
   if (childId) {
-    results = intelligenceDb.caraAssessments.findByChild(childId);
+    results = await intelligenceDal.caraAssessments.findByChild(childId);
   } else {
-    results = intelligenceDb.caraAssessments.findAll(homeId);
+    results = await intelligenceDal.caraAssessments.findAll(homeId);
   }
 
   return NextResponse.json({
@@ -29,11 +30,11 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This assessment", async (req: NextRequest) => {
 
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<CaraAssessment>;
 
@@ -49,8 +50,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `assessment_type must be one of: ${validTypes.join(", ")}` }, { status: 400 });
   }
 
-  const assessment = intelligenceDb.caraAssessments.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const assessment = await intelligenceDal.caraAssessments.create({
+    home_id: homeFor(body.home_id),
     child_id: body.child_id!,
     source_record_type: body.source_record_type,
     source_record_id: body.source_record_id,
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
     approved_at: body.approved_at,
   });
 
-  intelligenceDb.caraAuditTrail.create({
+  await intelligenceDal.caraAuditTrail.create({
     home_id: assessment.home_id,
     user_id: assessment.created_by,
     child_id: assessment.child_id,
@@ -82,4 +83,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: assessment }, { status: 201 });
-}
+});

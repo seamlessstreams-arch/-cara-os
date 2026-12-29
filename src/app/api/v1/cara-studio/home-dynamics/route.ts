@@ -5,17 +5,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { db } from "@/lib/db/store";
 import { generateHomeDynamicsSnapshot } from "@/lib/cara/cara-home-dynamics";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   const latestOnly = searchParams.get("latest") === "1";
 
   if (latestOnly) {
@@ -45,7 +43,7 @@ export async function POST(req: NextRequest) {
   }
 
   const homeId =
-    typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+    homeFor(body.home_id);
   const windowDays =
     typeof body.window_days === "number" ? body.window_days : undefined;
   const asOf = typeof body.as_of === "string" ? body.as_of : undefined;

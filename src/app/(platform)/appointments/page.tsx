@@ -56,6 +56,7 @@ import {
 } from "lucide-react";
 
 import { api } from "@/hooks/use-api";
+import { ChildSelect } from "@/components/young-people/child-select";
 // ── Query Keys & API ──────────────────────────────────────────────────────────
 
 const APPOINTMENTS_KEY = "appointments";
@@ -474,12 +475,7 @@ export default function AppointmentsPage() {
           <div className="space-y-4 py-2">
             <div>
               <label htmlFor="c705-child" className="text-sm font-medium mb-1 block">Child *</label>
-              <Select value={nChild} onValueChange={setNChild}>
-                <SelectTrigger id="c705-child"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>
-                  {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ChildSelect id="c705-child" value={nChild} onChange={setNChild} />
             </div>
             <div>
               <label htmlFor="c705-appointment-type" className="text-sm font-medium mb-1 block">Appointment Type *</label>

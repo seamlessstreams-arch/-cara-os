@@ -120,7 +120,7 @@ describe("forms and supervision match the rule their own UI enforces", () => {
       new NextRequest("http://localhost/probe", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title: "Weekly key-work record", form_type: "keywork", status: "draft" }),
+        body: JSON.stringify({ title: "Weekly key-work record", form_type: "key_work_session", description: null, priority: "medium" }),
       }),
     );
     expect(res.status).toBe(201);

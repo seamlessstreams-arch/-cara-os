@@ -737,7 +737,7 @@ export function QuickCreateFab() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold leading-tight">Record anything</p>
                     <p className="text-[11px] text-white/60 leading-tight">
-                      Just write what happened — we&apos;ll route it everywhere
+                      Just write what happened — Cara suggests the type
                     </p>
                   </div>
                 </Link>
@@ -756,7 +756,7 @@ export function QuickCreateFab() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold leading-tight">Record anything</p>
                     <p className="text-[11px] text-white/60 leading-tight">
-                      Supervision, training, observation or wellbeing — we&apos;ll route it
+                      Supervision, training, observation or wellbeing
                     </p>
                   </div>
                 </Link>
@@ -775,7 +775,7 @@ export function QuickCreateFab() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold leading-tight">Record anything</p>
                     <p className="text-[11px] text-white/60 leading-tight">
-                      Fire drill, H&amp;S check, repair or audit — we&apos;ll route it
+                      Fire drill, H&amp;S check, repair or audit
                     </p>
                   </div>
                 </Link>

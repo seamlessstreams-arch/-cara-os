@@ -6,14 +6,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { storageFailure } from "@/lib/http/storage-error";
 import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import { checkCaraAccess, type CaraRole } from "@/lib/cara/cara-permissions";
+import { appRoleToCaraRole, checkCaraAccess, type CaraRole } from "@/lib/cara/cara-permissions";
 
 import { seedDay } from "@/lib/seed-date";
+import { actAsSignedIn } from "@/lib/http/read-actor";
 // Typed tables since the promotions — the client runs un-loosened;
 // tables still archived fall to the string overload.
 
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
+  const refused = await actAsSignedIn(req, url.searchParams, appRoleToCaraRole);
+  if (refused) return refused;
   const actorUserId = url.searchParams.get("actorUserId") ?? "";
   const actorRole = (url.searchParams.get("actorRole") ?? "none") as CaraRole;
   const homeId = url.searchParams.get("homeId") ?? undefined;
@@ -50,10 +53,8 @@ export async function GET(req: NextRequest) {
     .limit(limit);
 
   if (error) {
-      // A failed read is not an absence of records, and it is certainly not
-      // these invented ones. The table has no migration, so on live this is
-      // the path that runs — it used to answer with demo content that the
-      // page renders exactly as it renders real data.
+    // A failed read is not an absence of records, and it is certainly not the
+    // demo's invented ones, which the page can't tell from real data.
     return storageFailure("Cara audit events", error);
   }
 

@@ -5,13 +5,16 @@ import {
 } from "../sign-in-service";
 import { db } from "@/lib/db/store";
 import { tenantHomeId } from "@/lib/supabase/tenant";
+import { londonTimestamp } from "@/lib/utils";
 import { currentKioskCode } from "../presence-verification";
 
 // Unique ids/date per concern so tests don't collide with seed data or each other.
 const DATE = "2026-09-15";
 const NEXT = "2026-09-16"; // the morning after an overnight shift dated DATE
-const at = (hhmm: string) => `${DATE}T${hhmm}:00.000Z`;
-const atNext = (hhmm: string) => `${NEXT}T${hhmm}:00.000Z`;
+// The clock times below are the ones on the wall in the home. In September that
+// is an hour ahead of UTC, which is what the rota's times used to be read as.
+const at = (hhmm: string) => new Date(londonTimestamp(DATE, hhmm)).toISOString();
+const atNext = (hhmm: string) => new Date(londonTimestamp(NEXT, hhmm)).toISOString();
 
 describe("pure time helpers", () => {
   it("lateness is 0 when on time or early, positive when late", () => {
@@ -151,6 +154,16 @@ describe("ad-hoc sign-in (no scheduled shift)", () => {
     expect(r.shift.status).toBe("in_progress");
     expect(r.shift.shift_type).toBe("day");
     expect(r.late_minutes).toBe(0); // start_time set to now
+  });
+});
+
+describe("unplanned cover through the night", () => {
+  it("stays on shift past midnight, until clocking out", () => {
+    const staff = "staff_test_night_cover";
+    expect(clockIn(staff, at("21:30")).created_adhoc).toBe(true);
+    expect(isStaffOnShift(staff, atNext("03:00"))).toBe(true);
+    expect(clockOut(staff, atNext("07:00")).duration_minutes).toBe(570);
+    expect(isStaffOnShift(staff, atNext("07:01"))).toBe(false);
   });
 });
 

@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { ChildSelect } from "@/components/young-people/child-select";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -518,7 +519,7 @@ export default function OccupationalTherapyRecordsPage() {
 
                   {/* logged-by */}
                   <div className="text-xs text-gray-400 pt-2 border-t">
-                    Coordinated by {getStaffName("staff_anna")} · Reviewed by {getStaffName("staff_darren")} · Report on file: {r.report_provided ? "yes" : "no"}
+                    {!isLiveTenant() && `Coordinated by ${getStaffName("staff_anna")} · Reviewed by ${getStaffName("staff_darren")} · `}Report on file: {r.report_provided ? "yes" : "no"}
                   </div>
                 </div>
               )}

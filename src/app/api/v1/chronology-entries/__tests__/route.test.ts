@@ -34,7 +34,7 @@ describe("POST /api/v1/chronology-entries — required-field guard", () => {
     expect(j.error).toContain("title or description");
   });
 
-  it("creates a valid entry (201) and stamps recorded_by from the caller", async () => {
+  it("creates a valid entry (201) and stamps recorded_by from the session", async () => {
     const before = getStore().chronology.length;
     const res = await post({
       child_id: "yp_alex",
@@ -54,7 +54,7 @@ describe("POST /api/v1/chronology-entries — required-field guard", () => {
     arr.splice(arr.findIndex((e) => e.id === j.data.id), 1);
   });
 
-  it("caller-supplied recorded_by wins over the default", async () => {
+  it("nobody can record an entry in someone else's name", async () => {
     const res = await post({
       child_id: "yp_alex",
       date: "2026-07-02",
@@ -63,7 +63,7 @@ describe("POST /api/v1/chronology-entries — required-field guard", () => {
     });
     expect(res.status).toBe(201);
     const j = await res.json();
-    expect(j.data.recorded_by).toBe("staff_ryan");
+    expect(j.data.recorded_by).toBe("staff_darren");
     const arr = getStore().chronology;
     arr.splice(arr.findIndex((e) => e.id === j.data.id), 1);
   });

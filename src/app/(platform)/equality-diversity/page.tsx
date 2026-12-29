@@ -16,6 +16,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell }    from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
 import { cn, todayStr }           from "@/lib/utils";
@@ -217,8 +218,8 @@ export default function EqualityDiversityPage() {
         ))}
       </div>
 
-      {/* monitoring overview */}
-      <div className="rounded-lg border bg-white p-4 mb-6">
+      {/* The figures are the demo's: Cara doesn't collect a live home's. */}
+      {!isLiveTenant() && <div className="rounded-lg border bg-white p-4 mb-6">
         <h3 className="font-semibold mb-3 flex items-center gap-2"><Users className="h-4 w-4 text-gray-400" /> Diversity Monitoring</h3>
         <p className="text-xs text-gray-500 mb-3">Last audit: {monitoring.last_audit_date} by {getStaffName(monitoring.audited_by)} · Next: {monitoring.next_audit_due}</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -249,7 +250,7 @@ export default function EqualityDiversityPage() {
             ))}
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* training */}
       <div className="rounded-lg border bg-white p-4 mb-6">

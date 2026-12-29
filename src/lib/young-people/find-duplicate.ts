@@ -1,8 +1,7 @@
 // Soft duplicate detection for admitting a child.
 //
 // young_people has no uniqueness constraint, so the same child entered twice
-// simply makes two rows (Oak House had two "Wesley Lowe" records from go-live
-// setup). This finds an existing young person who looks like the one being
+// simply makes two rows (it happened during one home's go-live setup). This finds an existing young person who looks like the one being
 // admitted so the form can WARN — never block: two different children can
 // genuinely share a name, and the admitting worker is the one who decides.
 //

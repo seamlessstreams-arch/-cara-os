@@ -37,6 +37,7 @@ import type {
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 /* ── inline hooks ──────────────────────────────────────────────────────────── */
 
 const ADVOCACY_KEY = "advocacy";
@@ -69,7 +70,7 @@ export default function AdvocacyPage() {
     queryFn: () => api.get<{ data: AdvocacyRecord[] }>(ADVOCACY_API),
   });
   const createAdvocacy = useMutation({
-    mutationFn: (data: Partial<AdvocacyRecord>) =>
+    mutationFn: (data: NewRecord<AdvocacyRecord>) =>
       api.post(ADVOCACY_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [ADVOCACY_KEY] }),
   });
@@ -101,7 +102,7 @@ export default function AdvocacyPage() {
     await createAdvocacy.mutateAsync({
       child_id: advForm.child_id,
       advocacy_type: advForm.advocacy_type as AdvocacyType,
-      status: "pending" as AdvocacyStatus,
+      status: "pending_referral",
       provider: advForm.provider,
       advocate_name: advForm.advocate_name,
       referral_date: todayStr(),
@@ -113,7 +114,6 @@ export default function AdvocacyPage() {
       home_response: "",
       review_date: advForm.review_date || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
       notes: "",
-      created_at: new Date().toISOString(),
     });
     toast.success("Advocacy referral submitted.");
     setAdvForm({ child_id: "", advocacy_type: "", provider: "", advocate_name: "", reason: "", review_date: "" });
@@ -285,10 +285,12 @@ export default function AdvocacyPage() {
                   <p className="text-sm text-muted-foreground">{rec.reason}</p>
                 </div>
 
-                <div>
-                  <h4 className="text-sm font-semibold mb-1">Issues Raised</h4>
-                  <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground">{rec.issues_raised.map((i, idx) => <li key={idx}>{i}</li>)}</ul>
-                </div>
+                {rec.issues_raised.length > 0 && (
+                  <div>
+                    <h4 className="text-sm font-semibold mb-1">Issues Raised</h4>
+                    <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground">{rec.issues_raised.map((i, idx) => <li key={idx}>{i}</li>)}</ul>
+                  </div>
+                )}
 
                 {rec.visits.length > 0 && (
                   <div>
@@ -318,12 +320,12 @@ export default function AdvocacyPage() {
 
                 <div className="rounded-lg bg-pink-50 border border-pink-200 p-3">
                   <h4 className="text-sm font-semibold text-pink-800 mb-1">Child&apos;s View</h4>
-                  <p className="text-sm text-pink-900 italic">&ldquo;{rec.child_view}&rdquo;</p>
+                  {rec.child_view ? <p className="text-sm text-pink-900 italic">&ldquo;{rec.child_view}&rdquo;</p> : <p className="text-sm text-pink-900">Not recorded yet.</p>}
                 </div>
 
                 <div className="rounded-lg bg-green-50 p-3">
                   <h4 className="text-sm font-semibold text-green-800 mb-1">Home Response</h4>
-                  <p className="text-sm text-green-900">{rec.home_response}</p>
+                  <p className="text-sm text-green-900">{rec.home_response || "Not recorded yet."}</p>
                 </div>
 
                 {rec.notes && (

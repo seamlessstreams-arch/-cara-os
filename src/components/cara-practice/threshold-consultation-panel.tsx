@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ShieldAlert, Loader2, AlertTriangle } from "lucide-react";
 import { currentUserId } from "@/lib/auth/current-user";
+import { ChildSelect } from "@/components/young-people/child-select";
 
 const PRACTICE_ROOT = "/api/cara/practice-intelligence";
 
@@ -66,7 +67,8 @@ interface ThresholdResult {
   recommendations?: { title: string; detail: string; urgency: string }[];
 }
 
-export function ThresholdConsultationPanel({ childId, homeId }: { childId?: string; homeId?: string }) {
+export function ThresholdConsultationPanel({ homeId }: { homeId?: string }) {
+  const [childId, setChildId] = useState("");
   const [concern, setConcern] = useState("");
   const [decision, setDecision] = useState("");
   const [rationale, setRationale] = useState("");
@@ -84,13 +86,17 @@ export function ThresholdConsultationPanel({ childId, homeId }: { childId?: stri
         <p className="text-xs text-muted-foreground mt-1">Cara structures the consultation and drafts the formulation. <strong>You make the statutory decision.</strong></p>
       </CardHeader>
       <CardContent className="space-y-3">
+        <div>
+          <label htmlFor="threshold-child" className="text-xs font-medium text-slate-600">Which young person is this about? *</label>
+          <ChildSelect id="threshold-child" value={childId} onChange={setChildId} disabled={!!r} />
+        </div>
         <textarea
           className="w-full min-h-[80px] rounded-md border border-slate-200 p-2 text-sm"
           placeholder="Describe the concern (what the child disclosed, the harm, the evidence)…"
           value={concern}
           onChange={(e) => setConcern(e.target.value)}
         />
-        <Button size="sm" onClick={() => consult.mutate({ childId, concern, homeId })} disabled={consult.isPending || concern.trim().length === 0}>
+        <Button size="sm" onClick={() => consult.mutate({ childId, concern, homeId })} disabled={consult.isPending || !childId || concern.trim().length === 0}>
           {consult.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <ShieldAlert className="h-4 w-4 mr-1" />}
           Consult Cara
         </Button>
@@ -127,7 +133,6 @@ export function ThresholdConsultationPanel({ childId, homeId }: { childId?: stri
                 </Button>
                 {review.isSuccess && <span className="text-[11px] text-emerald-700">Decision saved to record.</span>}
                 {review.isError && <span className="text-[11px] text-red-600">{(review.error as Error)?.message}</span>}
-                {!r.consultationId && <span className="text-[11px] text-muted-foreground">Provide a childId to persist the decision.</span>}
               </div>
               <p className="text-[11px] text-muted-foreground">{r.note}</p>
             </div>

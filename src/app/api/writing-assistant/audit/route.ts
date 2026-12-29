@@ -6,6 +6,7 @@ import { dal } from "@/lib/db/dal";
 import { getStaffName } from "@/lib/seed-data";
 import type { IssueType } from "@/lib/writing-assistant/types";
 import { readJsonBody } from "@/lib/http/read-json";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export async function GET(req: NextRequest) {
   const filterUser = searchParams.get("userId") ?? undefined;
   const filterAction = (searchParams.get("action") as "accepted" | "ignored") ?? undefined;
 
+  await knowPeople();
   const all = await dal.writingAssistantAudit.getAll(days, filterUser, filterAction);
 
   // Aggregate stats
@@ -73,9 +75,6 @@ export async function POST(req: NextRequest) {
   const auth = await requirePermissionAsync(req, PERMISSIONS.USE_CARA_INTELLIGENCE);
   if (auth instanceof NextResponse) return auth;
 
-  const uid = req.headers.get("x-user-id") ?? req.headers.get("x-cs-user-id");
-  if (!uid) return NextResponse.json({ error: "x-user-id required" }, { status: 400 });
-
   let body: Record<string, unknown>;
   try {
     const __parsed = await readJsonBody(req);
@@ -93,7 +92,7 @@ export async function POST(req: NextRequest) {
   if (!issue_type) return NextResponse.json({ error: "issue_type required" }, { status: 400 });
 
   const rec = await dal.writingAssistantAudit.log({
-    user_id: uid,
+    user_id: auth.userId,
     action: action as "accepted" | "ignored",
     issue_type,
     original_text: typeof body.original_text === "string" ? body.original_text.slice(0, 200) : "",

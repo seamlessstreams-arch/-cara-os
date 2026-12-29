@@ -28,6 +28,7 @@ import {
   type RegulationProfile,
   type AdultRegulationReflection,
 } from "@/lib/emotional-safety/regulation-profile-engine";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,7 @@ const PROFILE_FIELDS = [
 
 export async function GET(req: NextRequest) {
   try {
+    await knowPeople();
     const childId = new URL(req.url).searchParams.get("child_id");
     const identity = await getRequestIdentity(req);
     if (identity instanceof NextResponse) return identity;
@@ -126,6 +128,7 @@ export async function PUT(req: NextRequest) {
         updated_at: now,
         updated_by: identity.userId,
       });
+      await dal.regulationProfiles.save(existing);
       return NextResponse.json({ data: existing });
     }
 

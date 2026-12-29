@@ -15,10 +15,12 @@ import { tenantHomeId } from "@/lib/supabase/tenant";
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { z } from "zod";
-import { getStore, db } from "@/lib/db/store";
+import { getStore } from "@/lib/db/store";
 import { dal } from "@/lib/db";
 import type { KeyWorkingSession } from "@/types/extended";
-import { createTaskRecord } from "@/lib/supabase/care-records";
+import { writeTask } from "@/lib/recording/write";
+import { logRecordingFailure, recordingFailureReason } from "@/lib/supabase/recording";
+import { generateId } from "@/lib/utils";
 import type { CalendarEvent, CalendarAttendee, CalendarSource } from "./calendar-types";
 import {
   buildCalendarFeed,
@@ -26,7 +28,6 @@ import {
   notifiableStaffIds,
   type CalendarProjectionInput,
 } from "./calendar-engine";
-import { persistCalendarEvent } from "@/lib/supabase/calendar-persist";
 
 import { expandOccurrences } from "@/lib/calendar/recurrence";
 import { circleDefinition } from "@/lib/relational-rhythm/rhythm-engine";
@@ -278,9 +279,11 @@ export const UpdateEventSchema = z.object({
 
 // ── Notifications (existing system) ────────────────────────────────────────────
 
+/** The number of people told. The meeting is stored by now, so an alert that
+ *  can't be is logged and doesn't undo it. */
 async function notifyStaff(event: CalendarEvent, title: string, body: string): Promise<number> {
-  const ids = notifiableStaffIds(event);
-  for (const recipientId of ids) {
+  let told = 0;
+  for (const recipientId of notifiableStaffIds(event)) {
     // Through the dal: on a live tenant these must land in the notifications
     // TABLE, not the in-memory store (which is emptied at start-up and lost on
     // every deploy). home_id likewise comes from the event, not a constant.
@@ -296,33 +299,19 @@ async function notifyStaff(event: CalendarEvent, title: string, body: string): P
       read_at: null,
       entity_type: "calendar_event",
       entity_id: event.id,
-    } as Parameters<typeof dal.notifications.create>[0]);
+    } as Parameters<typeof dal.notifications.create>[0])
+      .then(() => { told += 1; })
+      .catch((err) => logRecordingFailure(`calendar alert for ${event.id}`, err));
   }
-  return ids.length;
+  return told;
 }
 
 // ── Write path ─────────────────────────────────────────────────────────────────
 
-export function createCalendarEvent(input: CreateEventInput): CalendarEvent {
-  // Capture-once: linked tasks are REAL tasks in store.tasks, not copies.
-  const linkedTaskIds: string[] = [];
-  for (const t of input.tasks) {
-    const task = createTaskRecord({
-      title: t.title,
-      description: `Linked to meeting: ${input.title}`,
-      category: "admin",
-      priority: "medium",
-      status: "not_started",
-      due_date: t.due_date ?? input.start.slice(0, 10),
-      assigned_to: input.organiser_id,
-      linked_child_id: input.child_id ?? null,
-      home_id: HOME_ID,
-      created_by: input.organiser_id,
-      updated_by: input.organiser_id,
-    });
-    if (task?.id) linkedTaskIds.push(task.id);
-  }
-
+/** The event is stored first. Whatever goes with it that can't be is named in
+ *  `not_updated`: the meeting itself is in the calendar. */
+export async function createCalendarEvent(input: CreateEventInput): Promise<{ event: CalendarEvent; not_updated: string[] }> {
+  const now = new Date().toISOString();
   const attendees: CalendarAttendee[] = input.attendees.map((a, i) => ({
     id: `att_${i + 1}`,
     kind: a.kind,
@@ -332,7 +321,9 @@ export function createCalendarEvent(input: CreateEventInput): CalendarEvent {
     response: "pending",
   }));
 
-  const event = db.calendarEvents.create({
+  let event = await dal.calendarEvents.create({
+    id: generateId("cal"),
+    home_id: HOME_ID,
     title: input.title,
     description: input.description ?? "",
     event_type: input.event_type,
@@ -343,8 +334,10 @@ export function createCalendarEvent(input: CreateEventInput): CalendarEvent {
     child_id: input.child_id ?? null,
     organiser_id: input.organiser_id,
     attendees,
-    linked_task_ids: linkedTaskIds,
+    linked_task_ids: [],
     reminder_minutes_before: input.reminder_minutes_before ?? null,
+    reminder_sent: false,
+    invite_sent: false,
     recurrence: input.recurrence
       ? {
           freq: input.recurrence.freq,
@@ -353,18 +346,52 @@ export function createCalendarEvent(input: CreateEventInput): CalendarEvent {
           count: input.recurrence.count,
         }
       : null,
+    last_reminded_occurrence: null,
+    status: "scheduled",
+    created_by: input.organiser_id,
+    created_at: now,
+    updated_at: now,
   });
 
-  void persistCalendarEvent(event);
-  void notifyStaff(event, "Added to a meeting", `${event.title} — ${event.start.replace("T", " ").slice(0, 16)}`);
-  return event;
+  // Capture-once: linked tasks are REAL tasks, not copies.
+  const not_updated: string[] = [];
+  const linkedTaskIds: string[] = [];
+  for (const t of input.tasks) {
+    try {
+      const task = await writeTask({
+        title: t.title,
+        description: `Linked to meeting: ${input.title}`,
+        category: "admin",
+        priority: "medium",
+        dueDate: t.due_date ?? input.start.slice(0, 10),
+        assignedTo: input.organiser_id,
+        linkedChildId: input.child_id ?? null,
+        createdBy: input.organiser_id,
+        autoGenerated: false,
+      });
+      linkedTaskIds.push(task.id);
+    } catch (err) {
+      logRecordingFailure(`task for calendar event ${event.id}`, err);
+      not_updated.push(`Task "${t.title}": ${recordingFailureReason(err)}`);
+    }
+  }
+  if (linkedTaskIds.length > 0) {
+    try {
+      event = (await dal.calendarEvents.update(event.id, { linked_task_ids: linkedTaskIds })) ?? event;
+    } catch (err) {
+      logRecordingFailure(`linking tasks to calendar event ${event.id}`, err);
+      not_updated.push(`The link from the meeting to its tasks: ${recordingFailureReason(err)}`);
+    }
+  }
+
+  await notifyStaff(event, "Added to a meeting", `${event.title} — ${event.start.replace("T", " ").slice(0, 16)}`);
+  return { event, not_updated };
 }
 
 // ★ Live-safe: read + write through the dual-mode dal (Supabase on a live
 // tenant, store in demo). These used db.calendarEvents.findById, which is empty
 // on live, so every reschedule / cancel / RSVP / invite 404'd. dal.update
-// persists to Supabase on live, so the separate persistCalendarEvent call is no
-// longer needed here.
+// persists to Supabase on live.
 export async function updateCalendarEvent(id: string, patch: z.infer<typeof UpdateEventSchema>): Promise<CalendarEvent | null> {
   const before = await dal.calendarEvents.findById(id);
   if (!before) return null;
@@ -372,10 +399,10 @@ export async function updateCalendarEvent(id: string, patch: z.infer<typeof Upda
   if (!updated) return null;
   // Reschedule/cancel are worth telling attendees about.
   if (patch.start && patch.start !== before.start) {
-    void notifyStaff(updated, "Meeting rescheduled", `${updated.title} → ${updated.start.replace("T", " ").slice(0, 16)}`);
+    await notifyStaff(updated, "Meeting rescheduled", `${updated.title} → ${updated.start.replace("T", " ").slice(0, 16)}`);
   }
   if (patch.status === "cancelled" && before.status !== "cancelled") {
-    void notifyStaff(updated, "Meeting cancelled", updated.title);
+    await notifyStaff(updated, "Meeting cancelled", updated.title);
   }
   return updated;
 }
@@ -398,10 +425,7 @@ export async function markInviteSent(id: string): Promise<{ event: CalendarEvent
   if (!event) return null;
   const updated = await dal.calendarEvents.update(id, { invite_sent: true });
   if (!updated) return null;
-  // The recipient count is the same list notifyStaff walks; take it here so
-  // this stays synchronous while the writes go out best-effort.
-  const notified = notifiableStaffIds(updated).length;
-  void notifyStaff(updated, "Meeting invite", `Invite sent for: ${updated.title}`);
+  const notified = await notifyStaff(updated, "Meeting invite", `Invite sent for: ${updated.title}`);
   return { event: updated, notified };
 }
 

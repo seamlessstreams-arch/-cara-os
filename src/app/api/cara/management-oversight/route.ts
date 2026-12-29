@@ -14,9 +14,14 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { safeList } from "@/lib/api/safe-list";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { rejectFutureDates } from "@/lib/http/retrospective-dates";
-import { storageFailure } from "@/lib/http/storage-error";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
+import { loading, saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { textOf } from "@/lib/recording/read-input";
+import type { RawClient } from "@/lib/supabase/loose-client";
+import { tenantHomeId } from "@/lib/supabase/tenant";
+import { generateId } from "@/lib/utils";
 import {
   analyseRecord,
   type OversightInput,
@@ -24,17 +29,17 @@ import {
   type RecordType,
   ENGINE_VERSION,
 } from "@/lib/cara/managementOversightEngine";
+import { decideDraft, draftDatabase, logDraftEvent, notKept, run, type DraftKind, type DraftRow } from "@/lib/cara/draft-review";
 import { getChildTwin } from "@/lib/cpie/get-child-twin";
 import { dal } from "@/lib/db/dal";
 import { readJsonBody } from "@/lib/http/read-json";
 
-// Tables in this module are not yet in the generated Database type, so we use
-// a loosely-typed client wrapper. The schema is enforced by migration 010 +
-// SQL constraints rather than by the TypeScript types.
-import type { SB as LooseSupabase } from "@/lib/supabase/loose-client";
-function loose(client: ReturnType<typeof createServerClient>): LooseSupabase {
-  return client as unknown as LooseSupabase;
-}
+const REVIEW: DraftKind = {
+  table: "oversight_reviews",
+  history: "oversight_audit_log",
+  key: "review_id",
+  wording: { editedOversight: "oversight_draft", editedSummary: "ofsted_summary" },
+};
 
 const VALID_RECORD_TYPES: RecordType[] = [
   "daily_log",
@@ -53,23 +58,14 @@ const VALID_RECORD_TYPES: RecordType[] = [
   "family_time",
 ];
 
-const VALID_DECISIONS = ["approve", "edit", "reject", "request_rewrite"] as const;
-type Decision = (typeof VALID_DECISIONS)[number];
-
-// Read a dal collection defensively: on a live tenant a transient query failure
-// must degrade to an empty section, never 500 the whole dashboard.
-
 // ─── POST: analyse a record ──────────────────────────────────────────────────
 
-export async function POST(req: NextRequest) {
-  let body: Record<string, unknown>;
-  try {
-    const __parsed2 = await readJsonBody(req);
-    if (!__parsed2.ok) return __parsed2.response;
-    body = __parsed2.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
+export const POST = saving("This review", async (req: NextRequest) => {
+  const actor = await requirePermissionAsync(req, PERMISSIONS.ADD_OVERSIGHT);
+  if (actor instanceof NextResponse) return actor;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
   const __fd = rejectFutureDates(body, ["recordDate"]);
   if (__fd) return __fd;
@@ -87,11 +83,7 @@ export async function POST(req: NextRequest) {
     knownChildContext,
     enableLlm,
     persist = true,
-    actorUserId,
-  } = body as Partial<OversightInput> & {
-    persist?: boolean;
-    actorUserId?: string;
-  };
+  } = body as Partial<OversightInput> & { persist?: boolean };
 
   if (!recordId || typeof recordId !== "string") {
     return NextResponse.json({ error: "recordId is required" }, { status: 400 });
@@ -158,279 +150,114 @@ export async function POST(req: NextRequest) {
     review = await analyseRecord(input);
   } catch (_err) {
     return NextResponse.json(
-      { error: "Engine error" },
+      { error: "Cara couldn't review this record. Please try again." },
       { status: 500 },
     );
   }
 
-  if (!persist || !isSupabaseEnabled()) {
-    return NextResponse.json({
-      data: { review, persisted: false, caraLabel: review.caraLabel },
-    });
-  }
+  const db = persist ? draftDatabase() : null;
+  if (!db) return NextResponse.json({ data: { review, persisted: false, caraLabel: review.caraLabel } });
 
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({
-      data: { review, persisted: false, caraLabel: review.caraLabel },
-    });
-  }
-  const supabase = loose(supabaseRaw);
-
-  const reviewId = `mor_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-  const { error: insertError } = await supabase
-    .from("oversight_reviews")
-    .insert({
-      id: reviewId,
-      record_id: review.recordId,
-      record_type: review.recordType,
-      child_id: input.childId ?? null,
-      home_id: input.homeId ?? null,
-      status: "draft",
-      oversight_draft: review.oversightDraft,
-      ofsted_summary: review.ofstedSummary,
-      quality_score: review.qualityScore,
-      risk_level: review.riskLevel,
-      practice_judgement: review.practiceJudgement,
-      child_voice_visible: review.childVoiceVisible,
-      plan_links_visible: review.planLinksVisible,
-      plan_links: review.planLinks,
-      requires_manager_escalation: review.requiresManagerEscalation,
-      escalation_reason: review.escalationReason ?? null,
-      missing_evidence: review.missingEvidence,
-      strengths: review.strengths,
-      regulatory_links: review.regulatoryLinks,
-      cara_confidence: review.caraConfidence,
-      llm_used: review.llmUsed,
-      engine_version: review.engineVersion,
-      generated_at: review.generatedAt,
-    });
-
-  if (insertError) {
-    return NextResponse.json(
-      { error: "Persistence error", detail: insertError.message, review },
-      { status: 500 },
-    );
-  }
+  const reviewId = generateId("mor");
+  await run(db.from("oversight_reviews").insert({
+    id: reviewId,
+    record_id: review.recordId,
+    record_type: review.recordType,
+    child_id: input.childId ?? null,
+    home_id: tenantHomeId(),
+    status: "draft",
+    oversight_draft: review.oversightDraft,
+    ofsted_summary: review.ofstedSummary,
+    quality_score: review.qualityScore,
+    risk_level: review.riskLevel,
+    practice_judgement: review.practiceJudgement,
+    child_voice_visible: review.childVoiceVisible,
+    plan_links_visible: review.planLinksVisible,
+    plan_links: review.planLinks,
+    requires_manager_escalation: review.requiresManagerEscalation,
+    escalation_reason: review.escalationReason ?? null,
+    missing_evidence: review.missingEvidence,
+    strengths: review.strengths,
+    regulatory_links: review.regulatoryLinks,
+    aria_confidence: review.caraConfidence, // the column has kept Cara's old name
+    llm_used: review.llmUsed,
+    engine_version: review.engineVersion,
+    generated_at: review.generatedAt,
+  }));
 
   // Persist suggested actions (manager can later promote them to real tasks).
   if (review.suggestedActions.length > 0) {
-    const { error: actionError } = await supabase
-      .from("oversight_actions")
-      .insert(
-        review.suggestedActions.map((a, idx) => ({
-          id: `moa_${reviewId}_${idx}`,
-          review_id: reviewId,
-          title: a.title,
-          description: a.description,
-          priority: a.priority,
-          due_days: a.dueDays,
-          assigned_role: a.assignedRole,
-          approved: false,
-        })),
-      );
-    if (actionError) {
-      console.warn("[management-oversight] action persist warning:", actionError.message);
-    }
+    await run(db.from("oversight_actions").insert(
+      review.suggestedActions.map((a, idx) => ({
+        id: `moa_${reviewId}_${idx}`,
+        review_id: reviewId,
+        title: a.title,
+        description: a.description,
+        priority: a.priority,
+        due_days: a.dueDays,
+        assigned_role: a.assignedRole,
+        approved: false,
+      })),
+    ));
   }
 
-  // Audit log: record creation event.
-  await supabase.from("oversight_audit_log").insert({
-    id: `aud_${reviewId}_create`,
-    review_id: reviewId,
-    actor_user_id: actorUserId ?? null,
-    actor_role: "system",
-    event_type: "draft_generated",
-    event_detail: {
-      engineVersion: ENGINE_VERSION,
-      llmUsed: review.llmUsed,
-      qualityScore: review.qualityScore,
-      riskLevel: review.riskLevel,
-    },
+  await logDraftEvent(db, REVIEW, reviewId, actor, "draft_generated", {
+    engineVersion: ENGINE_VERSION,
+    llmUsed: review.llmUsed,
+    qualityScore: review.qualityScore,
+    riskLevel: review.riskLevel,
   });
 
-  return NextResponse.json({
-    data: {
-      reviewId,
-      review,
-      persisted: true,
-      caraLabel: review.caraLabel,
-    },
-  });
-}
+  return NextResponse.json({ data: { reviewId, review, persisted: true, caraLabel: review.caraLabel } });
+});
 
 // ─── GET: fetch reviews ──────────────────────────────────────────────────────
 
-export async function GET(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = loose(supabaseRaw);
-
-  const { searchParams } = new URL(req.url);
-  const id = searchParams.get("id");
-  const recordId = searchParams.get("recordId");
-
-  if (id) {
-    const { data, error } = await supabase
-      .from("oversight_reviews")
-      .select("*, oversight_actions(*)")
-      .eq("id", id)
-      .single();
-    if (error) { console.error("[api] not-found:", error); return NextResponse.json({ error: "Not found." }, { status: 404 }); }
-    return NextResponse.json({ data });
-  }
-
-  if (recordId) {
-    const { data, error } = await supabase
-      .from("oversight_reviews")
-      .select("*, oversight_actions(*)")
-      .eq("record_id", recordId)
-      .order("generated_at", { ascending: false });
-    if (error) return storageFailure("Management oversight", error);
-    return NextResponse.json({ data });
-  }
-
-  return NextResponse.json({ error: "Provide ?id or ?recordId" }, { status: 400 });
+/** Reviews with the actions Cara suggested and everything done to them, oldest first. */
+async function withHistory(db: RawClient, reviews: DraftRow[]) {
+  const ids = reviews.map((review) => review.id);
+  if (ids.length === 0) return [];
+  const [actions, history] = await Promise.all([
+    run(db.from("oversight_actions").select("*").in("review_id", ids).order("id")),
+    run(db.from("oversight_audit_log").select("*").in("review_id", ids).order("created_at")),
+  ]);
+  return reviews.map((review) => ({
+    ...review,
+    oversight_actions: actions.filter((row) => row.review_id === review.id),
+    oversight_audit_log: history.filter((row) => row.review_id === review.id),
+  }));
 }
+
+export const GET = loading("This oversight review", async (req: NextRequest) => {
+  const actor = await requirePermissionAsync(req, PERMISSIONS.ADD_OVERSIGHT);
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("Oversight reviews");
+
+  const id = req.nextUrl.searchParams.get("id");
+  const recordId = req.nextUrl.searchParams.get("recordId");
+  if (id) {
+    const [review] = await withHistory(db, await run(db.from("oversight_reviews").select("*").eq("id", id)));
+    return review ? NextResponse.json({ data: review }) : NextResponse.json({ error: "Not found." }, { status: 404 });
+  }
+  if (recordId) {
+    const found = await run(
+      db.from("oversight_reviews").select("*").eq("record_id", recordId).order("generated_at", { ascending: false }),
+    );
+    return NextResponse.json({ data: await withHistory(db, found) });
+  }
+  return NextResponse.json({ error: "Provide ?id or ?recordId" }, { status: 400 });
+});
 
 // ─── PATCH: manager decision (approve / edit / reject / request_rewrite) ─────
 
-export async function PATCH(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = loose(supabaseRaw);
-
-  let body: Record<string, unknown>;
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
-  const {
-    reviewId,
-    decision,
-    editedOversight,
-    editedSummary,
-    rejectionReason,
-    rewriteInstructions,
-    actorUserId,
-    actorRole,
-  } = body as {
-    reviewId?: string;
-    decision?: Decision;
-    editedOversight?: string;
-    editedSummary?: string;
-    rejectionReason?: string;
-    rewriteInstructions?: string;
-    actorUserId?: string;
-    actorRole?: string;
-  };
-
-  if (!reviewId) {
-    return NextResponse.json({ error: "reviewId is required" }, { status: 400 });
-  }
-  if (!decision || !VALID_DECISIONS.includes(decision)) {
-    return NextResponse.json(
-      { error: `decision must be one of: ${VALID_DECISIONS.join(", ")}` },
-      { status: 400 },
-    );
-  }
-  if (!actorUserId) {
-    return NextResponse.json(
-      { error: "actorUserId is required — every decision must be auditable" },
-      { status: 400 },
-    );
-  }
-
-  const now = new Date().toISOString();
-  const updates: Record<string, unknown> = { updated_at: now };
-  let eventType = "decision";
-  const eventDetail: Record<string, unknown> = { decision };
-
-  switch (decision) {
-    case "approve":
-      updates.status = "approved";
-      updates.approved_at = now;
-      updates.approved_by = actorUserId;
-      if (editedOversight) {
-        updates.oversight_draft = editedOversight;
-        eventDetail.editedOnApproval = true;
-      }
-      if (editedSummary) updates.ofsted_summary = editedSummary;
-      eventType = "approved";
-      break;
-
-    case "edit":
-      if (!editedOversight && !editedSummary) {
-        return NextResponse.json(
-          { error: "Provide editedOversight or editedSummary" },
-          { status: 400 },
-        );
-      }
-      updates.status = "draft";
-      if (editedOversight) updates.oversight_draft = editedOversight;
-      if (editedSummary) updates.ofsted_summary = editedSummary;
-      eventType = "edited";
-      eventDetail.editedFields = [
-        ...(editedOversight ? ["oversight_draft"] : []),
-        ...(editedSummary ? ["ofsted_summary"] : []),
-      ];
-      break;
-
-    case "reject":
-      if (!rejectionReason) {
-        return NextResponse.json({ error: "rejectionReason is required" }, { status: 400 });
-      }
-      updates.status = "rejected";
-      updates.rejection_reason = rejectionReason;
-      updates.rejected_at = now;
-      updates.rejected_by = actorUserId;
-      eventType = "rejected";
-      eventDetail.rejectionReason = rejectionReason;
-      break;
-
-    case "request_rewrite":
-      if (!rewriteInstructions) {
-        return NextResponse.json({ error: "rewriteInstructions is required" }, { status: 400 });
-      }
-      updates.status = "rewrite_requested";
-      updates.rewrite_instructions = rewriteInstructions;
-      eventType = "rewrite_requested";
-      eventDetail.rewriteInstructions = rewriteInstructions;
-      break;
-  }
-
-  const { data: updated, error: updateError } = await supabase
-    .from("oversight_reviews")
-    .update(updates)
-    .eq("id", reviewId)
-    .select()
-    .single();
-
-  if (updateError) return storageFailure("Management oversight", updateError);
-
-  await supabase.from("oversight_audit_log").insert({
-    id: `aud_${reviewId}_${eventType}_${Date.now()}`,
-    review_id: reviewId,
-    actor_user_id: actorUserId,
-    actor_role: actorRole ?? null,
-    event_type: eventType,
-    event_detail: eventDetail,
-  });
-
-  return NextResponse.json({ data: { review: updated, decision } });
-}
+export const PATCH = saving("This decision", async (req: NextRequest) => {
+  const actor = await requirePermissionAsync(req, PERMISSIONS.ADD_OVERSIGHT);
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("Oversight reviews");
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
+  return decideDraft(db, REVIEW, textOf(body.reviewId), actor, body);
+});

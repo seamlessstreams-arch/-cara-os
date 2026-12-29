@@ -1,24 +1,25 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 
 export async function GET(req: NextRequest) {
-  const homeId = req.nextUrl.searchParams.get("home_id") ?? tenantHomeId();
+  const homeId = homeFor(req.nextUrl.searchParams.get("home_id"));
   const projectId = req.nextUrl.searchParams.get("project_id");
   const resources = projectId
-    ? intelligenceDb.generatedResources.findByProject(projectId)
-    : intelligenceDb.generatedResources.findAll(homeId);
+    ? await intelligenceDal.generatedResources.findByProject(projectId)
+    : await intelligenceDal.generatedResources.findAll(homeId);
   return NextResponse.json({
     data: resources,
     meta: { total: resources.length, approved: resources.filter((r) => r.status === "approved" || r.status === "published").length },
   });
 }
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
+export const POST = saving("This resource", async (req: NextRequest) => {
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
   // Practice record: the author is the authenticated caller. An unresolved
@@ -27,8 +28,8 @@ export async function POST(req: NextRequest) {
   const recordedBy = __identity instanceof NextResponse ? "" : __identity.userId;
   const __missing = requireFields(body, ["title"]);
   if (__missing) return __missing;
-  const record = intelligenceDb.generatedResources.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.generatedResources.create({
+    home_id: homeFor(body.home_id),
     resource_type: body.resource_type ?? "guidance_note",
     title: body.title ?? "New Resource",
     content: body.content ?? {},
@@ -39,4 +40,4 @@ export async function POST(req: NextRequest) {
     created_by: recordedBy,
   });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

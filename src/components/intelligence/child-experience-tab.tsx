@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
+import { askCaraForScores, childSnapshotFrom, NOTHING_TO_GO_ON } from "@/lib/intelligence/cara-scores";
 
 type ListResponse<T> = { data: T[]; meta: Record<string, unknown> };
 type SingleResponse<T> = { data: T };
@@ -308,6 +309,7 @@ function ExperienceScoresPanel({ childId }: { childId: string }) {
       const interventions = interventionsData?.data ?? [];
       const voices       = voiceData?.data ?? [];
       const practices    = practiceData?.data ?? [];
+      if (alerts.length + interventions.length + voices.length + practices.length === 0) throw new Error(NOTHING_TO_GO_ON);
 
       const lines: string[] = [
         `## Child Intelligence Context`,
@@ -362,31 +364,11 @@ function ExperienceScoresPanel({ childId }: { childId: string }) {
         lines.push("");
       }
 
-      const childContext = lines.join("\n");
-
-      // Call Cara in compute_experience_snapshot mode (non-streaming JSON mode)
-      const res = await fetch("/api/v1/cara", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "compute_experience_snapshot",
-          stream: false,
-          source_content: childContext,
-          prompt: `Analyse all available intelligence data for child ${childId} and compute their current experience scores.`,
-        }),
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err?.error ?? `Cara returned ${res.status}`);
-      }
-
-      const json = await res.json();
-      const parsed = json?.data?.parsed;
-
-      if (!parsed || typeof parsed !== "object") {
-        throw new Error("Cara did not return a valid JSON snapshot");
-      }
+      const scored = childSnapshotFrom(await askCaraForScores(
+        "compute_experience_snapshot",
+        lines.join("\n"),
+        `Analyse all available intelligence data for child ${childId} and compute their current experience scores.`,
+      ));
 
       // Build period dates: last 30 days
       const now        = new Date();
@@ -394,25 +376,11 @@ function ExperienceScoresPanel({ childId }: { childId: string }) {
       const periodStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
       await createSnapshot.mutateAsync({
-        child_id:              childId,
-        period_start:          periodStart,
-        period_end:            periodEnd,
-        safety_score:          Number(parsed.safety_score        ?? 50),
-        belonging_score:       Number(parsed.belonging_score     ?? 50),
-        regulation_score:      Number(parsed.regulation_score    ?? 50),
-        engagement_score:      Number(parsed.engagement_score    ?? 50),
-        relationships_score:   Number(parsed.relationships_score ?? 50),
-        participation_score:   Number(parsed.participation_score ?? 50),
-        health_score:          Number(parsed.health_score        ?? 50),
-        education_score:       Number(parsed.education_score     ?? 50),
-        stability_score:       Number(parsed.stability_score     ?? 50),
-        achievement_score:     Number(parsed.achievement_score   ?? 50),
-        overall_score:         Number(parsed.overall_score       ?? 50),
-        narrative:             parsed.narrative ?? "Cara analysis complete.",
-        trend:                 parsed.trend ?? "stable",
-        strengths:             Array.isArray(parsed.strengths) ? parsed.strengths : [],
-        concerns:              Array.isArray(parsed.concerns)  ? parsed.concerns  : [],
-        computed_by:           "cara",
+        child_id:     childId,
+        period_start: periodStart,
+        period_end:   periodEnd,
+        score_delta:  snapshot ? scored.overall_score - snapshot.overall_score : null,
+        ...scored,
       });
 
       setComputeState("success");
@@ -481,7 +449,7 @@ function ExperienceScoresPanel({ childId }: { childId: string }) {
           </div>
         </div>
 
-        {computeState === "error" && computeError && (
+        {computeError && (
           <p className="text-[10px] text-red-600 mt-1">{computeError}</p>
         )}
       </CardHeader>
@@ -501,7 +469,21 @@ function ExperienceScoresPanel({ childId }: { childId: string }) {
           <>
             <div className="grid grid-cols-2 gap-3">
               {SCORE_INDICATORS.map(({ key, label, icon: Icon }) => {
-                const score = snapshot[key] as number;
+                const score = snapshot[key] as number | null;
+                if (score === null) {
+                  return (
+                    <div key={key} className="rounded-xl bg-[var(--cs-surface)] p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--cs-text-muted)]" />
+                          <span className="text-[11px] font-semibold text-[var(--cs-text-secondary)]">{label}</span>
+                        </div>
+                        <span className="text-sm font-bold text-[var(--cs-text-muted)]">—</span>
+                      </div>
+                      <div className="text-[10px] text-[var(--cs-text-muted)]">Not enough recorded</div>
+                    </div>
+                  );
+                }
                 return (
                   <div key={key} className={cn("rounded-xl p-3 space-y-2", scoreBg(score))}>
                     <div className="flex items-center justify-between gap-1">

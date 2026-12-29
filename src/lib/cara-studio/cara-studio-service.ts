@@ -12,16 +12,13 @@
 
 import "server-only";
 import type { z } from "zod";
+import { NextResponse, type NextRequest } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { db } from "@/lib/db/store";
 import { dal } from "@/lib/db/dal";
 import { isSupabaseEnabled } from "@/lib/supabase/server";
-import { getCaraLearningProfileByChild } from "@/lib/supabase/cara-persist";
 import { generateId, todayStr } from "@/lib/utils";
-import {
-  persistCaraStudioOutput,
-  persistCaraAiRun,
-  persistCaraGuardrailEvent,
-} from "@/lib/supabase/cara-persist";
+import { persistCaraAiRun, persistCaraGuardrailEvent } from "@/lib/supabase/cara-persist";
 import { getCaraAIProvider } from "./ai-provider";
 import { decideEnrichment, enrichmentPrompt } from "./cara-enrichment";
 import { buildChildContext, type CaraChildContext } from "./cara-context-builder";
@@ -36,11 +33,17 @@ export interface CaraActor {
   role: string;
 }
 
-export function actorFromHeaders(headers: Headers): CaraActor {
-  return {
-    userId: headers.get("x-user-id") ?? "",
-    role: headers.get("x-user-role") ?? "residential_support_worker",
-  };
+/** Who is asking. On a live home that is whoever is signed in, whatever the page
+ *  says; the demo has no sign-in, so there it is who the page says. */
+export async function studioActor(req: NextRequest): Promise<CaraActor | NextResponse> {
+  if (!isSupabaseEnabled()) {
+    return {
+      userId: req.headers.get("x-user-id") ?? "",
+      role: req.headers.get("x-user-role") ?? "residential_support_worker",
+    };
+  }
+  const who = await getRequestIdentity(req);
+  return who instanceof NextResponse ? who : { userId: who.userId, role: who.role };
 }
 
 const APPROVER_ROLES = new Set(["registered_manager", "responsible_individual", "deputy_manager"]);
@@ -64,10 +67,8 @@ export async function loadContext(childId: string | null, theme: string): Promis
     .map((i) => ({ date: i.date, type: String(i.type), severity: String(i.severity), description: i.description }));
   // Learning profile — the richest grounding input (learning style → activity,
   // SEND/sensory → adaptations, triggers → caution + manager review, calming
-  // strategies → breaks, trusted adults → named). Live reads cara_child_learning_profiles.
-  const profile = childId
-    ? (isSupabaseEnabled() ? await getCaraLearningProfileByChild(childId) : db.caraLearningProfiles.findByChild(childId) ?? null)
-    : null;
+  // strategies → breaks, trusted adults → named).
+  const profile = childId ? await dal.caraLearningProfiles.findByChild(childId) ?? null : null;
   // Key-work themes via the dual-mode dal projection (cs_key_work_sessions on
   // live), most recent first — each session can carry several topics.
   const keyworkSessions = childId ? await dal.keyWorkingSessions.findByChild(childId) : [];
@@ -82,12 +83,7 @@ export async function loadContext(childId: string | null, theme: string): Promis
     profile,
     recentIncidents: incidents,
     keyworkThemes: [...new Set(keywork)] as string[],
-    // Approved library resources stay best-effort from the store (empty on a
-    // live tenant => no library match, never a crash). This only sets the
-    // "used an approved resource" flag and a couple of matched references, so
-    // it is the lowest-value grounding input; a cara_resource_library reader
-    // can promote it later without touching this shape.
-    approvedResources: db.caraLibraryResources.findApproved(),
+    approvedResources: await dal.caraLibraryResources.findApproved(),
     theme,
     today: todayStr(),
   });
@@ -176,8 +172,7 @@ export async function persistCaraOutput<T>(params: PersistParams<T>): Promise<Pe
     created_at: now,
     updated_at: now,
   };
-  db.caraStudioOutputs.create(saved as CaraSavedOutput);
-  void persistCaraStudioOutput(saved as CaraSavedOutput); // durable when Supabase is on
+  await dal.caraStudioOutputs.create(saved as CaraSavedOutput);
 
   // 4. Audit: the AI run, always.
   const run = db.caraAiRuns.create({
@@ -194,7 +189,7 @@ export async function persistCaraOutput<T>(params: PersistParams<T>): Promise<Pe
     human_review_required: reviewRequired,
     created_at: now,
   });
-  void persistCaraAiRun(run);
+  await persistCaraAiRun(run);
 
   // 5. Audit: each guardrail flag as an event.
   for (const f of guardrails.flags) {
@@ -209,7 +204,7 @@ export async function persistCaraOutput<T>(params: PersistParams<T>): Promise<Pe
       action_taken: blocked ? "blocked_pending_review" : "flagged_for_review",
       created_at: now,
     });
-    void persistCaraGuardrailEvent(event);
+    await persistCaraGuardrailEvent(event);
   }
 
   return { saved, guardrails, blocked };

@@ -9,8 +9,8 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { dal } from "@/lib/db";
-import type { CandidateReference } from "@/types/recruitment";
-import { createRecruitmentAuditRecord, updateCandidateReferenceRecord } from "@/lib/supabase/recruitment-persist";
+import { logRecordingFailure } from "@/lib/supabase/recording";
+import { createRecruitmentAuditRecord } from "@/lib/supabase/recruitment-persist";
 import {
   validateToken,
   applySubmission,
@@ -29,7 +29,7 @@ const REJECTION_MESSAGES: Record<string, string> = {
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
   const now = new Date().toISOString();
-  const result = validateToken((await dal.candidateReferences.findAll()) as CandidateReference[], token, now);
+  const result = validateToken(await dal.candidateReferences.findAll(), token, now);
   if (!result.ok) {
     return NextResponse.json({ error: REJECTION_MESSAGES[result.reason], reason: result.reason }, { status: result.reason === "invalid" ? 404 : 410 });
   }
@@ -50,7 +50,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ token: str
 export async function POST(req: NextRequest, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
   const now = new Date().toISOString();
-  const result = validateToken((await dal.candidateReferences.findAll()) as CandidateReference[], token, now);
+  const result = validateToken(await dal.candidateReferences.findAll(), token, now);
   if (!result.ok) {
     return NextResponse.json({ error: REJECTION_MESSAGES[result.reason], reason: result.reason }, { status: result.reason === "invalid" ? 404 : 410 });
   }
@@ -72,8 +72,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
     return NextResponse.json({ error: outcome.errors.join(" "), errors: outcome.errors }, { status: 422 });
   }
 
-  updateCandidateReferenceRecord(result.reference.id, outcome.update);
-  createRecruitmentAuditRecord({
+  try {
+    await dal.candidateReferences.update(result.reference.id, outcome.update);
+  } catch (err) {
+    logRecordingFailure("reference from a referee not saved", err);
+    return NextResponse.json({ error: "Sorry, your reference could not be saved. Please keep a copy of your answers and try again in a few minutes." }, { status: 503 });
+  }
+  await createRecruitmentAuditRecord({
     candidate_id: result.reference.candidate_id,
     actor_id: "referee_via_secure_link",
     event_type: "reference_received",

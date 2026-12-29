@@ -13,19 +13,19 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
 import { loadRoutingHealthAsync, retryJobAsync } from "@/lib/care-events/routing-health";
-import { retryFailedRoutes, persistProcessorState } from "@/lib/care-events/processor";
+import { retryCareEventRouting } from "@/lib/care-events/route-care-event";
+import { canRetryRouting } from "@/lib/care-events/routing-engine";
+import { saveFailure } from "@/lib/http/storage-error";
 import { careEventsDb } from "@/lib/db";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   const guard = await requireCaraStudioPermission(req, {}, {
     permission: "cara.view_audit_logs",
     homeId,
@@ -69,15 +69,16 @@ export async function POST(req: NextRequest) {
     });
     if (!guard.ok) return guard.response;
 
-    let result: ReturnType<typeof retryFailedRoutes>;
+    const routes = await careEventsDb.careEventRoutes.findByCareEvent(careEventId);
+    if (!canRetryRouting(ev, routes)) {
+      return NextResponse.json({ error: "There is nothing left to retry on this entry." }, { status: 422 });
+    }
+
+    let result: Awaited<ReturnType<typeof retryCareEventRouting>>;
     try {
-      result = retryFailedRoutes(careEventId);
-      await persistProcessorState(careEventId);
-    } catch (_e) {
-      return NextResponse.json(
-        { error: "Retry failed" },
-        { status: 500 },
-      );
+      result = await retryCareEventRouting(ev, guard.actor.userId);
+    } catch (err) {
+      return saveFailure("This retry", err);
     }
 
     await appendCaraAudit({

@@ -15,7 +15,9 @@ import {
 import { PageShell }    from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
-import { cn, todayStr }           from "@/lib/utils";
+import { cn, londonTimeStr, todayStr } from "@/lib/utils";
+import { currentUserId } from "@/lib/auth/current-user";
+import type { NewRecord } from "@/types/new-record";
 import { getStaffName } from "@/lib/seed-data";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -59,7 +61,7 @@ export default function CommunicationBookPage() {
   });
   const items = useMemo(() => res?.data ?? [], [res]);
   const createMut = useMutation({
-    mutationFn: (data: Partial<CommunicationBookEntry>) =>
+    mutationFn: (data: NewRecord<CommunicationBookEntry>) =>
       api.post("/api/v1/communication-book-entries", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["communication-book-entries"] }),
   });
@@ -144,15 +146,25 @@ export default function CommunicationBookPage() {
     const pinned   = pinnedRef.current?.checked ?? false;
     const actionRequired = actionRef.current?.checked ?? false;
 
-    if (!subject || !priority || !category || !message) return;
+    if (!subject || !priority || !category || !message) {
+      toast.error("Add a subject, priority, category and message");
+      return;
+    }
 
     await createMut.mutateAsync({
+      date: todayDate,
+      time: londonTimeStr(),
+      author: currentUserId(),
       subject,
       priority,
       category,
       message,
       pinned,
       action_required: actionRequired,
+      acknowledged_by: [],
+      related_yp: null,
+      action_completed_by: null,
+      action_completed_date: null,
     });
     toast.success("Entry posted");
     setShowDialog(false);

@@ -178,11 +178,8 @@ test.describe("Behaviour Support Plans", () => {
   });
 
   test("create BSP button opens dialog", async ({ page }) => {
-    const btn = page.getByRole("button", { name: /New BSP|Create/i }).first();
-    if (await btn.isVisible()) {
-      await btn.click();
-      await expect(page.getByText(/Create BSP|New Behaviour/i).first()).toBeVisible();
-    }
+    await page.getByRole("button", { name: "New BSP" }).click();
+    await expect(page.getByRole("heading", { name: "New Behaviour Support Plan" })).toBeVisible();
   });
 
   test("expands plan to show triggers and strategies", async ({ page }) => {

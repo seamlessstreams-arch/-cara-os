@@ -139,6 +139,9 @@ function useYoungPeople(status = "current") {
   });
 }
 import { toast } from "sonner";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { careToast } from "@/lib/toast";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
@@ -381,7 +384,7 @@ function SectionBar({
             "h-full rounded-full transition-all",
             (pct ?? 0) >= 80 ? "bg-emerald-500" : (pct ?? 0) >= 50 ? "bg-amber-500" : "bg-red-400"
           )}
-          style={{ width: `${pct}%` }}
+          style={{ width: `${pct ?? 0}%` }}
         />
       </div>
     </button>
@@ -398,6 +401,7 @@ function EvidenceRow({
   onDecide: (item: AnnexAEvidenceEnriched) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const canDecide = usePermissions().can(PERMISSIONS.MANAGE_INSPECTION);
   const DECISION_CLR: Record<ManagerDecision, string> = {
     pending: "bg-amber-100 text-amber-800",
     approved: "bg-emerald-100 text-emerald-800",
@@ -447,7 +451,7 @@ function EvidenceRow({
           >
             {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           </Button>
-          {item.manager_decision === "pending" && (
+          {canDecide && (item.manager_decision === "pending" || item.manager_decision === "deferred") && (
             <Button size="sm" className="h-6 text-xs" onClick={() => onDecide(item)}>
               Review
             </Button>
@@ -478,22 +482,20 @@ function ReviewDialog({
   item: AnnexAEvidenceEnriched;
   onClose: () => void;
 }) {
-  const { currentUser } = useAuthContext();
   const queryClient = useQueryClient();
   const decideMutation = useMutation({
     mutationFn: (payload: {
       id: string;
       manager_decision: ManagerDecision;
       manager_approved_text?: string;
-      reviewed_by: string;
-    }) => api.patch<{ data: AnnexAEvidenceItem }>("/annex-a-readiness", payload),
+    }) => api.patch<{ data: AnnexAEvidenceItem; not_updated: string[] }>("/annex-a-readiness", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["annex-a-readiness"] });
     },
   });
   const [approvedText, setApprovedText] = useState(item.manager_approved_text ?? item.suggested_text);
   const [decision, setDecision] = useState<ManagerDecision>(
-    item.manager_decision === "pending" ? "approved" : item.manager_decision
+    item.manager_decision === "pending" || item.manager_decision === "accepted" ? "approved" : item.manager_decision
   );
 
   const handleSubmit = () => {
@@ -501,17 +503,14 @@ function ReviewDialog({
       {
         id: item.id,
         manager_decision: decision,
-        manager_approved_text: decision === "approved" || decision === "accepted" ? approvedText : undefined,
-        reviewed_by: currentUser?.id ?? "manager_default",
+        manager_approved_text: decision === "approved" ? approvedText : undefined,
       },
       {
-        onSuccess: () => {
-          toast.success(
-            decision === "approved" ? "Evidence approved for Annex A" : "Decision saved"
-          );
+        onSuccess: ({ not_updated }) => {
+          if (not_updated.length > 0) careToast.followUpIncomplete("Your decision", not_updated);
+          else toast.success(decision === "approved" ? "Evidence approved for Annex A" : "Decision saved");
           onClose();
         },
-        onError: () => toast.error("Failed to save decision"),
       }
     );
   };
@@ -1044,7 +1043,7 @@ export default function AnnexAReadinessPage() {
                             "h-full rounded-full",
                             (pct ?? 0) >= 80 ? "bg-emerald-500" : (pct ?? 0) >= 50 ? "bg-amber-500" : s.has_gap ? "bg-red-400" : "bg-slate-300"
                           )}
-                          style={{ width: `${pct}%` }}
+                          style={{ width: `${pct ?? 0}%` }}
                         />
                       </div>
                       <span className={cn(

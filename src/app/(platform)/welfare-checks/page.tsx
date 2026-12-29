@@ -42,7 +42,6 @@ function useYoungPeople(status = "current") {
       ),
   });
 }
-import { useAuthContext } from "@/contexts/auth-context";
 import { getStaffName, getYPName } from "@/lib/seed-data";
 import { cn, todayStr, daysFromNow, formatRelative, londonTimeStr } from "@/lib/utils";
 import {
@@ -89,6 +88,17 @@ const STATUS_CONFIG: Record<WelfareCheckStatus, {
   refused:       { label: "Refused",      icon: AlertCircle,   color: "text-orange-600",  bgColor: "bg-orange-100" },
 };
 
+/** One child's part of a round. Nothing is chosen until somebody has looked. */
+const BLANK_CHECK = {
+  status: null as WelfareCheckStatus | null,
+  mood: "",
+  notes: "",
+  concern_details: "",
+  physical_marks_noted: false,
+  marks_description: "",
+};
+type ChildCheck = typeof BLANK_CHECK;
+
 // ── New Check Form ──────────────────────────────────────────────────────────
 
 function NewCheckForm({
@@ -98,33 +108,11 @@ function NewCheckForm({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const { currentUser } = useAuthContext();
   const { data: ypData, isError: childrenFailed, refetch: refetchChildren } = useYoungPeople("current");
   const qc = useQueryClient();
 
-  // useCreateWelfareCheckRound inline
   const createRound = useMutation({
-    mutationFn: (data: {
-      staff_id: string;
-      round_date: string;
-      round_time: string;
-      shift_type?: string;
-      children_checks: Array<{
-        child_id: string;
-        status: string;
-        location?: string;
-        mood?: string;
-        notes?: string;
-        concern_details?: string;
-        physical_marks_noted?: boolean;
-        marks_description?: string;
-      }>;
-      building_secure?: boolean;
-      fire_exits_clear?: boolean;
-      external_doors_locked?: boolean;
-      alarm_set?: boolean;
-      additional_notes?: string;
-    }) => api.post<{ data: WelfareCheckRound }>("/welfare-checks", data),
+    mutationFn: (data: object) => api.post<{ data: WelfareCheckRound }>("/welfare-checks", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["welfare-checks"] });
     },
@@ -134,56 +122,34 @@ function NewCheckForm({
   const now = new Date();
   const timeStr = londonTimeStr(now);
 
-  const [checkData, setCheckData] = useState<Record<string, {
-    status: WelfareCheckStatus;
-    mood: string;
-    notes: string;
-    concern_details: string;
-    physical_marks: boolean;
-    marks_desc: string;
-  }>>(
-    Object.fromEntries(
-      children.map((c) => [c.id, {
-        status: "asleep" as WelfareCheckStatus,
-        mood: "settled",
-        notes: "",
-        concern_details: "",
-        physical_marks: false,
-        marks_desc: "",
-      }])
-    )
-  );
+  const [checkData, setCheckData] = useState<Record<string, ChildCheck>>({});
+  const checkFor = (childId: string) => checkData[childId] ?? BLANK_CHECK;
+  const change = (childId: string, part: Partial<ChildCheck>) =>
+    setCheckData((all) => ({ ...all, [childId]: { ...(all[childId] ?? BLANK_CHECK), ...part } }));
 
-  const [buildingSecure, setBuildingSecure] = useState(true);
-  const [fireExitsClear, setFireExitsClear] = useState(true);
-  const [doorsLocked, setDoorsLocked] = useState(true);
+  const [buildingSecure, setBuildingSecure] = useState(false);
+  const [fireExitsClear, setFireExitsClear] = useState(false);
+  const [doorsLocked, setDoorsLocked] = useState(false);
   const [alarmSet, setAlarmSet] = useState(false);
   const [additionalNotes, setAdditionalNotes] = useState("");
 
   const handleSubmit = () => {
-    if (!currentUser?.id) return;
+    const names = (list: YPEnriched[]) => list.map((c) => getYPName(c.id)).join(", ");
+    const unanswered = children.filter((c) => !checkFor(c.id).status);
+    if (unanswered.length > 0) { toast.error(`Please say how each child was. Still to do: ${names(unanswered)}.`); return; }
+    const unexplained = children.filter((c) => checkFor(c.id).status === "concern" && !checkFor(c.id).concern_details.trim());
+    if (unexplained.length > 0) { toast.error(`Please describe the concern about ${names(unexplained)}.`); return; }
 
     createRound.mutate(
       {
-        staff_id: currentUser.id,
         round_date: todayStr(),
         round_time: timeStr,
-        shift_type: "sleep_in",
-        children_checks: children.map((c) => ({
-          child_id: c.id,
-          status: checkData[c.id]?.status ?? "ok",
-          location: "bedroom",
-          mood: checkData[c.id]?.mood,
-          notes: checkData[c.id]?.notes,
-          concern_details: checkData[c.id]?.concern_details,
-          physical_marks_noted: checkData[c.id]?.physical_marks,
-          marks_description: checkData[c.id]?.marks_desc,
-        })),
+        children_checks: children.map((c) => ({ child_id: c.id, ...checkFor(c.id) })),
         building_secure: buildingSecure,
         fire_exits_clear: fireExitsClear,
         external_doors_locked: doorsLocked,
         alarm_set: alarmSet,
-        additional_notes: additionalNotes || undefined,
+        additional_notes: additionalNotes,
       },
       {
         onSuccess: () => {
@@ -236,8 +202,7 @@ function NewCheckForm({
 
         {/* Individual child checks */}
         {children.map((child) => {
-          const data = checkData[child.id];
-          if (!data) return null;
+          const data = checkFor(child.id);
 
           return (
             <div key={child.id} className="rounded-xl border border-[var(--cs-border)] bg-white p-4">
@@ -261,10 +226,7 @@ function NewCheckForm({
                   return (
                     <button
                       key={s}
-                      onClick={() => setCheckData((prev) => ({
-                        ...prev,
-                        [child.id]: { ...prev[child.id], status: s },
-                      }))}
+                      onClick={() => change(child.id, { status: s })}
                       className={cn(
                         "flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-all",
                         data.status === s
@@ -286,10 +248,7 @@ function NewCheckForm({
                   {["settled", "restless", "upset", "calm", "agitated"].map((m) => (
                     <button
                       key={m}
-                      onClick={() => setCheckData((prev) => ({
-                        ...prev,
-                        [child.id]: { ...prev[child.id], mood: m },
-                      }))}
+                      onClick={() => change(child.id, { mood: data.mood === m ? "" : m })}
                       className={cn(
                         "px-2 py-0.5 rounded-full text-[10px] border transition-all capitalize",
                         data.mood === m
@@ -307,12 +266,15 @@ function NewCheckForm({
               <textarea
                 placeholder="Brief notes (optional)..."
                 value={data.notes}
-                onChange={(e) => setCheckData((prev) => ({
-                  ...prev,
-                  [child.id]: { ...prev[child.id], notes: e.target.value },
-                }))}
+                onChange={(e) => change(child.id, { notes: e.target.value })}
                 className="w-full rounded-lg border border-[var(--cs-border)] px-3 py-2 text-xs placeholder:text-[var(--cs-text-gentle)] resize-none h-16 focus:outline-none focus:ring-1 focus:ring-[var(--cs-cara-gold)]/40"
               />
+
+              {(data.status === "concern" || data.status === "not_in_room") && (
+                <p className="mt-2 text-[11px] font-medium text-[--cs-risk]">
+                  Saving this doesn&apos;t alert anyone. If you are worried, phone your manager now.
+                </p>
+              )}
 
               {/* Concern details */}
               {data.status === "concern" && (
@@ -323,10 +285,7 @@ function NewCheckForm({
                   <textarea id="be94-concern-details-required"
                     placeholder="Describe the concern..."
                     value={data.concern_details}
-                    onChange={(e) => setCheckData((prev) => ({
-                      ...prev,
-                      [child.id]: { ...prev[child.id], concern_details: e.target.value },
-                    }))}
+                    onChange={(e) => change(child.id, { concern_details: e.target.value })}
                     className="w-full rounded-lg border border-[--cs-risk-soft] bg-white px-3 py-2 text-xs placeholder:text-red-300 resize-none h-20 focus:outline-none focus:ring-1 focus:ring-[var(--cs-risk-soft)]"
                   />
                 </div>
@@ -336,23 +295,17 @@ function NewCheckForm({
               <label className="flex items-center gap-2 mt-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={data.physical_marks}
-                  onChange={(e) => setCheckData((prev) => ({
-                    ...prev,
-                    [child.id]: { ...prev[child.id], physical_marks: e.target.checked },
-                  }))}
+                  checked={data.physical_marks_noted}
+                  onChange={(e) => change(child.id, { physical_marks_noted: e.target.checked })}
                   className="rounded border-slate-300"
                 />
                 <span className="text-[11px] text-[var(--cs-text-secondary)]">Physical marks or injuries noted</span>
               </label>
-              {data.physical_marks && (
+              {data.physical_marks_noted && (
                 <textarea
                   placeholder="Describe marks/injuries..."
-                  value={data.marks_desc}
-                  onChange={(e) => setCheckData((prev) => ({
-                    ...prev,
-                    [child.id]: { ...prev[child.id], marks_desc: e.target.value },
-                  }))}
+                  value={data.marks_description}
+                  onChange={(e) => change(child.id, { marks_description: e.target.value })}
                   className="w-full mt-1 rounded-lg border border-[--cs-warning-soft] bg-[--cs-warning-bg] px-3 py-2 text-xs placeholder:text-amber-400 resize-none h-16 focus:outline-none focus:ring-1 focus:ring-[var(--cs-warning-soft)]"
                 />
               )}
@@ -554,7 +507,6 @@ const WELFARE_EXPORT_COLS: ExportColumn<WelfareCheckRound>[] = [
   { header: "Date", accessor: (r) => r.round_date },
   { header: "Time", accessor: (r) => r.round_time },
   { header: "Staff", accessor: (r) => getStaffName(r.staff_id) },
-  { header: "Shift", accessor: (r) => r.shift_type },
   { header: "Children Checked", accessor: (r) => String(r.checks.length) },
   { header: "All Checked", accessor: (r) => r.all_children_checked ? "Yes" : "No" },
   { header: "Concerns", accessor: (r) => String(r.checks.filter((c) => c.status === "concern").length) },

@@ -100,7 +100,6 @@ function useCreateDocument() {
       careToast.formSaved();
       qc.invalidateQueries({ queryKey: ["documents"] });
     },
-    onError: () => careToast.actionFailed("Upload document"),
   });
 }
 
@@ -291,13 +290,15 @@ export default function DocumentsPage() {
 
   async function handleUpload() {
     if (!uploadForm.title.trim()) { setUploadError("Document title is required."); return; }
+    if (!uploadFile) { setUploadError("Choose the file to upload."); return; }
     setUploadError("");
 
     // Read the chosen file inline (data URL). Capped so we don't post a huge
     // payload; larger files would want object storage, which isn't wired yet.
     let file_url = "", file_name = "", file_size = 0, mime_type = "";
     if (uploadFile) {
-      if (uploadFile.size > 8 * 1024 * 1024) { setUploadError("File is too large (max 8MB)."); return; }
+      // The server reads 10MB at most, and a file grows by a third on the way there.
+      if (uploadFile.size > 7 * 1024 * 1024) { setUploadError("File is too large (max 7MB)."); return; }
       file_name = uploadFile.name; file_size = uploadFile.size; mime_type = uploadFile.type;
       file_url = await new Promise<string>((resolve) => {
         const r = new FileReader();
@@ -305,6 +306,7 @@ export default function DocumentsPage() {
         r.onerror = () => resolve("");
         r.readAsDataURL(uploadFile);
       });
+      if (!file_url) { setUploadError("That file could not be read. Please choose it again."); return; }
     }
 
     createDoc.mutate(
@@ -324,7 +326,6 @@ export default function DocumentsPage() {
           setUploadFile(null);
           setTimeout(() => setUploadSaved(false), 4000);
         },
-        onError: () => setUploadError("Couldn’t save the document. Please try again."),
       },
     );
   }
@@ -629,7 +630,7 @@ export default function DocumentsPage() {
                     {uploadFile ? uploadFile.name : "Drop files here or click to browse"}
                   </div>
                   <div className="text-xs text-[var(--cs-text-muted)] mt-1">
-                    {uploadFile ? formatFileSize(uploadFile.size) : "PDF, Word, Excel up to 8MB"}
+                    {uploadFile ? formatFileSize(uploadFile.size) : "PDF, Word, Excel up to 7MB"}
                   </div>
                 </label>
                 <div className="space-y-4">

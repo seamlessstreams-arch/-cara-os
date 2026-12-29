@@ -9,9 +9,6 @@
 // ==============================================================================
 
 import { useState, useMemo } from "react";
-import { useHomeId } from "@/lib/auth/use-home-id";
-import { StaffSelect } from "@/components/staff/staff-select";
-import { currentUserId } from "@/lib/auth/current-user";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/ui/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
@@ -53,6 +50,8 @@ import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { ChildSelect } from "@/components/young-people/child-select";
+import type { NewRecord } from "@/types/new-record";
 interface BSPResponse {
   data: BehaviourSupportPlan[];
   meta: { total: number; active: number; overdue_reviews: number };
@@ -135,7 +134,6 @@ const EXPORT_COLS: ExportColumn<BehaviourSupportPlan>[] = [
 // =============================================================================
 
 export default function BehaviourSupportPlansPage() {
-  const homeId = useHomeId();
   const qc = useQueryClient();
   const { data: bspData, isLoading, isError, refetch } = useQuery({
     queryKey: ["behaviour-support-plans"],
@@ -143,7 +141,7 @@ export default function BehaviourSupportPlansPage() {
     staleTime: 30_000,
   });
   const createBSP = useMutation({
-    mutationFn: (data: Partial<BehaviourSupportPlan>) => api.post<{ data: BehaviourSupportPlan }>("/behaviour-support-plans", data),
+    mutationFn: (data: NewRecord<BehaviourSupportPlan>) => api.post<{ data: BehaviourSupportPlan }>("/behaviour-support-plans", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["behaviour-support-plans"] }),
   });
   // The v1 dispatcher's PATCH takes the id in the BODY, not the path.
@@ -173,7 +171,6 @@ export default function BehaviourSupportPlansPage() {
     sensory_considerations: "",
     staff_guidance: "",
     review_date: "",
-    created_by: "",
   };
   const [bsp, setBsp] = useState(EMPTY_BSP);
   const setB = <K extends keyof typeof EMPTY_BSP>(k: K, v: (typeof EMPTY_BSP)[K]) =>
@@ -215,9 +212,8 @@ export default function BehaviourSupportPlansPage() {
     const allBehaviours = plans.flatMap((p) => p.primary_behaviours);
     const improving = allBehaviours.filter((b) => b.trend === "improving").length;
     const improvingPct = allBehaviours.length > 0 ? Math.round((improving / allBehaviours.length) * 100) : null;
-    // Incidents this week -- mock count based on worsening/stable behaviours
-    const incidentsThisWeek = plans.flatMap((p) => p.primary_behaviours).filter((b) => b.frequency === "daily" || b.frequency === "weekly").length;
-    return { active, dueReview, improvingPct, incidentsThisWeek };
+    const frequentBehaviours = plans.flatMap((p) => p.primary_behaviours).filter((b) => b.frequency === "daily" || b.frequency === "weekly").length;
+    return { active, dueReview, improvingPct, frequentBehaviours };
   }, [plans, today]);
 
   const overdueReviews = plans.filter((p) => p.review_date <= today);
@@ -249,8 +245,8 @@ export default function BehaviourSupportPlansPage() {
           {[
             { label: "Active Plans", value: stats.active, icon: Shield, colour: "text-blue-600" },
             { label: "Due for Review", value: stats.dueReview, icon: Clock, colour: stats.dueReview > 0 ? "text-orange-600" : "text-[--cs-success]" },
-            { label: "Improving Behaviours", value: `${stats.improvingPct}%`, icon: CheckCircle2, colour: "text-[--cs-success]" },
-            { label: "Incidents This Week", value: stats.incidentsThisWeek, icon: AlertTriangle, colour: stats.incidentsThisWeek > 3 ? "text-[--cs-risk]" : "text-[--cs-warning]" },
+            { label: "Improving Behaviours", value: stats.improvingPct == null ? "—" : `${stats.improvingPct}%`, icon: CheckCircle2, colour: "text-[--cs-success]" },
+            { label: "Daily or Weekly Behaviours", value: stats.frequentBehaviours, icon: AlertTriangle, colour: stats.frequentBehaviours > 3 ? "text-[--cs-risk]" : "text-[--cs-warning]" },
           ].map((s) => (
             <div key={s.label} className="rounded-xl border bg-white p-4 flex items-center gap-3">
               <s.icon className={cn("h-5 w-5", s.colour)} />
@@ -767,16 +763,7 @@ export default function BehaviourSupportPlansPage() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="bsp-child">Young Person</Label>
-                <Select value={bsp.child_id} onValueChange={(v) => setB("child_id", v)}>
-                  <SelectTrigger id="bsp-child">
-                    <SelectValue placeholder="Select child" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {children.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <ChildSelect id="bsp-child" value={bsp.child_id} onChange={(v) => setB("child_id", v)} />
               </div>
               <div>
                 <Label htmlFor="bsp-status">Status</Label>
@@ -816,15 +803,9 @@ export default function BehaviourSupportPlansPage() {
               <Label htmlFor="bsp-guidance">Staff Guidance</Label>
               <Textarea id="bsp-guidance" placeholder="Key points for all staff to follow..." rows={3}  value={bsp.staff_guidance} onChange={(e) => setB("staff_guidance", e.target.value)} />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <Label htmlFor="bsp-review">Review Date</Label>
-                <Input id="bsp-review" type="date" value={bsp.review_date} onChange={(e) => setB("review_date", e.target.value)} />
-              </div>
-              <div>
-                <Label htmlFor="bsp-created-by">Created By</Label>
-                <StaffSelect value={bsp.created_by} onChange={(v) => setB("created_by", v)} />
-              </div>
+            <div>
+              <Label htmlFor="bsp-review">Review Date</Label>
+              <Input id="bsp-review" type="date" value={bsp.review_date} onChange={(e) => setB("review_date", e.target.value)} />
             </div>
           </div>
           <p className="text-xs text-[var(--cs-text-muted)]">Behaviours, triggers, de-escalation stages, positive strategies and the safety plan each need per-item detail (frequency, severity, likelihood, staff numbers). Create the plan first, then open it and choose “Edit clinical sections” — recording them without that detail would state a severity nobody assessed.</p>
@@ -833,7 +814,7 @@ export default function BehaviourSupportPlansPage() {
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button disabled={createBSP.isPending || !canCreateBsp} onClick={() => { createBSP.mutate({ child_id: bsp.child_id, status: bsp.status, created_date: todayStr(), created_by: bsp.created_by || currentUserId(), review_date: bsp.review_date || d(42), diagnosis: toList(bsp.diagnosis), primary_behaviours: [] as BSPPrimaryBehaviour[], known_triggers: [] as BSPKnownTrigger[], early_warnings: toList(bsp.early_warnings), de_escalation: [] as BSPDeEscalationStage[], positive_strategies: [] as BSPPositiveStrategy[], rewards: [] as BSPReward[], boundaries: [] as BSPBoundary[], safety_plan: [] as BSPSafetyPlanItem[], communication_needs: bsp.communication_needs.trim(), sensory_considerations: bsp.sensory_considerations.trim(), child_views: bsp.child_views.trim(), parent_views: "", professional_input: [] as BSPProfessionalInput[], staff_guidance: toList(bsp.staff_guidance), restrictive_interventions: [] as BSPRestrictiveIntervention[], review_history: [] as BSPReviewHistoryEntry[], home_id: homeId }, { onSuccess: () => { toast.success("BSP created"); setShowNew(false); setBsp(EMPTY_BSP); }, onError: () => toast.error("Failed to create BSP") }); }}>{createBSP.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Creating...</> : "Create BSP"}</Button>
+            <Button disabled={createBSP.isPending || !canCreateBsp} onClick={() => { createBSP.mutate({ child_id: bsp.child_id, status: bsp.status, created_date: todayStr(), review_date: bsp.review_date || d(42), last_reviewed: null, diagnosis: toList(bsp.diagnosis), primary_behaviours: [] as BSPPrimaryBehaviour[], known_triggers: [] as BSPKnownTrigger[], early_warnings: toList(bsp.early_warnings), de_escalation: [] as BSPDeEscalationStage[], positive_strategies: [] as BSPPositiveStrategy[], rewards: [] as BSPReward[], boundaries: [] as BSPBoundary[], safety_plan: [] as BSPSafetyPlanItem[], communication_needs: bsp.communication_needs.trim(), sensory_considerations: bsp.sensory_considerations.trim(), child_views: bsp.child_views.trim(), parent_views: "", professional_input: [] as BSPProfessionalInput[], staff_guidance: toList(bsp.staff_guidance), restrictive_interventions: [] as BSPRestrictiveIntervention[], review_history: [] as BSPReviewHistoryEntry[] }, { onSuccess: () => { toast.success("BSP created"); setShowNew(false); setBsp(EMPTY_BSP); }, onError: () => toast.error("Failed to create BSP") }); }}>{createBSP.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Creating...</> : "Create BSP"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

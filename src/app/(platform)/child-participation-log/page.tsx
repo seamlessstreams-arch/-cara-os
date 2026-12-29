@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/hooks/use-api";
+import { formatRate } from "@/lib/metrics/rate";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
 
@@ -37,6 +38,7 @@ function useHomeName(fallback = "This home"): string {
 }
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { ChildOptions } from "@/components/young-people/child-select";
 import { PrintButton } from "@/components/ui/print-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -169,7 +171,7 @@ export default function ChildParticipationLogPage() {
         </Card>
         <Card>
           <CardContent className="pt-4 pb-4 text-center">
-            <p className="text-2xl font-bold text-green-700">{stats.pct}%</p>
+            <p className="text-2xl font-bold text-green-700">{formatRate(stats.pct)}</p>
             <p className="text-xs text-muted-foreground">Child Influenced Outcome</p>
           </CardContent>
         </Card>
@@ -219,9 +221,7 @@ export default function ChildParticipationLogPage() {
           onChange={(e) => setFilterChild(e.target.value)}
         >
           <option value="all">All Children</option>
-          <option value="yp_alex">Alex</option>
-          <option value="yp_jordan">Jordan</option>
-          <option value="yp_casey">Casey</option>
+          <ChildOptions />
         </select>
 
         <div className="flex items-center gap-1 ml-auto">

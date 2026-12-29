@@ -111,9 +111,9 @@ describe("Care Event → Reg 45 direct evidence bridge (M32)", () => {
     expect(chips[0].theme).toBe("complaints_voice");
   });
 
-  it("manager bulk verify auto-creates AND auto-accepts the chip", () => {
+  it("manager bulk verify auto-creates AND auto-accepts the chip", async () => {
     const e = seedEvent();
-    const result = verifyCareEventsBulk(HOME_ID, [e.id], "manager_1");
+    const result = await verifyCareEventsBulk(HOME_ID, [e.id], "manager_1", { signed: true, notes: null });
     expect(result.success).toBe(1);
 
     const chips = ownChips(e.id);

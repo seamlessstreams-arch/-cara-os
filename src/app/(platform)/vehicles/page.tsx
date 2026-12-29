@@ -33,6 +33,11 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 import { api } from "@/hooks/use-api";
 import { seedDay } from "@/lib/seed-date";
 import { EmptyState } from "@/components/ui/empty-state";
+import { careToast, toastSuccess } from "@/lib/toast";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { staffNameOrText } from "@/lib/seed-data";
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface Vehicle {
@@ -43,11 +48,11 @@ interface Vehicle {
   colour: string;
   year: number;
   seats: number;
-  mot_expiry: string;
-  insurance_expiry: string;
-  tax_expiry: string;
-  last_service: string;
-  next_service_due: string;
+  mot_expiry: string | null;
+  insurance_expiry: string | null;
+  tax_expiry: string | null;
+  last_service: string | null;
+  next_service_due: string | null;
   mileage: number;
   status: "available" | "restricted" | "in_use" | "off_road";
   breakdown_cover: boolean;
@@ -62,11 +67,11 @@ const VEHICLE_EXPORT_COLS: ExportColumn<Vehicle>[] = [
   { header: "Colour", accessor: (v) => v.colour },
   { header: "Seats", accessor: (v) => String(v.seats) },
   { header: "Status", accessor: (v) => v.status },
-  { header: "MOT Expiry", accessor: (v) => v.mot_expiry },
-  { header: "Insurance Expiry", accessor: (v) => v.insurance_expiry },
-  { header: "Tax Expiry", accessor: (v) => v.tax_expiry },
-  { header: "Last Service", accessor: (v) => v.last_service },
-  { header: "Next Service Due", accessor: (v) => v.next_service_due },
+  { header: "MOT Expiry", accessor: (v) => v.mot_expiry ?? "Not recorded" },
+  { header: "Insurance Expiry", accessor: (v) => v.insurance_expiry ?? "Not recorded" },
+  { header: "Tax Expiry", accessor: (v) => v.tax_expiry ?? "Not recorded" },
+  { header: "Last Service", accessor: (v) => v.last_service ?? "Not recorded" },
+  { header: "Next Service Due", accessor: (v) => v.next_service_due ?? "Not recorded" },
   { header: "Mileage", accessor: (v) => String(v.mileage) },
 ];
 
@@ -83,9 +88,9 @@ interface VehicleCheck {
   fluids: "pass" | "fail" | "advisory";
   wipers: "pass" | "fail" | "advisory";
   cleanliness: "pass" | "fail" | "advisory";
-  mileage_start: number;
+  mileage_start: number | null;
   mileage_end: number | null;
-  fuel_level: string;
+  fuel_level: string | null;
   overall_result: "pass" | "fail" | "advisory";
   defects: string | null;
   notes: string | null;
@@ -112,15 +117,15 @@ interface VehiclesMeta {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function daysUntil(date: string | null): number {
-  if (!date) return 9999;
+function daysUntil(date: string): number {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const d = new Date(date);
   return londonDayDiff(d, today);
 }
 
-function expiryStatus(date: string | null): "ok" | "warning" | "expired" {
+function expiryStatus(date: string | null): "ok" | "warning" | "expired" | "unknown" {
+  if (!date) return "unknown";
   const days = daysUntil(date);
   if (days < 0) return "expired";
   if (days < 60) return "warning";
@@ -128,9 +133,10 @@ function expiryStatus(date: string | null): "ok" | "warning" | "expired" {
 }
 
 const EXP_CFG = {
-  ok: { color: "text-[--cs-success]", bg: "bg-[--cs-success-bg]", dot: "bg-[--cs-success]" },
-  warning: { color: "text-[--cs-warning]", bg: "bg-[--cs-warning-bg]", dot: "bg-[--cs-warning]" },
-  expired: { color: "text-[--cs-risk]", bg: "bg-[--cs-risk-bg]", dot: "bg-[--cs-risk]" },
+  ok: { color: "text-[--cs-success]", bg: "bg-[--cs-success-bg]", dot: "bg-[--cs-success]", label: "Valid" },
+  warning: { color: "text-[--cs-warning]", bg: "bg-[--cs-warning-bg]", dot: "bg-[--cs-warning]", label: "Expiring Soon" },
+  expired: { color: "text-[--cs-risk]", bg: "bg-[--cs-risk-bg]", dot: "bg-[--cs-risk]", label: "Expired" },
+  unknown: { color: "text-[var(--cs-text-muted)]", bg: "bg-slate-100", dot: "bg-slate-300", label: "Not recorded" },
 };
 
 const STATUS_CFG = {
@@ -158,6 +164,7 @@ const FUEL_LEVELS = ["Empty", "1/4", "1/2", "3/4", "Full"];
 
 function CheckDot({ result, label }: { result: "pass" | "fail" | "advisory"; label: string }) {
   const cfg = CHECK_ITEM_CFG[result];
+  if (!cfg) return null; // left blank on an older check
   return (
     <div className={cn("flex flex-col items-center gap-1 px-2 py-1.5 rounded-lg text-center", cfg.bg)} title={label}>
       <div className={cn("h-2 w-2 rounded-full", cfg.dot)} />
@@ -181,20 +188,22 @@ function VehicleCheckForm({
   isPending: boolean;
   preVehicleId?: string;
 }) {
+  const first = vehicles.find((v) => v.id === preVehicleId) ?? vehicles[0];
   const [form, setForm] = useState<Record<string, string | number>>({
-    vehicle_id: preVehicleId || vehicles[0]?.id || "",
+    vehicle_id: first.id,
     driver: "",
     check_date: todayStr(),
-    tyres: "pass",
-    lights: "pass",
-    brakes: "pass",
-    mirrors: "pass",
-    fluids: "pass",
-    wipers: "pass",
-    cleanliness: "pass",
-    mileage_start: vehicles[0]?.mileage || 0,
+    // Nothing is a pass until somebody has looked at it.
+    tyres: "",
+    lights: "",
+    brakes: "",
+    mirrors: "",
+    fluids: "",
+    wipers: "",
+    cleanliness: "",
+    mileage_start: first.mileage,
     mileage_end: "",
-    fuel_level: "3/4",
+    fuel_level: "",
     defects: "",
     notes: "",
   });
@@ -203,15 +212,16 @@ function VehicleCheckForm({
 
   const checkItems = ["tyres", "lights", "brakes", "mirrors", "fluids", "wipers", "cleanliness"] as const;
 
-  const overallResult = (): "pass" | "advisory" | "fail" => {
+  const overallResult = (): "pass" | "advisory" | "fail" | null => {
     const values = checkItems.map((k) => form[k] as string);
+    if (values.some((v) => !v)) return null;
     if (values.some((v) => v === "fail")) return "fail";
     if (values.some((v) => v === "advisory")) return "advisory";
     return "pass";
   };
 
   const result = overallResult();
-  const isNonPass = result !== "pass";
+  const isNonPass = result === "advisory" || result === "fail";
 
   const handleVehicleChange = (id: string) => {
     const v = vehicles.find((x) => x.id === id);
@@ -243,7 +253,7 @@ function VehicleCheckForm({
               </select>
             </div>
             <div>
-              <label htmlFor="b085-driver" className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide block mb-1">Driver</label>
+              <label htmlFor="b085-driver" className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide block mb-1">Driver *</label>
               <input id="b085-driver"
                 value={form.driver as string}
                 onChange={(e) => set("driver", e.target.value)}
@@ -260,7 +270,7 @@ function VehicleCheckForm({
 
           {/* Check items */}
           <div>
-            <label className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide block mb-3">Vehicle Condition Checks</label>
+            <label className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide block mb-3">Vehicle Condition Checks *</label>
             <div className="grid grid-cols-1 gap-2">
               {checkItems.map((key) => (
                 <div key={key} className="flex items-center gap-3">
@@ -292,7 +302,7 @@ function VehicleCheckForm({
           <div className="grid grid-cols-3 gap-4">
             <div>
               <label htmlFor="b085-mileage-start" className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide block mb-1">Mileage Start</label>
-              <input id="b085-mileage-start" type="number" value={form.mileage_start as number} onChange={(e) => set("mileage_start", Number(e.target.value))} className="w-full rounded-xl border border-[var(--cs-border)] bg-slate-50 px-3 py-2 text-sm" />
+              <input id="b085-mileage-start" type="number" value={form.mileage_start as number} onChange={(e) => set("mileage_start", e.target.value)} className="w-full rounded-xl border border-[var(--cs-border)] bg-slate-50 px-3 py-2 text-sm" />
             </div>
             <div>
               <label htmlFor="b085-mileage-end" className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide block mb-1">Mileage End</label>
@@ -301,6 +311,7 @@ function VehicleCheckForm({
             <div>
               <label htmlFor="b085-fuel-level" className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide block mb-1">Fuel Level</label>
               <select id="b085-fuel-level" value={form.fuel_level as string} onChange={(e) => set("fuel_level", e.target.value)} className="w-full rounded-xl border border-[var(--cs-border)] bg-slate-50 px-3 py-2 text-sm">
+                <option value="">Not recorded</option>
                 {FUEL_LEVELS.map((f) => <option key={f} value={f}>{f}</option>)}
               </select>
             </div>
@@ -330,7 +341,7 @@ function VehicleCheckForm({
           </div>
 
           {/* Overall result preview */}
-          <div className={cn(
+          {result ? <div className={cn(
             "rounded-xl p-4 border",
             result === "pass" ? "bg-[--cs-success-bg] border-[--cs-success-soft]" :
               result === "advisory" ? "bg-[--cs-warning-bg] border-[--cs-warning-soft]" :
@@ -348,22 +359,25 @@ function VehicleCheckForm({
             </div>
             {isNonPass && (
               <div className={cn("text-xs mt-1.5", result === "fail" ? "text-[--cs-risk]" : "text-[--cs-warning]")}>
-                Submitting will automatically create a maintenance task and notify the manager.
+                {result === "fail" && "The vehicle will be marked as not to be driven. "}
+                A task to put it right will be created and the manager alerted.
               </div>
             )}
-          </div>
+          </div> : (
+            <p className="text-xs text-[var(--cs-text-muted)]">Mark every check to see the overall result.</p>
+          )}
         </div>
 
         <div className="px-6 py-4 border-t bg-slate-50 flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
           <Button
             size="sm"
-            disabled={isPending || !form.driver}
-            onClick={() => onSubmit({ ...form, overall_result: result, resource: "check" })}
+            disabled={isPending || !form.driver || !result}
+            onClick={() => onSubmit({ ...form, resource: "check" })}
             className={cn(
               result === "pass" ? "bg-emerald-600 hover:bg-emerald-700" :
                 result === "advisory" ? "bg-amber-600 hover:bg-amber-700" :
-                  "bg-red-600 hover:bg-red-700"
+                  result === "fail" && "bg-red-600 hover:bg-red-700"
             )}
           >
             {isPending ? (
@@ -390,6 +404,15 @@ function FleetOverviewTab({
   onRunCheck: (vehicleId: string) => void;
 }) {
   const { vehicles = [], alerts = [], defects = [] } = data;
+  const { can } = usePermissions();
+  const queryClient = useQueryClient();
+  const backInUse = useMutation({
+    mutationFn: (vehicle: Vehicle) => api.patch("/vehicles", { vehicle_id: vehicle.id, status: "available" }),
+    onSuccess: (_, vehicle) => {
+      toastSuccess(`${vehicle.registration} is back in use`, "This is recorded in your name.");
+      queryClient.invalidateQueries({ queryKey: ["vehicles"] });
+    },
+  });
 
   return (
     <div className="space-y-6">
@@ -441,6 +464,10 @@ function FleetOverviewTab({
         ))}
       </div>
 
+      {vehicles.length === 0 && (
+        <EmptyState compact title="No vehicles have been added to Cara yet, so vehicle checks can't be recorded." />
+      )}
+
       {/* Vehicle cards */}
       <div className="grid gap-4 md:grid-cols-2">
         {vehicles.map((vehicle) => {
@@ -482,9 +509,22 @@ function FleetOverviewTab({
                     </div>
                   </div>
                 </div>
-                <Button size="sm" className="shrink-0 bg-slate-900 hover:bg-slate-800 h-8 text-xs" onClick={() => onRunCheck(vehicle.id)}>
-                  <Plus className="h-3 w-3 mr-0.5" />Run Check
-                </Button>
+                <div className="flex shrink-0 flex-col gap-1.5">
+                  <Button size="sm" className="bg-slate-900 hover:bg-slate-800 h-8 text-xs" onClick={() => onRunCheck(vehicle.id)}>
+                    <Plus className="h-3 w-3 mr-0.5" />Run Check
+                  </Button>
+                  {vehicle.status === "restricted" && can(PERMISSIONS.MANAGE_VEHICLES) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      disabled={backInUse.isPending}
+                      onClick={() => { if (confirm(`Is ${vehicle.registration} safe to drive again?`)) backInUse.mutate(vehicle); }}
+                    >
+                      Back in use
+                    </Button>
+                  )}
+                </div>
               </div>
 
               {/* Compliance grid */}
@@ -492,7 +532,7 @@ function FleetOverviewTab({
                 {compliance.map(({ label, expiry, icon: Icon }) => {
                   const status = expiryStatus(expiry);
                   const cfg = EXP_CFG[status];
-                  const days = daysUntil(expiry);
+                  const days = expiry ? daysUntil(expiry) : null;
                   return (
                     <div key={label} className={cn("rounded-xl p-2.5 text-center border", cfg.bg,
                       status === "expired" ? "border-[--cs-risk-soft]" : status === "warning" ? "border-[--cs-warning-soft]" : "border-transparent"
@@ -500,7 +540,7 @@ function FleetOverviewTab({
                       <Icon className={cn("h-3.5 w-3.5 mx-auto mb-1", cfg.color)} />
                       <div className="text-[9px] font-semibold text-[var(--cs-text-muted)]">{label}</div>
                       <div className={cn("text-[10px] font-bold mt-0.5", cfg.color)}>
-                        {days < 0 ? "Expired" : days === 0 ? "Today!" : days < 30 ? `${days}d` : formatDate(expiry).split(" ").slice(0, 2).join(" ")}
+                        {days === null ? cfg.label : days < 0 ? "Expired" : days === 0 ? "Today!" : days < 30 ? `${days}d` : formatDate(expiry).split(" ").slice(0, 2).join(" ")}
                       </div>
                     </div>
                   );
@@ -520,7 +560,7 @@ function FleetOverviewTab({
                       <XCircle className="h-4 w-4 text-[--cs-risk] shrink-0" />}
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-medium text-[var(--cs-text-secondary)]">
-                      Last check: {formatDate(latestCheck.check_date)} · Driver: {latestCheck.driver}
+                      Last check: {formatDate(latestCheck.check_date)} · Driver: {staffNameOrText(latestCheck.driver)}
                     </div>
                     {latestCheck.defects && (
                       <div className="text-[10px] text-[--cs-warning] mt-0.5 truncate">{latestCheck.defects}</div>
@@ -637,7 +677,7 @@ function CheckHistoryTab({
           <option value="advisory">Advisory</option>
           <option value="fail">Fail</option>
         </select>
-        <Button size="sm" className="ml-auto" onClick={onLogCheck}>
+        <Button size="sm" className="ml-auto" onClick={onLogCheck} disabled={vehicles.length === 0}>
           <Plus className="h-3.5 w-3.5 mr-1" />Log Vehicle Check
         </Button>
       </div>
@@ -671,9 +711,9 @@ function CheckHistoryTab({
                   </div>
                   <div className="text-xs text-[var(--cs-text-muted)] mt-0.5 flex items-center gap-3 flex-wrap">
                     <span>{formatDate(check.check_date)}</span>
-                    <span>Driver: {check.driver}</span>
-                    <span>Fuel: {check.fuel_level}</span>
-                    <span>Mileage: {check.mileage_start.toLocaleString()}{check.mileage_end ? `–${check.mileage_end.toLocaleString()}` : ""}</span>
+                    <span>Driver: {staffNameOrText(check.driver)}</span>
+                    <span>Fuel: {check.fuel_level || "not recorded"}</span>
+                    <span>Mileage: {check.mileage_start?.toLocaleString() ?? "not recorded"}{check.mileage_end ? `–${check.mileage_end.toLocaleString()}` : ""}</span>
                   </div>
                   {check.defects && isNonPass && (
                     <div className="mt-2 rounded-xl bg-[--cs-warning-bg] border border-[--cs-warning-soft] px-3 py-2 text-xs text-[--cs-warning]">
@@ -720,7 +760,8 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
     },
   ];
 
-  const additionalChecks = [
+  // Sample checks for the demo. Nothing in Cara records these, so a real home isn't shown any.
+  const additionalChecks = isLiveTenant() ? [] : [
     { label: "Driver Licence Verification", description: "All drivers' licences checked against DVLA", status: "ok" as const, lastChecked: seedDay(-92), note: "DVLA online check — all staff verified" },
     { label: "Transport Risk Assessments", description: "Route and journey risk assessments in place", status: "ok" as const, lastChecked: seedDay(-109), note: "Individual TRAs filed per young person" },
     { label: "Child Transport Equipment", description: "Seatbelts, booster seats, restraints checked", status: "warning" as const, lastChecked: seedDay(-64), note: "Due for review — check seatbelts in FG23 HIJ" },
@@ -728,6 +769,17 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
     { label: "Driver Emergency Contacts", description: "Emergency procedures and contacts available in vehicles", status: "ok" as const, lastChecked: seedDay(-123), note: "Emergency packs in both vehicles" },
     { label: "Lone Working Policy (Transport)", description: "Lone transport journey risk protocol in place", status: "ok" as const, lastChecked: seedDay(-78), note: "Check-in procedure active" },
   ];
+
+  const renewals = vehicles.flatMap((v) => [
+    { label: `${v.registration} — MOT`, expiry: v.mot_expiry },
+    { label: `${v.registration} — Insurance`, expiry: v.insurance_expiry },
+    { label: `${v.registration} — Service`, expiry: v.next_service_due },
+  ]);
+  const undated = renewals.filter((r) => !r.expiry);
+  const due = renewals
+    .flatMap(({ label, expiry }) => (expiry ? [{ label, expiry, days: daysUntil(expiry) }] : []))
+    .filter((r) => r.days <= 90)
+    .sort((a, b) => a.days - b.days);
 
   const statusCfg = {
     ok: { color: "text-[--cs-success]", bg: "bg-[--cs-success-bg]", border: "border-[--cs-success-soft]", dot: "bg-[--cs-success]", label: "Compliant", icon: CheckCircle2 },
@@ -766,7 +818,6 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
                     {section.rows.map(({ vehicle, item, expiry, required }) => {
                       const status = expiryStatus(expiry);
                       const cfg = EXP_CFG[status];
-                      const days = daysUntil(expiry);
                       return (
                         <tr key={`${vehicle}-${item}`} className="hover:bg-[var(--cs-surface)]/50">
                           <td className="py-3 px-3">
@@ -777,17 +828,19 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
                           </td>
                           <td className="py-3 px-3">
                             <div className={cn("text-xs font-semibold", cfg.color)}>
-                              {formatDate(expiry)}
+                              {formatDate(expiry) || "Not recorded"}
                             </div>
-                            <div className="text-[10px] text-[var(--cs-text-muted)]">
-                              {days < 0 ? "Expired" : `${days} days`}
-                            </div>
+                            {expiry && (
+                              <div className="text-[10px] text-[var(--cs-text-muted)]">
+                                {status === "expired" ? "Expired" : `${daysUntil(expiry)} days`}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-3">
                             <div className="flex items-center gap-1.5">
                               <div className={cn("h-2 w-2 rounded-full", cfg.dot)} />
                               <span className={cn("text-[10px] font-medium", cfg.color)}>
-                                {status === "ok" ? "Valid" : status === "warning" ? "Expiring Soon" : "Expired"}
+                                {cfg.label}
                               </span>
                             </div>
                           </td>
@@ -806,7 +859,7 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
       })}
 
       {/* Additional checks */}
-      <div>
+      {additionalChecks.length > 0 && <div>
         <h3 className="text-sm font-semibold text-[var(--cs-text-secondary)] mb-3">Transport Safety Checks</h3>
         <div className="grid gap-3">
           {additionalChecks.map(({ label, description, status, lastChecked, note }) => {
@@ -832,7 +885,7 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
             );
           })}
         </div>
-      </div>
+      </div>}
 
       {/* Renewal reminders */}
       <Card>
@@ -846,16 +899,7 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
         </CardHeader>
         <CardContent>
           <div className="space-y-2">
-            {vehicles.flatMap((v) => {
-              const items = [
-                { label: `${v.registration} — MOT`, expiry: v.mot_expiry },
-                { label: `${v.registration} — Insurance`, expiry: v.insurance_expiry },
-                { label: `${v.registration} — Service`, expiry: v.next_service_due },
-              ].filter((x) => daysUntil(x.expiry) <= 90 && daysUntil(x.expiry) >= 0);
-              return items;
-            }).sort((a, b) => daysUntil(a.expiry) - daysUntil(b.expiry))
-              .map(({ label, expiry }) => {
-                const days = daysUntil(expiry);
+            {due.map(({ label, expiry, days }) => {
                 const isUrgent = days <= 30;
                 return (
                   <div key={label} className={cn(
@@ -865,9 +909,9 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
                     <AlertCircle className={cn("h-4 w-4 shrink-0", isUrgent ? "text-[--cs-risk]" : "text-[--cs-warning]")} />
                     <div className="flex-1">
                       <span className="text-xs font-semibold text-[var(--cs-navy)]">{label}</span>
-                      <span className="text-xs text-[var(--cs-text-muted)] ml-2">expires {formatDate(expiry)}</span>
+                      <span className="text-xs text-[var(--cs-text-muted)] ml-2">{days < 0 ? "ran out" : "due"} {formatDate(expiry)}</span>
                     </div>
-                    <span className={cn("text-xs font-bold", isUrgent ? "text-[--cs-risk]" : "text-[--cs-warning]")}>{days} days</span>
+                    <span className={cn("text-xs font-bold", isUrgent ? "text-[--cs-risk]" : "text-[--cs-warning]")}>{days < 0 ? "Overdue" : `${days} days`}</span>
                     <Button
                       size="sm"
                       variant="outline"
@@ -880,7 +924,13 @@ function TransportComplianceTab({ data }: { data: VehiclesData }) {
                   </div>
                 );
               })}
-            {vehicles.every((v) => [v.mot_expiry, v.insurance_expiry, v.next_service_due].every((x) => daysUntil(x) > 90)) && (
+            {undated.length > 0 && (
+              <div className="rounded-xl border border-[--cs-warning-soft] bg-[--cs-warning-bg] px-4 py-3 text-xs text-[--cs-warning]">
+                No date recorded for: {undated.map((r) => r.label).join(", ")}. Cara can&apos;t warn you when these run out.
+              </div>
+            )}
+            {vehicles.length === 0 && <p className="text-xs text-[var(--cs-text-muted)]">No vehicles have been added yet.</p>}
+            {vehicles.length > 0 && due.length === 0 && undated.length === 0 && (
               <div className="rounded-xl bg-[--cs-success-bg] border border-[--cs-success-soft] p-4 text-center text-sm text-[--cs-success]">
                 <CheckCircle2 className="h-4 w-4 mx-auto mb-1" />No renewals due in the next 90 days.
               </div>
@@ -902,23 +952,19 @@ export default function VehiclesPage() {
 
   const { data: raw, isLoading, error } = useQuery({
     queryKey: ["vehicles"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/vehicles");
-      if (!res.ok) throw new Error("Failed to fetch vehicles data");
-      return res.json() as Promise<{ data: VehiclesData; meta: VehiclesMeta }>;
-    },
+    queryFn: () => api.get<{ data: VehiclesData; meta: VehiclesMeta }>("/vehicles"),
   });
 
   const logCheck = useMutation({
     mutationFn: (body: Record<string, string | number>) =>
-      api.post<{ linked_updates?: unknown[] }>("/api/v1/vehicles", body),
-    onSuccess: (result) => {
+      api.post<{ data: VehicleCheck; linked_updates: string[]; not_updated: string[] }>("/vehicles", body),
+    onSuccess: ({ data, linked_updates, not_updated }) => {
       queryClient.invalidateQueries({ queryKey: ["vehicles"] });
       setShowCheckForm(false);
       setCheckVehicleId(undefined);
-      if (result.linked_updates?.length) {
-        setTab("compliance");
-      }
+      if (not_updated.length > 0) careToast.followUpIncomplete("The vehicle check", not_updated);
+      else toastSuccess("Vehicle check recorded", linked_updates.join(" · ") || undefined);
+      if (data.overall_result !== "pass") setTab("fleet");
     },
   });
 
@@ -946,7 +992,7 @@ export default function VehiclesPage() {
           <ExportButton data={raw?.data?.vehicles ?? []} columns={VEHICLE_EXPORT_COLS} filename="vehicles" />
           <PrintButton title="Vehicles" subtitle="Vehicle Fleet Management" targetId="vehicles-content" />
           <SmartUploadButton variant="inline" label="Upload Certificate" uploadContext="Vehicles — MOT/service/insurance certificate upload" />
-          <Button size="sm" onClick={() => setShowCheckForm(true)}>
+          <Button size="sm" onClick={() => setShowCheckForm(true)} disabled={!raw?.data.vehicles.length}>
             <Plus className="h-3.5 w-3.5 mr-1" />Log Check
           </Button>
           <CaraStudioQuickActionButton context={{ record_type: "risk_assessment" }} />
@@ -989,7 +1035,7 @@ export default function VehiclesPage() {
 
         {error && (
           <div className="rounded-2xl bg-[--cs-risk-bg] border border-[--cs-risk-soft] p-4 text-sm text-[--cs-risk]">
-            Failed to load vehicle data. Please refresh.
+            {error.message}
           </div>
         )}
 

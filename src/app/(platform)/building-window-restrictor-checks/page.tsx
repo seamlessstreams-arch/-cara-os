@@ -260,7 +260,7 @@ export default function BuildingWindowRestrictorChecksPage() {
                     <div className="rounded-md border border-indigo-200 bg-indigo-50 p-3">
                       <div className="text-xs font-semibold text-indigo-800 uppercase mb-2">Key location</div>
                       <div className="text-sm text-indigo-900">{r.key_location ?? "—"}</div>
-                      <div className="text-xs text-indigo-700 mt-2">Keys held only by manager and deputy. Never on the window, frame or accessible to children.</div>
+                      <div className="text-xs text-indigo-700 mt-2">Keys should never be left on the window or frame, or within a child&apos;s reach.</div>
                     </div>
                     <CheckTile
                       ok={r.opening_compliance_with_100mm_rule}

@@ -23,6 +23,7 @@ import type {
   CaraSourceType,
 } from "@/types/cara-studio";
 import { CARA_REG45_THEME_LABELS } from "@/types/cara-studio";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
 
 const DEFAULT_PERIOD_DAYS = 180;
 
@@ -194,8 +195,8 @@ function collectMissingEpisodes(homeId: string, start: string, end: string): Dra
       child_id: m.child_id,
       theme: "safeguarding",
       title: `Missing episode — ${m.reference}`,
-      summary: `Risk: ${m.risk_level}; last seen ${m.location_last_seen}; duration ${m.duration_hours ?? "unknown"}h.`,
-      severity: m.risk_level,
+      summary: `${missingRiskLabel(m.risk_level)}; last seen ${m.location_last_seen}; duration ${m.duration_hours ?? "unknown"}h.`,
+      severity: missingRiskForScoring(m.risk_level),
       sentiment: "concern",
       source_type: "missing_from_care",
       source_table: "missing_episodes",

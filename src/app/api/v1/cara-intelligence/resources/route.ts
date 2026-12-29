@@ -1,9 +1,10 @@
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { ChildResource, ChildResourceType, ResourceWritingStyle, ChildResourceStatus } from "@/types/extended";
-import { readJsonBody } from "@/lib/http/read-json";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -13,21 +14,21 @@ export async function GET(req: NextRequest) {
   if (identity instanceof NextResponse) return identity;
   const denied = assertChildHomeAccess(identity, childId);
   if (denied) return denied;
-  const homeId  = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId  = homeFor(searchParams.get("home_id"));
   const status  = searchParams.get("status");
 
   let results = childId
-    ? intelligenceDb.childResources.findByChild(childId)
-    : intelligenceDb.childResources.findAll(homeId);
+    ? await intelligenceDal.childResources.findByChild(childId)
+    : await intelligenceDal.childResources.findAll(homeId);
 
   if (status) results = results.filter((r) => r.status === status);
 
   return NextResponse.json({ data: results, meta: { total: results.length } });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This resource", async (req: NextRequest) => {
   let body: Partial<ChildResource>;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   try { body = __parsed.data; }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
@@ -42,8 +43,8 @@ export async function POST(req: NextRequest) {
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
 
-  const resource = intelligenceDb.childResources.create({
-    home_id:       body.home_id ?? tenantHomeId(),
+  const resource = await intelligenceDal.childResources.create({
+    home_id:       homeFor(body.home_id),
     child_id:      body.child_id!,
     title:         body.title!,
     resource_type: body.resource_type as ChildResourceType,
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
     approved_at:   body.approved_at,
   });
 
-  intelligenceDb.caraAuditTrail.create({
+  await intelligenceDal.caraAuditTrail.create({
     home_id:      resource.home_id,
     user_id:      resource.created_by,
     child_id:     resource.child_id,
@@ -70,4 +71,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: resource }, { status: 201 });
-}
+});

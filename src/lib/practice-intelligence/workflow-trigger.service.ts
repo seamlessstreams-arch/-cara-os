@@ -366,7 +366,7 @@ export async function listPendingTriggers(hId?: string, limit: number = 20): Pro
     .order("created_at", { ascending: false })
     .limit(limit);
 
-  if (error) return getDemoTriggers(hid);
+  if (error) throw error;
   return (data ?? []) as unknown as WorkflowTrigger[];
 }
 
@@ -393,7 +393,7 @@ export async function listWorkflowTriggers(opts?: {
   if (opts?.childId) query = query.eq("child_id", opts.childId);
 
   const { data, error } = await query;
-  if (error) return getDemoTriggers(hid);
+  if (error) throw error;
   return (data ?? []) as unknown as WorkflowTrigger[];
 }
 

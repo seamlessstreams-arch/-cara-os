@@ -6,6 +6,7 @@
 // Replaces catch-all which returned raw StaffMember without enrichment.
 //
 // GET /api/v1/staff?status=active&role=...&employment_type=...
+//     (status=all also lists people who are suspended or have left)
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
@@ -15,6 +16,9 @@ import { requireFields } from "@/lib/http/require-fields";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS, canAssignRole } from "@/lib/permissions";
 import { todayStr } from "@/lib/utils";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { saving } from "@/lib/http/storage-error";
+import { requireText } from "@/lib/recording/read-input";
 
 export const dynamic = "force-dynamic";
 
@@ -34,9 +38,12 @@ export async function GET(req: NextRequest) {
   const filterType = searchParams.get("employment_type");
 
   // ── Base staff list ────────────────────────────────────────────────────────
-  let staffList = await dal.staff.findAll();
+  // "active" is everyone who works here, on probation or not. Somebody suspended
+  // or who has left is only listed when asked for.
+  const everybody = filterStatus && filterStatus !== "active";
+  let staffList = await dal.staff.findAll(everybody ? { status: "all" } : undefined);
 
-  if (filterStatus) {
+  if (everybody && filterStatus !== "all") {
     staffList = staffList.filter((s) => s.employment_status === filterStatus);
   }
   if (filterRole) {
@@ -126,7 +133,7 @@ export async function GET(req: NextRequest) {
 // via the dual-mode dal (staff_members on a live tenant, the store in demo);
 // createStaffMember strips the GENERATED full_name column and fills NOT NULL
 // defaults so a minimal form can create a seat.
-export async function POST(req: NextRequest) {
+export const POST = saving("This member of staff", async (req: NextRequest) => {
   // Creating a staff member is a MANAGE_STAFF action, exactly as editing one is
   // in the sibling [id] PATCH route. This handler had no check of any kind —
   // not a session, not a role — while `role` and `auth_user_id` were both
@@ -140,8 +147,6 @@ export async function POST(req: NextRequest) {
 
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
-  const __missing = requireFields(parsed.data, ["full_name"]);
-  if (__missing) return __missing;
 
   // Nobody may appoint above themselves. MANAGE_STAFF says you can create a
   // staff member; it does not say which. Without this a deputy manager could
@@ -161,6 +166,9 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const __missing = requireFields(parsed.data, ["first_name", "last_name"]);
+  if (__missing) return __missing;
+
   // Strip the login binding at the boundary, not just in the column allowlist.
   // The allowlist governs the SUPABASE writer only; the in-memory store used in
   // demo takes the body verbatim, so without this the two modes would disagree
@@ -168,11 +176,16 @@ export async function POST(req: NextRequest) {
   const { auth_user_id: _ignoredAuthUserId, ...body } =
     parsed.data as Record<string, unknown>;
 
-  try {
-    const created = await dal.staff.create(body);
-    return NextResponse.json({ data: created }, { status: 201 });
-  } catch (err) {
-    console.error("[api/staff] create failed:", err);
-    return NextResponse.json({ error: "Could not create the staff member" }, { status: 500 });
-  }
-}
+  const first_name = requireText(body.first_name, "A first name");
+  const last_name = requireText(body.last_name, "A last name");
+  const created = await dal.staff.create({
+    ...body,
+    first_name,
+    last_name,
+    full_name: `${first_name} ${last_name}`, // the database works this out for itself
+    created_by: auth.userId,
+    updated_by: auth.userId,
+  });
+  if (created) auditFromRequest(req, { entityType: "staff_member", entityId: created.id, action: "create", performedBy: auth.userId });
+  return NextResponse.json({ data: created }, { status: 201 });
+});

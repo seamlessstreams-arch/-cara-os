@@ -105,7 +105,7 @@ export function HomeOrganizationalLearningIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.org_learning_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.org_learning_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.org_learning_score)}</span>
             )}
           </CardTitle>
         </div>

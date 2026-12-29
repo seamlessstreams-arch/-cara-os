@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { useHomeId } from "@/lib/auth/use-home-id";
 import { currentUserId } from "@/lib/auth/current-user";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent } from "@/components/ui/card";
@@ -40,6 +39,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { ChildSelect } from "@/components/young-people/child-select";
+import type { NewRecord } from "@/types/new-record";
 // ── inlined from @/hooks/use-lac-reviews ────────────────────────────────────
 interface LACResponse {
   data: LACReview[];
@@ -59,7 +60,7 @@ function useLACReviews(params?: { childId?: string }) {
 function useCreateLACReview() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<LACReview>) => api.post<{ data: LACReview }>("/lac-reviews", data),
+    mutationFn: (data: NewRecord<LACReview>) => api.post<{ data: LACReview }>("/lac-reviews", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["lac-reviews"] }),
   });
 }
@@ -121,7 +122,6 @@ const EXPORT_COLS: ExportColumn<LACReview>[] = [
 
 // ══════════════════════════════════════════════════════════════════════════════
 export default function LACReviewsPage() {
-  const homeId = useHomeId();
   const { data: lacData, isLoading, isError, refetch } = useLACReviews();
   const createReview = useCreateLACReview();
   const reviews = useMemo(() => lacData?.data ?? [], [lacData]);
@@ -130,6 +130,7 @@ export default function LACReviewsPage() {
   const [sortBy, setSortBy] = useState("date");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showNew, setShowNew] = useState(false);
+  const [formChild, setFormChild] = useState("");
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -189,7 +190,7 @@ export default function LACReviewsPage() {
             { label: "Total Reviews",   value: stats.total,          icon: <Gavel className="h-4 w-4" />,          color: "text-blue-600" },
             { label: "Pending Actions",  value: stats.pendingActions, icon: <AlertTriangle className="h-4 w-4" />,  color: "text-amber-600" },
             { label: "Next Review",      value: stats.nextReview,     icon: <Calendar className="h-4 w-4" />,       color: "text-purple-600" },
-            { label: "All Stable",       value: stats.allStable ? "Yes" : "No", icon: <CheckCircle2 className="h-4 w-4" />, color: stats.allStable ? "text-[--cs-success]" : "text-[--cs-risk]" },
+            { label: "All Stable",       value: stats.total === 0 ? "—" : stats.allStable ? "Yes" : "No", icon: <CheckCircle2 className="h-4 w-4" />, color: stats.allStable ? "text-[--cs-success]" : "text-[--cs-risk]" },
           ].map((s) => (
             <Card key={s.label}>
               <CardContent className="p-3 flex items-center gap-3">
@@ -277,7 +278,7 @@ export default function LACReviewsPage() {
                       <p className="font-semibold">{getYPName(r.child_id)} — LAC Review</p>
                       <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
                         <span>{r.date}</span>
-                        <span>IRO: {r.iro}</span>
+                        <span>IRO: {r.iro || "not recorded"}</span>
                         <span>{r.attendees.length} attendees</span>
                         <span>{PARTICIPATION_META[r.child_participation]}</span>
                       </div>
@@ -289,58 +290,66 @@ export default function LACReviewsPage() {
                 {open && (
                   <FlatListRowDetail className="text-sm">
                       {/* Attendees */}
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Attendees</p>
-                        <div className="flex flex-wrap gap-1">
-                          {r.attendees.map((a, i) => <Badge key={i} variant="secondary" className="text-xs">{a.name} ({a.role})</Badge>)}
+                      {r.attendees.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Attendees</p>
+                          <div className="flex flex-wrap gap-1">
+                            {r.attendees.map((a, i) => <Badge key={i} variant="secondary" className="text-xs">{a.name} ({a.role})</Badge>)}
+                          </div>
                         </div>
-                      </div>
+                      )}
 
                       {/* Child views */}
                       <div>
                         <p className="font-medium text-muted-foreground mb-1">Child&apos;s Views</p>
                         <div className="bg-pink-50 p-3 rounded-lg border border-pink-200 italic text-pink-900 text-xs">
-                          {r.child_views}
+                          {r.child_views || "Not recorded yet."}
                         </div>
                       </div>
 
                       {/* Key discussions */}
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Key Discussions</p>
-                        <ul className="list-disc list-inside space-y-1 text-xs">
-                          {r.key_discussions.map((kd, i) => <li key={i}>{kd}</li>)}
-                        </ul>
-                      </div>
+                      {r.key_discussions.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Key Discussions</p>
+                          <ul className="list-disc list-inside space-y-1 text-xs">
+                            {r.key_discussions.map((kd, i) => <li key={i}>{kd}</li>)}
+                          </ul>
+                        </div>
+                      )}
 
                       {/* Recommendations */}
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Recommendations</p>
-                        <ul className="space-y-1 text-xs">
-                          {r.recommendations.map((rec, i) => (
-                            <li key={i} className="flex items-start gap-1"><Star className="h-3 w-3 mt-0.5 text-amber-500 flex-shrink-0" />{rec}</li>
-                          ))}
-                        </ul>
-                      </div>
+                      {r.recommendations.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Recommendations</p>
+                          <ul className="space-y-1 text-xs">
+                            {r.recommendations.map((rec, i) => (
+                              <li key={i} className="flex items-start gap-1"><Star className="h-3 w-3 mt-0.5 text-amber-500 flex-shrink-0" />{rec}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
 
                       {/* Actions */}
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Actions Agreed</p>
-                        <div className="space-y-1">
-                          {r.actions_agreed.map((a, i) => (
-                            <div key={i} className="flex items-center gap-2 text-xs">
-                              {a.completed ? <CheckCircle2 className="h-3.5 w-3.5 text-[--cs-success]" /> : <Clock className="h-3.5 w-3.5 text-amber-600" />}
-                              <span className={a.completed ? "line-through text-muted-foreground" : ""}>{a.action}</span>
-                              <span className="text-muted-foreground">({a.owner})</span>
-                              <Badge variant="outline" className="text-xs">Due: {a.due_date}</Badge>
-                            </div>
-                          ))}
+                      {r.actions_agreed.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Actions Agreed</p>
+                          <div className="space-y-1">
+                            {r.actions_agreed.map((a, i) => (
+                              <div key={i} className="flex items-center gap-2 text-xs">
+                                {a.completed ? <CheckCircle2 className="h-3.5 w-3.5 text-[--cs-success]" /> : <Clock className="h-3.5 w-3.5 text-amber-600" />}
+                                <span className={a.completed ? "line-through text-muted-foreground" : ""}>{a.action}</span>
+                                <span className="text-muted-foreground">({a.owner})</span>
+                                <Badge variant="outline" className="text-xs">Due: {a.due_date}</Badge>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                      </div>
+                      )}
 
                       <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                        <div><p className="text-xs text-muted-foreground">Venue</p><p className="font-medium text-xs">{r.venue}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Next Review</p><p className="font-medium text-xs">{r.next_review_date}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Care Plan Updated</p><p className="font-medium text-xs">{r.care_plan_updated ? "Yes" : "No"}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Venue</p><p className="font-medium text-xs">{r.venue || "Not recorded"}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Next Review</p><p className="font-medium text-xs">{r.next_review_date || "Not set"}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Care Plan Updated</p><p className="font-medium text-xs">{r.care_plan_updated === null ? "Not recorded" : r.care_plan_updated ? "Yes" : "No"}</p></div>
                       </div>
 
                       {r.notes && (
@@ -376,12 +385,14 @@ export default function LACReviewsPage() {
           <form onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
-            const childId = fd.get("child_id") as string;
             const reviewType = fd.get("review_type") as string;
             const participation = fd.get("child_participation") as string;
-            if (!childId || !reviewType || !participation) return;
+            if (!formChild || !reviewType || !participation) {
+              toast.error("Please choose the young person, the review type and how the child took part.");
+              return;
+            }
             createReview.mutate({
-              child_id: childId, review_type: reviewType as LACReviewType,
+              child_id: formChild, review_type: reviewType as LACReviewType,
               date: fd.get("date") as string || todayStr(),
               iro: fd.get("iro") as string || "", venue: fd.get("venue") as string || "",
               attendees: [], child_participation: participation as LACChildParticipation,
@@ -390,17 +401,14 @@ export default function LACReviewsPage() {
               recommendations: [], outcome: null, actions_agreed: [],
               next_review_date: fd.get("next_review_date") as string || "",
               placement_stability: null, care_plan_updated: null,
-              notes: "", recorded_by: currentUserId(), home_id: homeId,
+              notes: "", recorded_by: currentUserId(),
             }, {
-              onSuccess: () => { toast.success("LAC review recorded"); setShowNew(false); },
-              onError: () => toast.error("Failed to save review"),
+              onSuccess: () => { toast.success("LAC review recorded"); setShowNew(false); setFormChild(""); },
             });
           }} className="space-y-3">
             <div>
-              <label htmlFor="6e4b-young-person" className="text-sm font-medium">Young Person</label>
-              <Select name="child_id"><SelectTrigger id="6e4b-young-person"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>{children.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <label htmlFor="6e4b-young-person" className="text-sm font-medium">Young Person *</label>
+              <ChildSelect id="6e4b-young-person" value={formChild} onChange={setFormChild} />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -408,7 +416,7 @@ export default function LACReviewsPage() {
                 <Input id="6e4b-date" name="date" type="date" />
               </div>
               <div>
-                <label htmlFor="6e4b-review-type" className="text-sm font-medium">Review Type</label>
+                <label htmlFor="6e4b-review-type" className="text-sm font-medium">Review Type *</label>
                 <Select name="review_type"><SelectTrigger id="6e4b-review-type"><SelectValue placeholder="Type" /></SelectTrigger>
                   <SelectContent>{Object.entries(TYPE_META).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent>
                 </Select>
@@ -423,7 +431,7 @@ export default function LACReviewsPage() {
               <Input id="6e4b-venue" name="venue" placeholder="Where was the review held?" />
             </div>
             <div>
-              <label htmlFor="6e4b-participation" className="text-sm font-medium">Child&apos;s Participation</label>
+              <label htmlFor="6e4b-participation" className="text-sm font-medium">Child&apos;s Participation *</label>
               <Select name="child_participation"><SelectTrigger id="6e4b-participation"><SelectValue placeholder="How did the child take part?" /></SelectTrigger>
                 <SelectContent>{Object.entries(PARTICIPATION_META).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
               </Select>

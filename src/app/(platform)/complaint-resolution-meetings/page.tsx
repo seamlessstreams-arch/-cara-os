@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -138,7 +139,7 @@ export default function ComplaintResolutionMeetingsPage() {
           <p className="text-xs text-muted-foreground">Total Meetings</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{total > 0 ? Math.round((resolved / total) * 100) : null}%</p>
+          <p className="text-2xl font-bold text-green-600">{formatRate(total > 0 ? Math.round((resolved / total) * 100) : null)}</p>
           <p className="text-xs text-muted-foreground">Resolution Rate</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

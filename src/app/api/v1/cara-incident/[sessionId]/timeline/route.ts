@@ -5,19 +5,20 @@
 
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { ENTRY_TYPES } from "@/lib/cara-incident/cara-incident-engine";
-import { findSession, addTimelineEntry, currentUserId, buildSessionBundle } from "@/lib/cara-incident/incident-service";
+import { buildSessionBundle, changeSession } from "@/lib/cara-incident/incident-service";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving } from "@/lib/http/storage-error";
 
-export async function POST(req: Request, ctx: { params: Promise<{ sessionId: string }> }) {
+export const POST = saving("This note", async (req: NextRequest, ctx: { params: Promise<{ sessionId: string }> }) => {
   const { sessionId } = await ctx.params;
-  const session = findSession(sessionId);
-  if (!session) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
-
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
-  const body = (__parsed.data);
+  const body = __parsed.data;
   const raw_text = String(body.raw_text ?? "").trim();
   const entry_type = String(body.entry_type ?? "observation");
 
@@ -26,6 +27,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
     return NextResponse.json({ ok: false, error: "Unknown entry type." }, { status: 400 });
   }
 
-  addTimelineEntry({ session, entry_type, raw_text, user_id: currentUserId(req) });
-  return NextResponse.json({ ok: true, data: buildSessionBundle(session) }, { status: 201 });
-}
+  const record = await changeSession(sessionId, auth.userId, (_session, note) => note(entry_type, raw_text));
+  if (!record) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
+  return NextResponse.json({ ok: true, data: await buildSessionBundle(record) }, { status: 201 });
+});

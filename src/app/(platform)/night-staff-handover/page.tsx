@@ -367,9 +367,9 @@ export default function NightStaffHandoverPage() {
                         )}
                       </div>
                       <p className="font-semibold">
-                        {getStaffName(r.evening_staff)} <span className="text-muted-foreground font-normal">→</span>{" "}
-                        {getStaffName(r.night_staff)} <span className="text-muted-foreground font-normal">→</span>{" "}
-                        {getStaffName(r.morning_staff)}
+                        {r.evening_staff ? getStaffName(r.evening_staff) : "Not recorded"} <span className="text-muted-foreground font-normal">→</span>{" "}
+                        {r.night_staff ? getStaffName(r.night_staff) : "Not recorded"} <span className="text-muted-foreground font-normal">→</span>{" "}
+                        {r.morning_staff ? getStaffName(r.morning_staff) : "Not recorded"}
                       </p>
                       <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1 flex-wrap">
                         <span className="flex items-center gap-1">

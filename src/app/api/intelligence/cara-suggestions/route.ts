@@ -70,5 +70,5 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ ok: true, item: null, persisted: true });
   }
 
-  return NextResponse.json({ ok: true, persisted: false });
+  return NextResponse.json({ error: "Cara has no suggestion here to decide on." }, { status: 404 });
 }

@@ -28,8 +28,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { todayStr, cn } from "@/lib/utils";
+import { todayStr, cn, formatDateTime } from "@/lib/utils";
 import { CaraCompose } from "@/components/cara/cara-compose";
+import { useAuthContext } from "@/contexts/auth-context";
+import { usePermissions } from "@/hooks/use-permissions";
+import { api } from "@/hooks/use-api";
+import { currentUserId } from "@/lib/auth/current-user";
+import { appRoleToCaraRole } from "@/lib/cara/cara-permissions";
+import { errorMessage } from "@/lib/http/error-message";
+import { APP_ROLE_LABELS, PERMISSIONS, type AppRole } from "@/lib/permissions";
+import { getStaffName } from "@/lib/seed-data";
 import {
   Sparkles,
   Loader2,
@@ -151,6 +159,15 @@ const PLAN_LABEL: Record<string, string> = {
   reg_45: "Reg 45",
 };
 
+type Decision = "approve" | "edit" | "reject" | "request_rewrite";
+
+const RECORDED: Record<Decision, string> = {
+  approve: "Approved",
+  edit: "Your wording is saved. It is still a draft",
+  reject: "Rejected",
+  request_rewrite: "Rewrite requested",
+};
+
 export default function ManagementOversightPage() {
   // ─── Input form state ──────────────────────────────────────────────────────
   const [recordId, setRecordId] = useState("");
@@ -173,8 +190,13 @@ export default function ManagementOversightPage() {
   const [rewriteInstructions, setRewriteInstructions] = useState("");
   const [decisionPending, setDecisionPending] = useState<null | string>(null);
   const [decisionMessage, setDecisionMessage] = useState<string | null>(null);
-  const [auditTrail, setAuditTrail] = useState<AuditEntry[]>([]);
-  const [actorUserId, setActorUserId] = useState("manager_demo_user");
+  /** Approved and rejected are final. */
+  const [decided, setDecided] = useState(false);
+  /** Null when it could not be loaded. */
+  const [auditTrail, setAuditTrail] = useState<AuditEntry[] | null>([]);
+  const { currentUser, currentRole } = useAuthContext();
+  const { can } = usePermissions();
+  const actorUserId = currentUser?.id ?? currentUserId();
 
   const canSubmit = useMemo(
     () => recordId.trim().length > 0 && recordText.trim().length > 30,
@@ -187,34 +209,26 @@ export default function ManagementOversightPage() {
     setError(null);
     setResult(null);
     setDecisionMessage(null);
+    setDecided(false);
+    setEditing(false);
+    setRejectionReason("");
+    setRewriteInstructions("");
     setAuditTrail([]);
     try {
-      const res = await fetch("/api/cara/management-oversight", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          recordId: recordId.trim(),
-          recordType,
-          recordText: recordText.trim(),
-          childPseudonym: childPseudonym.trim() || undefined,
-          recordDate: recordDate || undefined,
-          authorRole: authorRole.trim() || undefined,
-          actorUserId,
-        }),
+      const { data } = await api.post<{ data: AnalysisResult }>("/api/cara/management-oversight", {
+        recordId: recordId.trim(),
+        recordType,
+        recordText: recordText.trim(),
+        childPseudonym: childPseudonym.trim() || undefined,
+        recordDate: recordDate || undefined,
+        authorRole: authorRole.trim() || undefined,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Engine error");
-      } else {
-        setResult(data.data);
-        setEditedDraft(data.data.review.oversightDraft);
-        setEditedSummary(data.data.review.ofstedSummary);
-        if (data.data.persisted && data.data.reviewId) {
-          await loadAudit(data.data.reviewId);
-        }
-      }
+      setResult(data);
+      setEditedDraft(data.review.oversightDraft);
+      setEditedSummary(data.review.ofstedSummary);
+      if (data.reviewId) await loadAudit(data.reviewId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setAnalysing(false);
     }
@@ -222,33 +236,25 @@ export default function ManagementOversightPage() {
 
   async function loadAudit(reviewId: string) {
     try {
-      const res = await fetch(`/api/cara/management-oversight?id=${reviewId}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      const entries: AuditEntry[] | undefined = data.data?.oversight_audit_log;
-      if (Array.isArray(entries)) setAuditTrail(entries);
+      const { data } = await api.get<{ data: { oversight_audit_log: AuditEntry[] } }>(
+        `/api/cara/management-oversight?id=${reviewId}`,
+      );
+      setAuditTrail(data.oversight_audit_log);
     } catch {
-      // Audit fetch failures are non-fatal.
+      setAuditTrail(null);
     }
   }
 
   // ─── Manager decision ──────────────────────────────────────────────────────
-  async function decide(decision: "approve" | "edit" | "reject" | "request_rewrite") {
+  async function decide(decision: Decision) {
     if (!result?.reviewId) {
-      setDecisionMessage(
-        "Persistence is not active in this environment — decisions cannot be audit-logged. Configure Supabase to enable.",
-      );
+      setDecisionMessage("Decisions are not kept in the demo.");
       return;
     }
     setDecisionPending(decision);
     setDecisionMessage(null);
     try {
-      const body: Record<string, unknown> = {
-        reviewId: result.reviewId,
-        decision,
-        actorUserId,
-        actorRole: "registered_manager",
-      };
+      const body: Record<string, unknown> = { reviewId: result.reviewId, decision };
       if (decision === "approve" && editing) body.editedOversight = editedDraft;
       if (decision === "approve" && editing) body.editedSummary = editedSummary;
       if (decision === "edit") {
@@ -259,20 +265,13 @@ export default function ManagementOversightPage() {
       if (decision === "request_rewrite")
         body.rewriteInstructions = rewriteInstructions.trim();
 
-      const res = await fetch("/api/cara/management-oversight", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setDecisionMessage(data.error ?? "Decision failed");
-      } else {
-        setDecisionMessage(`Recorded: ${decision.replace(/_/g, " ")}.`);
-        if (result.reviewId) await loadAudit(result.reviewId);
-      }
+      const { not_updated } = await api.patch<{ not_updated: string[] }>("/api/cara/management-oversight", body);
+      setDecisionMessage([`${RECORDED[decision]}.`, ...not_updated].join(" "));
+      setDecided(decision === "approve" || decision === "reject");
+      if (decision === "approve" || decision === "edit") setEditing(false);
+      await loadAudit(result.reviewId);
     } catch (e) {
-      setDecisionMessage(e instanceof Error ? e.message : String(e));
+      setDecisionMessage(errorMessage(e));
     } finally {
       setDecisionPending(null);
     }
@@ -350,20 +349,13 @@ export default function ManagementOversightPage() {
                 placeholder="e.g. Senior RCW"
               />
             </div>
-            <div>
-              <label htmlFor="bf7e-actor-user-id-your-sign-in-for-aud" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Actor user ID (your sign-in for audit log)</label>
-              <Input id="bf7e-actor-user-id-your-sign-in-for-aud"
-                value={actorUserId}
-                onChange={(e) => setActorUserId(e.target.value)}
-              />
-            </div>
           </div>
           <div>
             <CaraCompose
               value={recordText}
               onChange={setRecordText}
               actorUserId={actorUserId}
-              actorRole="registered_manager"
+              actorRole={appRoleToCaraRole(currentRole)}
               sourceModule="management_oversight"
               sourceRecordType={recordType}
               sourceRecordId={recordId || undefined}
@@ -389,7 +381,7 @@ export default function ManagementOversightPage() {
           <div className="flex items-center justify-end gap-2">
             <Button
               onClick={handleAnalyse}
-              disabled={!canSubmit || analysing}
+              disabled={!canSubmit || analysing || !can(PERMISSIONS.ADD_OVERSIGHT)}
               className="gap-2"
             >
               {analysing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
@@ -640,10 +632,9 @@ export default function ManagementOversightPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="text-xs text-[var(--cs-text-muted)]">
-                Acting as <span className="font-medium text-[var(--cs-text-secondary)]">{actorUserId}</span> ·
                 {result?.reviewId
-                  ? ` review ${result.reviewId}`
-                  : " persistence not active — decisions cannot be audit-logged in this environment"}
+                  ? <>Your decision is recorded as <span className="font-medium text-[var(--cs-text-secondary)]">{getStaffName(actorUserId)}</span>.</>
+                  : "Decisions are not kept in the demo."}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -670,7 +661,7 @@ export default function ManagementOversightPage() {
               <div className="flex flex-wrap gap-2">
                 <Button
                   onClick={() => decide("approve")}
-                  disabled={decisionPending !== null}
+                  disabled={decided || decisionPending !== null}
                   className="gap-1.5 bg-emerald-600 hover:bg-emerald-700"
                 >
                   {decisionPending === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
@@ -679,7 +670,7 @@ export default function ManagementOversightPage() {
                 <Button
                   variant="outline"
                   onClick={() => decide("edit")}
-                  disabled={decisionPending !== null || !editing}
+                  disabled={decided || decisionPending !== null || !editing}
                   className="gap-1.5"
                   title={!editing ? "Toggle Edit on the draft first" : undefined}
                 >
@@ -689,7 +680,7 @@ export default function ManagementOversightPage() {
                 <Button
                   variant="outline"
                   onClick={() => decide("request_rewrite")}
-                  disabled={decisionPending !== null || rewriteInstructions.trim().length === 0}
+                  disabled={decided || decisionPending !== null || rewriteInstructions.trim().length === 0}
                   className="gap-1.5"
                 >
                   {decisionPending === "request_rewrite" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
@@ -698,7 +689,7 @@ export default function ManagementOversightPage() {
                 <Button
                   variant="outline"
                   onClick={() => decide("reject")}
-                  disabled={decisionPending !== null || rejectionReason.trim().length === 0}
+                  disabled={decided || decisionPending !== null || rejectionReason.trim().length === 0}
                   className="gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
                 >
                   {decisionPending === "reject" ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
@@ -722,10 +713,10 @@ export default function ManagementOversightPage() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              {auditTrail.length === 0 ? (
-                <p className="text-xs text-[var(--cs-text-muted)]">
-                  No audit entries — either persistence is not configured, or no events have been logged yet.
-                </p>
+              {!auditTrail ? (
+                <p className="text-xs text-red-700">The history of this review could not be loaded.</p>
+              ) : auditTrail.length === 0 ? (
+                <p className="text-xs text-[var(--cs-text-muted)]">Nothing recorded yet.</p>
               ) : (
                 <ol className="space-y-3">
                   {auditTrail.map((e) => (
@@ -735,12 +726,12 @@ export default function ManagementOversightPage() {
                           {e.event_type.replace(/_/g, " ")}
                         </Badge>
                         <span className="text-xs text-[var(--cs-text-muted)]">
-                          {new Date(e.created_at).toLocaleString()}
+                          {formatDateTime(e.created_at)}
                         </span>
                       </div>
                       <div className="text-xs text-[var(--cs-text-secondary)]">
-                        {e.actor_user_id ? `by ${e.actor_user_id}` : "system"}
-                        {e.actor_role ? ` · ${e.actor_role}` : ""}
+                        {e.actor_user_id ? `by ${getStaffName(e.actor_user_id)}` : "system"}
+                        {e.actor_role ? ` · ${APP_ROLE_LABELS[e.actor_role as AppRole] ?? e.actor_role}` : ""}
                       </div>
                       {Object.keys(e.event_detail).length > 0 ? (
                         <pre className="mt-1 text-xs text-[var(--cs-text-muted)] bg-slate-50 rounded p-2 overflow-x-auto">

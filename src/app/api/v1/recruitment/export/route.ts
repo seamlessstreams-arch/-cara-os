@@ -8,21 +8,14 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { dal } from "@/lib/db/dal";
+import { loading } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
 import { candidateAuditCsv, timeToAppointCsv, scrCsv } from "@/lib/recruitment/csv-export";
-import type { CandidateProfile, CandidateCheck } from "@/types/recruitment";
 import { todayStr } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
-
-async function safeList<T>(p: Promise<unknown>): Promise<T[]> {
-  try {
-    const r = await p;
-    return Array.isArray(r) ? (r as T[]) : [];
-  } catch {
-    return [];
-  }
-}
 
 function csv(name: string, body: string): NextResponse {
   const today = todayStr();
@@ -36,10 +29,14 @@ function csv(name: string, body: string): NextResponse {
   });
 }
 
-export async function GET(req: NextRequest) {
+// A file that couldn't be read is refused, not handed over empty: an empty
+// Single Central Record says nobody has been checked.
+export const GET = loading("The recruitment export", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_RECRUITMENT);
+  if (auth instanceof NextResponse) return auth;
   const type = req.nextUrl.searchParams.get("type");
 
-  const candidates = await safeList<CandidateProfile>(dal.candidateProfiles.findAll());
+  const candidates = await dal.candidateProfiles.findAll();
 
   if (type === "audit") {
     return csv("recruitment-audit", candidateAuditCsv(candidates));
@@ -50,21 +47,12 @@ export async function GET(req: NextRequest) {
   }
 
   if (type === "scr") {
-    // Fetch checks per candidate in parallel. This is O(n) queries — fine for
-    // the current recruitment scale (dozens of candidates), and simpler than
-    // adding a bulk findByHome accessor for a report that runs on demand.
-    const entries = await Promise.all(
-      candidates.map(async (c) => {
-        const checks = await safeList<CandidateCheck>(dal.candidateChecks.findByCandidate(c.id));
-        return [c.id, checks] as const;
-      }),
-    );
-    const map = new Map(entries);
-    return csv("scr", scrCsv(candidates, map));
+    const checks = await dal.candidateChecks.findAll();
+    return csv("scr", scrCsv(candidates, new Map(candidates.map((c) => [c.id, checks.filter((k) => k.candidate_id === c.id)]))));
   }
 
   return NextResponse.json(
     { error: "Unknown export type. Use ?type=audit | time-to-appoint | scr" },
     { status: 400 },
   );
-}
+});

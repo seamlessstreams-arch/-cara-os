@@ -8,6 +8,7 @@
 
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatRate } from "@/lib/metrics/rate";
 import {
   ClipboardCheck, ChevronRight, Brain, Loader2,
 } from "lucide-react";
@@ -80,7 +81,7 @@ export function AdmissionAssessmentCard() {
             <p className="text-[10px] text-muted-foreground">Children</p>
           </div>
           <div className={cn("text-center rounded-lg p-2.5", (home_metrics.average_stability_score ?? 0) >= 70 ? "bg-green-50" : "bg-amber-50")}>
-            <p className={cn("text-lg font-bold tabular-nums", (home_metrics.average_stability_score ?? 0) >= 70 ? "text-[--cs-success]" : "text-[--cs-warning]")}>{home_metrics.average_stability_score}%</p>
+            <p className={cn("text-lg font-bold tabular-nums", (home_metrics.average_stability_score ?? 0) >= 70 ? "text-[--cs-success]" : "text-[--cs-warning]")}>{formatRate(home_metrics.average_stability_score)}</p>
             <p className="text-[10px] text-muted-foreground">Stability</p>
           </div>
           <div className={cn("text-center rounded-lg p-2.5", home_metrics.children_at_risk === 0 ? "bg-green-50" : "bg-amber-50")}>
@@ -112,7 +113,7 @@ export function AdmissionAssessmentCard() {
             </div>
             <div className="rounded border p-2">
               <span className="text-muted-foreground">Breakdown risk:</span>{" "}
-              <span className="font-semibold">{home_metrics.placement_breakdown_risk}%</span>
+              <span className="font-semibold">{formatRate(home_metrics.placement_breakdown_risk)}</span>
             </div>
           </div>
         </div>

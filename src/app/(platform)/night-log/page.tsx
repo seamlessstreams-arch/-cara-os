@@ -223,9 +223,8 @@ export default function NightLogPage() {
                     {/* checks timeline per child */}
                     <div>
                       <p className="font-medium mb-2 flex items-center gap-1"><Eye className="h-4 w-4 text-purple-600" /> Night Checks</p>
-                      {["yp_alex", "yp_jordan", "yp_casey"].map((ypId) => {
+                      {[...new Set(entry.checks.map((c) => c.child_id))].map((ypId) => {
                         const childChecks = entry.checks.filter((c) => c.child_id === ypId);
-                        if (childChecks.length === 0) return null;
                         return (
                           <div key={ypId} className="mb-2">
                             <p className="text-xs font-medium mb-1">{getYPName(ypId)}</p>
@@ -288,7 +287,7 @@ export default function NightLogPage() {
                       <p className="text-xs text-[--cs-success]">{entry.handover_to_morning}</p>
                     </div>
 
-                    <SmartLinkPanel sourceType="night_log" sourceId={entry.id} childId="yp_alex" compact />
+                    <SmartLinkPanel sourceType="night_log" sourceId={entry.id} compact />
                   </FlatListRowDetail>
                 )}
               </div>

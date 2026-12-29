@@ -18,6 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { cn } from "@/lib/utils";
@@ -286,7 +287,7 @@ export default function SaferRecruitmentTrackerPage() {
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Applied {rec.application_date} · {done}/{total} checks ({pct}%)
+                      Applied {rec.application_date} · {done}/{total} checks ({formatRate(pct)})
                       {rec.proposed_start_date && ` · Proposed start ${rec.proposed_start_date}`}
                       {" "}· Recruited by {getStaffName(rec.recruited_by)}
                     </p>
@@ -299,7 +300,7 @@ export default function SaferRecruitmentTrackerPage() {
                         "h-full rounded-full",
                         (pct ?? 0) === 100 ? "bg-green-400" : (pct ?? 0) >= 50 ? "bg-blue-400" : "bg-amber-400",
                       )}
-                      style={{ width: `${pct}%` }}
+                      style={{ width: `${pct ?? 0}%` }}
                     />
                   </div>
                   {expandedId === rec.id ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}

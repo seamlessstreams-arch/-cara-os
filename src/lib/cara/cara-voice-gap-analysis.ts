@@ -48,6 +48,8 @@ export interface VoiceGap {
   evidenceSummary: string;
   lastVoiceDate?: string;
   daysSinceVoice?: number;
+  /** The incident the child has not been asked about, when that is the gap. */
+  incidentId?: string;
 }
 
 export interface VoiceGapScanConfig {
@@ -175,6 +177,7 @@ export function scanVoiceGaps(
             severity: incident.severity === "critical" ? "urgent" : "high",
             recommendation: "Arrange a key work session focused on the incident. Ask the child how they felt, what they need, and whether they feel safe. Record their words directly. Do not lead the conversation — let the child share at their own pace.",
             evidenceSummary: `Incident ${incident.id} on ${incident.date} (${incident.severity} ${incident.type}). No post-incident voice record found within ${postIncidentMaxDays} days.`,
+            incidentId: incident.id,
           });
         }
       }

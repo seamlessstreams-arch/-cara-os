@@ -8,7 +8,9 @@
 // routing failures. Implements CLAUDE.md "notify relevant staff in-app".
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
+import { childNameOrText, staffNameOrText } from "@/lib/seed-data";
 import { useHomeId } from "@/lib/auth/use-home-id";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -103,7 +105,7 @@ const SEVERITY_ORDER: NotificationSeverity[] = ["critical", "warning", "info"];
 export default function NotificationsPage() {
   const HOME_ID = useHomeId();
   const [includeDismissed, setIncludeDismissed] = useState(false);
-  const { data, refetch, isFetching, isLoading } = useCareEventsNotifications(
+  const { data, refetch, isFetching, isLoading, error } = useCareEventsNotifications(
     HOME_ID,
     { includeDismissed },
   );
@@ -131,6 +133,7 @@ export default function NotificationsPage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading notifications…</p>}
+      {error && !data && <FeedError error={error} />}
 
       {stream && (
         <div className="space-y-6">
@@ -227,7 +230,7 @@ function NotificationCard({
           <Badge variant="outline" className="text-xs">{SOURCE_LABEL[item.source]}</Badge>
           <Badge variant="outline" className="text-xs">{AUDIENCE_LABEL[item.audience]}</Badge>
           {item.target_staff_id && (
-            <Badge variant="outline" className="text-xs">{item.target_staff_id}</Badge>
+            <Badge variant="outline" className="text-xs">{staffNameOrText(item.target_staff_id)}</Badge>
           )}
           {isRead && <Badge variant="outline" className="text-xs">Read</Badge>}
           {isDismissed && <Badge variant="outline" className="text-xs">Dismissed</Badge>}
@@ -239,7 +242,7 @@ function NotificationCard({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <p className="text-xs text-slate-500">
             {new Date(item.created_at).toLocaleString()}
-            {item.child_id && <> · {item.child_id}</>}
+            {item.child_id && <> · {childNameOrText(item.child_id)}</>}
           </p>
           <div className="flex gap-2">
             {isRead ? (

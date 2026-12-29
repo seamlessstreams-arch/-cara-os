@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { Badge } from "@/components/ui/badge";
@@ -198,7 +199,7 @@ export default function WorkforceSupervisionPage() {
         <div className="rounded-xl border border-[var(--cs-border)] bg-white p-3 text-center">
           <TrendingUp className={cn("h-4 w-4 mx-auto mb-1", (stats.compliant ?? 0) >= 80 ? "text-emerald-500" : (stats.compliant ?? 0) >= 60 ? "text-amber-500" : "text-red-500")} />
           <div className={cn("text-lg font-bold tabular-nums", (stats.compliant ?? 0) >= 80 ? "text-emerald-700" : (stats.compliant ?? 0) >= 60 ? "text-amber-700" : "text-red-700")}>
-            {stats.compliant}%
+            {formatRate(stats.compliant)}
           </div>
           <div className="text-[10px] text-[var(--cs-text-muted)]">Compliance</div>
         </div>

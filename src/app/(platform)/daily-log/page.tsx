@@ -38,7 +38,8 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import { getStaffName, getYPName } from "@/lib/seed-data";
-import { cn, formatDate, todayStr, daysFromNow } from "@/lib/utils";
+import { cn, formatDate, londonTimeStr, todayStr, daysFromNow } from "@/lib/utils";
+import { careToast } from "@/lib/toast";
 import { InlinePracticeReasoning } from "@/components/cara-reasoning/inline-practice-reasoning";
 import { InlineRelationalPanel } from "@/components/relational-timeline/inline-relational-panel";
 import { WritingAssistantInline } from "@/components/writing-assistant/writing-assistant-inline";
@@ -169,21 +170,22 @@ function NewEntryForm({ onClose, onSuccess }: NewEntryFormProps) {
   const currentYP = ypQuery.data?.data ?? [];
   const qc = useQueryClient();
   const createMutation = useMutation({
-    mutationFn: (data: { child_id: string; entry_type: DailyLogEntry["entry_type"]; content: string; mood_score?: number | null; is_significant?: boolean; requires_action?: boolean; action_notes?: string | null }) =>
+    mutationFn: (data: Pick<DailyLogEntry, "child_id" | "date" | "time" | "entry_type" | "content" | "mood_score" | "is_significant">) =>
       api.post<{ data: DailyLogEntry }>("/daily-log", data),
     onSuccess: () => {
-      // careToast.dailyLogSaved();
+      careToast.dailyLogSaved();
       qc.invalidateQueries({ queryKey: ["daily-log"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
+      onSuccess();
     },
-    onError: () => {
-      // careToast.actionFailed("Save daily log");
-    },
+    onError: (err) => careToast.actionFailed("Save daily log", err),
   });
   const { currentUser, currentRole } = useAuthContext();
 
   const [childId, setChildId] = useState(currentYP[0]?.id ?? "");
   const [entryType, setEntryType] = useState<DailyLogEntry["entry_type"]>("general");
+  const [date, setDate] = useState(todayStr());
+  const [time, setTime] = useState(londonTimeStr());
   const [content, setContent] = useState("");
   const [moodScore, setMoodScore] = useState<number | null>(null);
   const [isSignificant, setIsSignificant] = useState(false);
@@ -200,17 +202,20 @@ function NewEntryForm({ onClose, onSuccess }: NewEntryFormProps) {
     };
   }, [childId, content, isSignificant]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  const canSave = !!childId && !!date && !!content.trim();
+
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!content.trim()) return;
-    await createMutation.mutateAsync({
+    if (!canSave) return;
+    createMutation.mutate({
       child_id: childId,
+      date,
+      time,
       entry_type: entryType,
       content: content.trim(),
       mood_score: moodScore,
       is_significant: isSignificant,
     });
-    onSuccess();
   }
 
   return (
@@ -232,6 +237,7 @@ function NewEntryForm({ onClose, onSuccess }: NewEntryFormProps) {
                 onChange={(e) => setChildId(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
               >
+                {!childId && <option value="">Select young person…</option>}
                 {currentYP.map((yp) => (
                   <option key={yp.id} value={yp.id}>{yp.preferred_name || yp.first_name}</option>
                 ))}
@@ -249,6 +255,15 @@ function NewEntryForm({ onClose, onSuccess }: NewEntryFormProps) {
                   <option key={t} value={t} className="capitalize">{t.charAt(0).toUpperCase() + t.slice(1)}</option>
                 ))}
               </select>
+            </div>
+            {/* When it happened: now, unless it is being written up later */}
+            <div>
+              <label htmlFor="7998-date" className="text-xs font-medium text-slate-500 mb-1 block">Date</label>
+              <Input id="7998-date" type="date" max={todayStr()} value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="7998-time" className="text-xs font-medium text-slate-500 mb-1 block">Time</label>
+              <Input id="7998-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
             </div>
           </div>
 
@@ -334,7 +349,7 @@ function NewEntryForm({ onClose, onSuccess }: NewEntryFormProps) {
             <Button
               type="submit"
               size="sm"
-              disabled={!content.trim() || createMutation.isPending}
+              disabled={!canSave || createMutation.isPending}
               className="flex-1"
             >
               {createMutation.isPending ? (
@@ -384,7 +399,7 @@ function LogEntryCard({ entry }: { entry: DailyLogEntry }) {
               <span className="text-xs text-violet-600 flex items-center gap-1">
                 <Heart className="h-2.5 w-2.5" />{ypName}
               </span>
-              <span className="text-xs text-slate-400">{entry.time} · {staffFirst}</span>
+              <span className="text-xs text-slate-400">{entry.time?.slice(0, 5) || "Time not recorded"} · {staffFirst}</span>
               {entry.is_significant && (
                 <Badge className="text-[9px] rounded-full bg-[--cs-warning-bg] text-[--cs-warning]">
                   <Star className="h-2.5 w-2.5 mr-0.5" />Significant

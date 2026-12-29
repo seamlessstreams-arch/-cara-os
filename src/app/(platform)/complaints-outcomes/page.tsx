@@ -40,7 +40,8 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
+import { cn, londonDayDiff, todayStr } from "@/lib/utils";
+import { StaffSelect } from "@/components/staff/staff-select";
 import { getStaffName, getYPName } from "@/lib/seed-data";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import type {
@@ -57,6 +58,7 @@ import {
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 /* ── local colour maps ──────────────────────────────────────────────── */
 const OUTCOME_COLOUR: Record<ComplaintOutcome, string> = {
   upheld: "bg-red-50 text-red-700 border-red-200",
@@ -84,7 +86,7 @@ export default function ComplaintsOutcomesPage() {
   });
   const entries = data?.data ?? [];
   const createMutation = useMutation({
-    mutationFn: (data: Partial<ComplaintOutcomeRecord>) =>
+    mutationFn: (data: NewRecord<ComplaintOutcomeRecord>) =>
       api.post("/api/v1/complaint-outcome-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["complaint-outcome-records"] }),
   });
@@ -103,6 +105,11 @@ export default function ComplaintsOutcomesPage() {
   const [newSource, setNewSource] = useState<ComplaintSource | "">("");
   const [newTheme, setNewTheme] = useState<ComplaintTheme | "">("");
   const [newSummary, setNewSummary] = useState("");
+  const [newOutcome, setNewOutcome] = useState<ComplaintOutcome>("ongoing");
+  const [newInvestigator, setNewInvestigator] = useState("");
+  const [newResolved, setNewResolved] = useState("");
+  const [newFindings, setNewFindings] = useState("");
+  const [newLessons, setNewLessons] = useState("");
 
   const resetForm = () => {
     setNewComplaintDate("");
@@ -110,6 +117,11 @@ export default function ComplaintsOutcomesPage() {
     setNewSource("");
     setNewTheme("");
     setNewSummary("");
+    setNewOutcome("ongoing");
+    setNewInvestigator("");
+    setNewResolved("");
+    setNewFindings("");
+    setNewLessons("");
   };
 
   const handleCreate = () => {
@@ -117,22 +129,36 @@ export default function ComplaintsOutcomesPage() {
       toast.error("Please fill in all required fields");
       return;
     }
+    if (newOutcome !== "ongoing" && !newResolved) {
+      toast.error("Add the date it was resolved, or leave the outcome as ongoing");
+      return;
+    }
+    const resolved = newOutcome === "ongoing" ? null : newResolved;
     createMutation.mutate(
       {
         complaint_date: newComplaintDate,
         complainant: newComplainant,
-        source: newSource as ComplaintSource,
-        theme: newTheme as ComplaintTheme,
+        source: newSource,
+        theme: newTheme,
         summary: newSummary,
+        outcome: newOutcome,
+        investigated_by: newInvestigator,
+        date_resolved: resolved,
+        response_time_days: resolved ? londonDayDiff(resolved, new Date(newComplaintDate)) : null,
+        child_id: null,
+        findings: newFindings.trim(),
+        lessons_learned: newLessons.trim(),
+        practice_changes: [],
+        complainant_satisfied: null,
+        escalated: false,
+        escalated_to: null,
+        ofsted_notified: false,
       },
       {
         onSuccess: () => {
           toast.success("Complaint outcome recorded");
           resetForm();
           setShowNew(false);
-        },
-        onError: () => {
-          toast.error("Failed to record complaint outcome");
         },
       }
     );
@@ -162,7 +188,7 @@ export default function ComplaintsOutcomesPage() {
       switch (sortBy) {
         case "date": return b.complaint_date.localeCompare(a.complaint_date);
         case "outcome": return a.outcome.localeCompare(b.outcome);
-        case "response": return a.response_time_days - b.response_time_days;
+        case "response": return (a.response_time_days ?? 9999) - (b.response_time_days ?? 9999);
         default: return 0;
       }
     });
@@ -174,8 +200,9 @@ export default function ComplaintsOutcomesPage() {
   const upheldOrPartial = entries.filter(
     (e) => e.outcome === "upheld" || e.outcome === "partially_upheld"
   ).length;
-  const avgResponse = entries.length > 0
-    ? Math.round(entries.reduce((sum, e) => sum + e.response_time_days, 0) / entries.length)
+  const responseTimes = entries.flatMap((e) => e.response_time_days ?? []);
+  const avgResponse = responseTimes.length > 0
+    ? Math.round(responseTimes.reduce((sum, days) => sum + days, 0) / responseTimes.length)
     : null;
   const lessonsCount = entries.filter((e) => e.lessons_learned.trim().length > 0).length;
 
@@ -187,9 +214,9 @@ export default function ComplaintsOutcomesPage() {
     { header: "Source", accessor: (r: ComplaintOutcomeRecord) => COMPLAINT_SOURCE_LABEL[r.source] },
     { header: "Theme", accessor: (r: ComplaintOutcomeRecord) => COMPLAINT_THEME_LABEL[r.theme] },
     { header: "Outcome", accessor: (r: ComplaintOutcomeRecord) => COMPLAINT_OUTCOME_LABEL[r.outcome] },
-    { header: "Investigated By", accessor: (r: ComplaintOutcomeRecord) => getStaffName(r.investigated_by) },
+    { header: "Investigated By", accessor: (r: ComplaintOutcomeRecord) => (r.investigated_by ? getStaffName(r.investigated_by) : "") },
     { header: "Date Resolved", accessor: (r: ComplaintOutcomeRecord) => r.date_resolved ?? "" },
-    { header: "Response Time (Days)", accessor: (r: ComplaintOutcomeRecord) => r.response_time_days },
+    { header: "Response Time (Days)", accessor: (r: ComplaintOutcomeRecord) => r.response_time_days ?? "" },
     { header: "Young Person", accessor: (r: ComplaintOutcomeRecord) => r.child_id ? getYPName(r.child_id) : "" },
     { header: "Summary", accessor: (r: ComplaintOutcomeRecord) => r.summary },
     { header: "Findings", accessor: (r: ComplaintOutcomeRecord) => r.findings },
@@ -223,7 +250,7 @@ export default function ComplaintsOutcomesPage() {
           {[
             { label: "Total Complaints", value: total, icon: ClipboardCheck, colour: "text-indigo-600" },
             { label: "Upheld / Partial", value: upheldOrPartial, icon: AlertTriangle, colour: upheldOrPartial > 0 ? "text-amber-600" : "text-emerald-600" },
-            { label: "Avg Response (Days)", value: `${(avgResponse ?? 0)}`, icon: Clock, colour: (avgResponse ?? 0) > 28 ? "text-red-600" : "text-emerald-600" },
+            { label: "Avg Response (Days)", value: avgResponse ?? "—", icon: Clock, colour: (avgResponse ?? 0) > 28 ? "text-red-600" : "text-emerald-600" },
             { label: "Lessons Documented", value: lessonsCount, icon: BookOpen, colour: "text-teal-600" },
           ].map((s) => (
             <div key={s.label} className="rounded-xl border bg-white p-4 flex items-center gap-3">
@@ -300,7 +327,8 @@ export default function ComplaintsOutcomesPage() {
           )}
           {filtered.map((entry) => {
             const isExpanded = expanded === entry.id;
-            const withinTarget = entry.response_time_days <= 28;
+            const days = entry.response_time_days;
+            const withinTarget = days !== null && days <= 28;
             return (
               <div
                 key={entry.id}
@@ -325,14 +353,14 @@ export default function ComplaintsOutcomesPage() {
                         <Badge variant="outline" className="text-[10px] px-1.5 py-0">
                           {COMPLAINT_THEME_LABEL[entry.theme]}
                         </Badge>
-                        {!withinTarget && entry.outcome !== "ongoing" && (
+                        {days !== null && !withinTarget && (
                           <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-red-50 text-red-700 border-red-200">
                             Exceeded 28-day target
                           </Badge>
                         )}
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {entry.complaint_date} · {COMPLAINT_SOURCE_LABEL[entry.source]} · {entry.response_time_days} day response
+                        {entry.complaint_date} · {COMPLAINT_SOURCE_LABEL[entry.source]} · {days === null ? "response pending" : `${days} day response`}
                         {entry.child_id ? ` · Re: ${getYPName(entry.child_id)}` : ""}
                       </p>
                     </div>
@@ -377,7 +405,7 @@ export default function ComplaintsOutcomesPage() {
                         </CardTitle>
                       </CardHeader>
                       <CardContent>
-                        <p className="text-sm text-[var(--cs-text-secondary)]">{entry.findings}</p>
+                        <p className="text-sm text-[var(--cs-text-secondary)]">{entry.findings || "Not recorded yet"}</p>
                       </CardContent>
                     </Card>
 
@@ -387,7 +415,7 @@ export default function ComplaintsOutcomesPage() {
                         <BookOpen className="h-4 w-4 text-teal-600" />
                         <p className="text-xs font-semibold text-teal-700 uppercase tracking-wide">Lessons Learned</p>
                       </div>
-                      <p className="text-sm text-[var(--cs-text-secondary)]">{entry.lessons_learned}</p>
+                      <p className="text-sm text-[var(--cs-text-secondary)]">{entry.lessons_learned || "Not recorded yet"}</p>
                     </div>
 
                     {/* practice changes */}
@@ -412,7 +440,7 @@ export default function ComplaintsOutcomesPage() {
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                       <div>
                         <span className="text-muted-foreground">Investigated By:</span>{" "}
-                        <span className="font-medium">{getStaffName(entry.investigated_by)}</span>
+                        <span className="font-medium">{entry.investigated_by ? getStaffName(entry.investigated_by) : "Not recorded"}</span>
                       </div>
                       <div>
                         <span className="text-muted-foreground">Date Resolved:</span>{" "}
@@ -420,8 +448,8 @@ export default function ComplaintsOutcomesPage() {
                       </div>
                       <div>
                         <span className="text-muted-foreground">Response Time:</span>{" "}
-                        <span className={cn("font-medium", withinTarget ? "text-emerald-600" : "text-red-600")}>
-                          {entry.response_time_days} days {withinTarget ? "(within target)" : "(exceeded target)"}
+                        <span className={cn("font-medium", days === null ? "" : withinTarget ? "text-emerald-600" : "text-red-600")}>
+                          {days === null ? "Pending" : `${days} days ${withinTarget ? "(within target)" : "(exceeded target)"}`}
                         </span>
                       </div>
                       <div>
@@ -478,7 +506,7 @@ export default function ComplaintsOutcomesPage() {
 
       {/* ── new outcome dialog ─────────────────────────────────────── */}
       <Dialog open={showNew} onOpenChange={(open) => { setShowNew(open); if (!open) resetForm(); }}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Record Complaint Outcome</DialogTitle>
           </DialogHeader>
@@ -532,6 +560,37 @@ export default function ComplaintsOutcomesPage() {
                 value={newSummary}
                 onChange={(e) => setNewSummary(e.target.value)}
               />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-outcome">Outcome</Label>
+                <Select value={newOutcome} onValueChange={(v) => setNewOutcome(v as ComplaintOutcome)}>
+                  <SelectTrigger id="new-outcome"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(COMPLAINT_OUTCOME_LABEL).map(([k, v]) => (
+                      <SelectItem key={k} value={k}>{v}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {newOutcome !== "ongoing" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="new-resolved">Date Resolved</Label>
+                  <Input id="new-resolved" type="date" min={newComplaintDate} max={todayStr()} value={newResolved} onChange={(e) => setNewResolved(e.target.value)} />
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-investigator">Investigated By</Label>
+              <StaffSelect id="new-investigator" value={newInvestigator} onChange={setNewInvestigator} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-findings">Findings</Label>
+              <Textarea id="new-findings" rows={2} value={newFindings} onChange={(e) => setNewFindings(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-lessons">Lessons Learned</Label>
+              <Textarea id="new-lessons" rows={2} value={newLessons} onChange={(e) => setNewLessons(e.target.value)} />
             </div>
           </div>
           <DialogFooter>

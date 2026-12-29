@@ -10,6 +10,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useHomeId } from "@/lib/auth/use-home-id";
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -47,7 +48,7 @@ const SEVERITY_BADGE: Record<ExportAbuseSeverity, string> = {
 export default function ExportAbusePage() {
   const HOME_ID = useHomeId();
   interface Response { data: ExportAbuseReport }
-  const { data, refetch, isFetching, isLoading } = useQuery({
+  const { data, refetch, isFetching, isLoading, error } = useQuery({
     queryKey: ["export-abuse", HOME_ID],
     queryFn: () =>
       api.get<Response>(
@@ -69,6 +70,7 @@ export default function ExportAbusePage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading…</p>}
+      {error && !data && <FeedError error={error} />}
       {r && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

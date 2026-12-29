@@ -135,7 +135,7 @@ export default function PlacementAnniversariesPage() {
           <p className="text-xs text-muted-foreground">Difficult Dates</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildAgreed ? "100%" : `${records.filter((a) => a.child_agreed).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{records.length === 0 ? "—" : allChildAgreed ? "100%" : `${records.filter((a) => a.child_agreed).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Child Agreed</p>
         </div>
       </div>

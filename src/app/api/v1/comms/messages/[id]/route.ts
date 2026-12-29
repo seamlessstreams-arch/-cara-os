@@ -2,13 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
 import { resolveCommsUser, auditComms } from "@/lib/comms/comms-service";
 import { isManagerRole } from "@/lib/comms/comms-access";
-import { persistCommsMessage } from "@/lib/supabase/comms";
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 
 export const dynamic = "force-dynamic";
 
 // PATCH /api/v1/comms/messages/[id]  → edit own message (keeps edit history).
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const PATCH = saving("This edit", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
   const user = await resolveCommsUser(req);
   const msg = await dal.commsMessages.findById(id);
@@ -33,12 +33,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     edit_history: [...msg.edit_history, { body: msg.body, edited_at: new Date().toISOString(), edited_by: user.id }],
   });
   auditComms("message_edited", user, id, {});
-  if (updated) void persistCommsMessage(updated);
   return NextResponse.json({ data: updated });
-}
+});
 
 // DELETE /api/v1/comms/messages/[id]  → SOFT delete (author or manager). Never hard-deleted.
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const DELETE = saving("This change", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
   const user = await resolveCommsUser(req);
   const msg = await dal.commsMessages.findById(id);
@@ -48,8 +47,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   }
   if (msg.investigation_hold) return NextResponse.json({ error: "Message is under investigation hold" }, { status: 423 });
 
-  const updated = await dal.commsMessages.patch(id, { is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: user.id });
+  await dal.commsMessages.patch(id, { is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: user.id });
   auditComms("message_deleted", user, id, {});
-  if (updated) void persistCommsMessage(updated);
   return NextResponse.json({ data: { id, is_deleted: true } });
-}
+});

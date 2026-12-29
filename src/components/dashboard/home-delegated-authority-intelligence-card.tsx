@@ -98,7 +98,7 @@ export function HomeDelegatedAuthorityIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.authority_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.authority_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.authority_score)}</span>
             )}
           </CardTitle>
         </div>

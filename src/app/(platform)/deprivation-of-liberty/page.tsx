@@ -1,8 +1,6 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { currentUserId } from "@/lib/auth/current-user";
-import { useAuthContext } from "@/contexts/auth-context";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -31,7 +29,7 @@ import {
   Scale,
   Loader2,
 } from "lucide-react";
-import { cn, todayStr } from "@/lib/utils";
+import { cn, daysFromNow, todayStr } from "@/lib/utils";
 import { getStaffName, getYPName, YOUNG_PEOPLE, STAFF } from "@/lib/seed-data";
 import {
   DoLRecord,
@@ -50,6 +48,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { Tick, YesNoSelect } from "@/components/forms/questions";
 /* ── data hooks (inlined from use-dol-records) ─────────────────────────────── */
 
 const DOL_RECORDS_KEY = "dol-records";
@@ -65,7 +65,7 @@ function useDoLRecords(childId?: string) {
 function useCreateDoLRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<DoLRecord>) =>
+    mutationFn: (data: NewRecord<DoLRecord>) =>
       api.post(DOL_RECORDS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [DOL_RECORDS_KEY] }),
   });
@@ -75,6 +75,20 @@ function useCreateDoLRecord() {
 
 const STATUS_CLR: Record<DoLReviewStatus, string> = { current: "bg-amber-100 text-amber-800", under_review: "bg-blue-100 text-blue-800", removed: "bg-green-100 text-green-800", expired: "bg-slate-100 text-[var(--cs-text-secondary)]", court_pending: "bg-purple-100 text-purple-800" };
 const STATUS_BORDER: Record<DoLReviewStatus, string> = { current: "border-l-amber-400", under_review: "border-l-blue-400", removed: "border-l-green-400", expired: "border-l-slate-300", court_pending: "border-l-purple-400" };
+
+const blankRestriction = () => ({
+  child_id: "",
+  restriction_type: "" as DoLRestrictionType | "",
+  description: "",
+  proportionate: null as boolean | null,
+  necessary_justification: "",
+  child_consulted: false,
+  child_views: "",
+  legal_basis: "care_plan" as DoLLegalBasis,
+  authorised_by_id: "",
+  date_imposed: todayStr(),
+  review_date: daysFromNow(30),
+});
 
 /* ── page ──────────────────────────────────────────────────────────────────── */
 
@@ -87,42 +101,33 @@ export default function DeprivationOfLibertyPage() {
   const [filterStatus, setFilterStatus] = useState("all");
   const [sortBy, setSortBy] = useState("newest");
   const [showNew, setShowNew] = useState(false);
-  // Who authorised a restriction on a child's liberty is the record.
-  const { currentUser, identityUnresolved } = useAuthContext();
+  const [dolForm, setDolForm] = useState(blankRestriction);
+  const setDF = (part: Partial<ReturnType<typeof blankRestriction>>) => setDolForm((p) => ({ ...p, ...part }));
 
-  const [dolForm, setDolForm] = useState({
-    child_id: "",
-    restriction_type: "" as DoLRestrictionType | "",
-    description: "",
-    necessary_justification: "",
-    child_views: "",
-    legal_basis: "care_plan" as DoLLegalBasis,
-    authorised_by_id: "",
-    date_imposed: todayStr(),
-    review_date: "",
-  });
-  const setDF = (k: keyof typeof dolForm, v: string) => setDolForm((p) => ({ ...p, [k]: v }));
-
-  const handleCreateRestriction = async (e: React.FormEvent) => {
+  const handleCreateRestriction = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || identityUnresolved) return;
     if (!dolForm.child_id || !dolForm.restriction_type || !dolForm.description.trim()) {
       toast.error("Young person, restriction type and description are required.");
       return;
     }
-    await createRestriction.mutateAsync({
+    // Who authorised a restriction on a child's liberty is the record.
+    if (!dolForm.authorised_by_id) { toast.error("Please say who authorised this."); return; }
+    if (dolForm.proportionate === null) { toast.error("Please say whether this is in proportion to the risk."); return; }
+    if (!dolForm.review_date) { toast.error("Please give the date this will be reviewed."); return; }
+    createRestriction.mutate({
       child_id: dolForm.child_id,
-      restriction_type: dolForm.restriction_type as DoLRestrictionType,
+      restriction_type: dolForm.restriction_type,
       description: dolForm.description.trim(),
       legal_basis: dolForm.legal_basis,
       authorised_by_id: dolForm.authorised_by_id,
       date_imposed: dolForm.date_imposed,
-      review_date: dolForm.review_date || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-      status: "current" as DoLReviewStatus,
-      proportionate: true,
+      review_date: dolForm.review_date,
+      status: "current",
+      proportionate: dolForm.proportionate,
       necessary_justification: dolForm.necessary_justification,
-      child_consulted: false,
+      child_consulted: dolForm.child_consulted,
       child_views: dolForm.child_views,
+      // This form doesn't ask about these.
       sw_consulted: false,
       sw_views: "",
       ilo_consulted: false,
@@ -132,10 +137,13 @@ export default function DeprivationOfLibertyPage() {
       impact_on_child: "",
       review_history: [],
       notes: "",
+    }, {
+      onSuccess: () => {
+        toast.success("Restriction logged.");
+        setDolForm(blankRestriction());
+        setShowNew(false);
+      },
     });
-    toast.success("Restriction logged.");
-    setDolForm({ child_id: "", restriction_type: "", description: "", necessary_justification: "", child_views: "", legal_basis: "care_plan", authorised_by_id: currentUserId(), date_imposed: todayStr(), review_date: "" });
-    setShowNew(false);
   };
 
   const filtered = useMemo(() => {
@@ -258,6 +266,7 @@ export default function DeprivationOfLibertyPage() {
                         {getYPName(r.child_id)} — {DOL_RESTRICTION_TYPE_LABEL[r.restriction_type]}
                         <Badge variant="outline" className={STATUS_CLR[r.status]}>{DOL_REVIEW_STATUS_LABEL[r.status]}</Badge>
                         {r.court_authorised && <Badge variant="outline" className="bg-purple-100 text-purple-800">Court Order</Badge>}
+                        {!r.proportionate && <Badge variant="outline" className="bg-red-100 text-red-800">Not In Proportion</Badge>}
                         {!r.child_consulted && <Badge variant="outline" className="bg-red-100 text-red-800">Child Not Consulted</Badge>}
                       </CardTitle>
                       <p className="text-sm text-muted-foreground">
@@ -274,12 +283,12 @@ export default function DeprivationOfLibertyPage() {
 
                     <div className="bg-amber-50 border border-amber-200 rounded p-2">
                       <p className="font-medium text-xs text-amber-800 mb-1">Justification (Necessity & Proportionality)</p>
-                      <p className="text-xs text-amber-700">{r.necessary_justification}</p>
+                      <p className="text-xs text-amber-700">{r.necessary_justification || "Not recorded"}</p>
                     </div>
 
                     <div className="bg-blue-50 border border-blue-200 rounded p-2">
                       <p className="font-medium text-xs text-blue-800 mb-1">Child&apos;s Views</p>
-                      <p className="text-xs text-blue-700">{r.child_views}</p>
+                      <p className="text-xs text-blue-700">{r.child_views || "Not recorded"}</p>
                     </div>
 
                     {r.sw_views && (
@@ -302,7 +311,7 @@ export default function DeprivationOfLibertyPage() {
 
                     <div className="bg-purple-50 border border-purple-200 rounded p-2">
                       <p className="font-medium text-xs text-purple-800 mb-1">Impact on Child</p>
-                      <p className="text-xs text-purple-700">{r.impact_on_child}</p>
+                      <p className="text-xs text-purple-700">{r.impact_on_child || "Not recorded"}</p>
                     </div>
 
                     {r.review_history.length > 0 && (
@@ -323,7 +332,7 @@ export default function DeprivationOfLibertyPage() {
                       </div>
                     )}
 
-                    <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground text-xs">{r.notes}</p></div>
+                    {r.notes && <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground text-xs">{r.notes}</p></div>}
 
                     <SmartLinkPanel sourceType="dol_record" sourceId={r.id} childId={r.child_id} compact />
                   </CardContent>
@@ -345,14 +354,14 @@ export default function DeprivationOfLibertyPage() {
           <form onSubmit={handleCreateRestriction} className="space-y-3">
             <div>
               <Label htmlFor="1877-young-person">Young Person *</Label>
-              <Select value={dolForm.child_id} onValueChange={(v) => setDF("child_id", v)}>
+              <Select value={dolForm.child_id} onValueChange={(v) => setDF({ child_id: v })}>
                 <SelectTrigger id="1877-young-person"><SelectValue placeholder="Select YP" /></SelectTrigger>
                 <SelectContent>{YOUNG_PEOPLE.filter((y) => y.status === "current").map((y) => <SelectItem key={y.id} value={y.id}>{y.first_name} {y.last_name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div>
               <Label htmlFor="1877-restriction-type">Restriction Type *</Label>
-              <Select value={dolForm.restriction_type} onValueChange={(v) => setDF("restriction_type", v)}>
+              <Select value={dolForm.restriction_type} onValueChange={(v) => setDF({ restriction_type: v as DoLRestrictionType })}>
                 <SelectTrigger id="1877-restriction-type"><SelectValue placeholder="Select type" /></SelectTrigger>
                 <SelectContent>
                   {(Object.entries(DOL_RESTRICTION_TYPE_LABEL) as [DoLRestrictionType, string][]).map(([k, v]) => (
@@ -362,24 +371,26 @@ export default function DeprivationOfLibertyPage() {
               </Select>
             </div>
             <div><Label htmlFor="1877-legal-basis">Legal Basis</Label>
-              <Select value={dolForm.legal_basis} onValueChange={(v) => setDF("legal_basis", v)}>
+              <Select value={dolForm.legal_basis} onValueChange={(v) => setDF({ legal_basis: v as DoLLegalBasis })}>
                 <SelectTrigger id="1877-legal-basis"><SelectValue /></SelectTrigger>
                 <SelectContent>{(Object.entries(DOL_LEGAL_BASIS_LABEL) as [DoLLegalBasis, string][]).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
               </Select>
             </div>
-            <div><Label htmlFor="1877-authorised-by">Authorised By</Label>
-              <Select value={dolForm.authorised_by_id} onValueChange={(v) => setDF("authorised_by_id", v)}>
-                <SelectTrigger id="1877-authorised-by"><SelectValue /></SelectTrigger>
+            <div><Label htmlFor="1877-authorised-by">Authorised By *</Label>
+              <Select value={dolForm.authorised_by_id} onValueChange={(v) => setDF({ authorised_by_id: v })}>
+                <SelectTrigger id="1877-authorised-by"><SelectValue placeholder="Select staff member" /></SelectTrigger>
                 <SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => <SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <div><Label htmlFor="1877-date-imposed">Date Imposed</Label><Input id="1877-date-imposed" type="date" max={todayStr()} value={dolForm.date_imposed} onChange={(e) => setDF("date_imposed", e.target.value)} /></div>
-              <div><Label htmlFor="1877-review-date">Review Date</Label><Input id="1877-review-date" type="date" value={dolForm.review_date} onChange={(e) => setDF("review_date", e.target.value)} /></div>
+              <div><Label htmlFor="1877-date-imposed">Date Imposed</Label><Input id="1877-date-imposed" type="date" max={todayStr()} value={dolForm.date_imposed} onChange={(e) => setDF({ date_imposed: e.target.value })} /></div>
+              <div><Label htmlFor="1877-review-date">Review Date *</Label><Input id="1877-review-date" type="date" value={dolForm.review_date} onChange={(e) => setDF({ review_date: e.target.value })} /></div>
             </div>
-            <div><Label htmlFor="1877-description">Description *</Label><Textarea id="1877-description" placeholder="Describe the restriction in detail..." value={dolForm.description} onChange={(e) => setDF("description", e.target.value)} /></div>
-            <div><Label htmlFor="1877-justification">Justification</Label><Textarea id="1877-justification" placeholder="Why is this necessary and proportionate?" value={dolForm.necessary_justification} onChange={(e) => setDF("necessary_justification", e.target.value)} /></div>
-            <div><Label htmlFor="1877-child-apos-s-views">Child&apos;s Views</Label><Textarea id="1877-child-apos-s-views" placeholder="What does the child think about this restriction?" value={dolForm.child_views} onChange={(e) => setDF("child_views", e.target.value)} /></div>
+            <div><Label htmlFor="1877-description">Description *</Label><Textarea id="1877-description" placeholder="Describe the restriction in detail..." value={dolForm.description} onChange={(e) => setDF({ description: e.target.value })} /></div>
+            <div><Label htmlFor="1877-proportionate">Is this in proportion to the risk? *</Label><YesNoSelect id="1877-proportionate" value={dolForm.proportionate} onChange={(proportionate) => setDF({ proportionate })} /></div>
+            <div><Label htmlFor="1877-justification">Justification</Label><Textarea id="1877-justification" placeholder="Why is this necessary and proportionate?" value={dolForm.necessary_justification} onChange={(e) => setDF({ necessary_justification: e.target.value })} /></div>
+            <Tick checked={dolForm.child_consulted} onChange={(child_consulted) => setDF({ child_consulted })}>We asked the child what they think</Tick>
+            <div><Label htmlFor="1877-child-apos-s-views">Child&apos;s Views</Label><Textarea id="1877-child-apos-s-views" placeholder="What does the child think about this restriction?" value={dolForm.child_views} onChange={(e) => setDF({ child_views: e.target.value })} /></div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
               <Button type="submit" disabled={createRestriction.isPending}>{createRestriction.isPending ? "Logging…" : "Log Restriction"}</Button>

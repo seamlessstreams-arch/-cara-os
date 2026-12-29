@@ -3,6 +3,7 @@ import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
 import { dal } from "@/lib/db";
 import { getStaffName, getYPName } from "@/lib/seed-data";
 import { buildRelationalTimeline } from "@/lib/relational-timeline/relational-timeline-engine";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: NextRequest) {
   try {
+    await knowPeople();
     const { searchParams } = new URL(req.url);
     const childId = searchParams.get("child_id") ?? searchParams.get("childId");
 

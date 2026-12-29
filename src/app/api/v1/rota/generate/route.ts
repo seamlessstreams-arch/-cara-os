@@ -4,45 +4,42 @@
 // the rota without writing; "publish" persists the proposal as real scheduled
 // shifts. Already-published dates and staff on approved leave / sickness are
 // skipped so the published rota reflects who is genuinely rostered.
-import { NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
+import { NextRequest, NextResponse } from "next/server";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { dal } from "@/lib/db";
+import { saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
 import { planShiftGeneration } from "@/lib/rota/shift-generation";
 import type { ShiftType } from "@/lib/constants";
 import { readJsonBody } from "@/lib/http/read-json";
-import { todayStr } from "@/lib/utils";
+import { addDays, todayStr } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-function addDays(date: string, n: number): string {
-  return new Date(Date.parse(`${date}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-}
-
-export async function POST(req: Request) {
-  const [leaveRequestsList, shiftPatternsList, shiftsList, staffList, staffSicknessRecordsList] = await Promise.all([
-      dal.leave.findAll(),
-      dal.shiftPatterns.findAll(),
-      dal.shifts.findAll(),
-      dal.staff.findAll(),
-      dal.staffSicknessRecords.findAll(),
-    ]);
-  let body: Record<string, unknown> = {};
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  try { body = __parsed.data; } catch { body = {}; }
+export const POST = saving("This rota", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_ROTA);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const { data: body } = parsed;
 
   const today = todayStr();
   const from = typeof body.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.from) ? body.from : today;
   const to = typeof body.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.to) ? body.to : addDays(from, 13);
   const mode = body.mode === "publish" ? "publish" : "preview";
 
-  // Existing (non-cancelled) shifts in range — don't double-book.
-  const existingKeys = new Set<string>();
-  for (const s of shiftsList ?? []) {
-    const d = String(s.date).slice(0, 10);
-    if (d >= from && d <= to && s.status !== "cancelled" && s.staff_id) existingKeys.add(`${s.staff_id}|${d}`);
-  }
+  const [leaveRequestsList, shiftPatternsList, shiftsList, staffList, staffSicknessRecordsList] = await Promise.all([
+    dal.leave.findAll(),
+    dal.shiftPatterns.findAll(),
+    dal.shifts.findBetween(from, to),
+    dal.staff.findAll(),
+    dal.staffSicknessRecords.findAll(),
+  ]);
+
+  // Days somebody is already on the rota. That includes a shift they were marked
+  // absent from: their pattern must not put them back on it.
+  const existingKeys = new Set(shiftsList.filter((s) => s.staff_id).map((s) => `${s.staff_id}|${s.date}`));
 
   // Unavailable: approved leave + sickness spanning each date (same rule as the cover view).
   const unavailable = new Set<string>();
@@ -69,29 +66,14 @@ export async function POST(req: Request) {
 
   let published = 0;
   if (mode === "publish") {
-    const actor = req.headers.get("x-user-id") || req.headers.get("cs_user_id") || "system";
-    for (const c of plan.candidates) {
-      db.shifts.create({
-        staff_id: c.staff_id,
-        date: c.date,
-        shift_type: c.shift_type as ShiftType,
-        start_time: c.start_time,
-        end_time: c.end_time,
-        break_minutes: 0,
-        actual_start: null,
-        actual_end: null,
-        clock_in_at: null,
-        clock_out_at: null,
-        overtime_minutes: 0,
-        notes: "Generated from shift pattern",
-        status: "scheduled",
-        is_open_shift: false,
-        home_id: c.shift_type ? (shiftPatternsList?.find((p) => p.id === c.pattern_id)?.home_id ?? tenantHomeId()) : tenantHomeId(),
-        created_by: actor,
-        updated_by: actor,
-      });
-      published += 1;
+    const shifts = await dal.shifts.create(plan.candidates.map((c) => ({
+      staff_id: c.staff_id, date: c.date, shift_type: c.shift_type as ShiftType, start_time: c.start_time, end_time: c.end_time,
+      notes: "Generated from shift pattern", created_by: auth.userId,
+    })));
+    for (const shift of shifts) {
+      auditFromRequest(req, { entityType: "shift", entityId: shift.id, action: "create", after: { ...shift }, performedBy: auth.userId });
     }
+    published = shifts.length;
   }
 
   return NextResponse.json({
@@ -107,4 +89,4 @@ export async function POST(req: Request) {
       by_date: plan.by_date,
     },
   });
-}
+});

@@ -50,6 +50,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { usePostHolder } from "@/components/staff/staff-select";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { PrintButton } from "@/components/ui/print-button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -169,6 +171,10 @@ const buildSections = (homeName: string): SoPSection[] => [
 export default function StatementOfPurposePage() {
   const homeName = useHomeName();
   const SECTIONS = buildSections(homeName);
+  const manager = usePostHolder("registered_manager");
+  const urn = useHomeProfile().data?.home?.ofsted_urn;
+  // The capacity, version and review dates are the demo's. Cara doesn't keep a live home's.
+  const live = isLiveTenant();
   const [expanded, setExpanded] = useState<string | null>("range");
 
   const lastFullReview = "2026-01-15";
@@ -198,18 +204,18 @@ export default function StatementOfPurposePage() {
             </div>
             <div>
               <p className="text-muted-foreground text-xs">Registered Manager</p>
-              <p className="font-medium">Olivia Hayes</p>
+              <p className="font-medium">{manager || "Not recorded"}</p>
             </div>
             <div>
               <p className="text-muted-foreground text-xs">Ofsted URN</p>
-              <p className="font-medium">SC XXXXXX</p>
+              <p className="font-medium">{urn || "Not recorded"}</p>
             </div>
-            <div>
+            {!live && <div>
               <p className="text-muted-foreground text-xs">Max Children</p>
               <p className="font-medium">4</p>
-            </div>
+            </div>}
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm mt-4">
+          {!live && <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm mt-4">
             <div className="flex items-center gap-1">
               <Calendar className="h-3 w-3 text-muted-foreground" />
               <span className="text-xs text-muted-foreground">Version:</span>
@@ -229,11 +235,11 @@ export default function StatementOfPurposePage() {
               <CheckCircle2 className={cn("h-3 w-3", reviewsDue > 0 ? "text-orange-600" : "text-green-600")} />
               <span className="text-xs">{reviewsDue > 0 ? `${reviewsDue} section(s) need review` : "All sections current"}</span>
             </div>
-          </div>
+          </div>}
         </div>
 
         {/* ── alert ─────────────────────────────────────────────── */}
-        {reviewsDue > 0 && (
+        {!live && reviewsDue > 0 && (
           <div className="rounded-lg border-l-4 border-orange-400 bg-orange-50 p-4">
             <div className="flex items-start gap-2">
               <AlertTriangle className="h-5 w-5 text-orange-600 mt-0.5" />

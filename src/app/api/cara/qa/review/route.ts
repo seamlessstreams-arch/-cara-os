@@ -4,18 +4,19 @@
 // Reviews records for quality, identifies gaps, and generates QA feedback.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { readJsonBody } from "@/lib/http/read-json";
+import { readActorBody } from "@/lib/http/read-actor";
 import { errorStatus } from "@/lib/http/error-message";
 import { NextRequest, NextResponse } from "next/server";
 import { CaraQualityAssuranceEngine } from "@/lib/cara/qa/qa-engine";
 import { sanitiseErrorForClient } from "@/lib/cara/core/errors";
 import type { CaraQAReviewRequest } from "@/lib/cara/core/types";
+import { routerRoleFor } from "@/lib/cara/rbac/ai-permissions";
 
 const qaEngine = new CaraQualityAssuranceEngine();
 
 export async function POST(req: NextRequest) {
   try {
-    const __jb0 = await readJsonBody(req); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
+    const __jb0 = await readActorBody(req, routerRoleFor); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
 
     if (!body.recordId || !body.recordType || !body.recordContent || !body.userId || !body.userRole || !body.organisationId || !body.homeId) {
       return NextResponse.json(

@@ -9,6 +9,7 @@
 
 import React, { useId, useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { staffNameOrText } from "@/lib/seed-data";
 // ── Data hooks (inlined from the former use-maintenance wrapper) ──────────────
 
 interface MaintenanceResponse {
@@ -75,7 +77,7 @@ const MAINTENANCE_EXPORT_COLS: ExportColumn<MaintenanceItem>[] = [
   { header: "Priority", accessor: (m) => m.priority },
   { header: "Status", accessor: (m) => m.status },
   { header: "Due Date", accessor: (m) => m.due_date },
-  { header: "Assigned To", accessor: (m) => m.assigned_to },
+  { header: "Assigned To", accessor: (m) => m.assigned_to && staffNameOrText(m.assigned_to) },
   { header: "Notes", accessor: (m) => m.notes },
   { header: "Recurring", accessor: (m) => m.recurring ? "Yes" : "No" },
 ];
@@ -123,6 +125,11 @@ const EMPTY_FORM = {
   due_date: "", assigned_to: "", notes: "", recurring: false,
 };
 
+const isPastDue = (item: MaintenanceItem, today: string) => item.status !== "completed" && !!item.due_date && item.due_date < today;
+
+/** Soonest first; jobs nobody gave a date come last. */
+const byDueDate = (a: MaintenanceItem, b: MaintenanceItem) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
+
 // ── Maintenance item card ────────────────────────────────────────────────────
 
 function MaintenanceCard({
@@ -137,7 +144,7 @@ function MaintenanceCard({
   const Icon = CAT_ICONS[item.category] || Wrench;
   const catColors = CAT_COLORS[item.category] || CAT_COLORS.general;
   const today = todayStr();
-  const isOverdue = item.status !== "completed" && item.due_date < today;
+  const isOverdue = isPastDue(item, today);
 
   return (
     <div className={cn(
@@ -165,12 +172,12 @@ function MaintenanceCard({
         </div>
         <div className="text-xs text-[var(--cs-text-muted)] mt-0.5 line-clamp-1">
           {item.notes || CAT_LABELS[item.category] || item.category}
-          {item.assigned_to && <span className="ml-1">· {item.assigned_to}</span>}
+          {item.assigned_to && <span className="ml-1">· {staffNameOrText(item.assigned_to)}</span>}
         </div>
       </div>
       <div className="text-right shrink-0">
-        <div className="text-xs text-[var(--cs-text-muted)]">{formatDate(item.due_date)}</div>
-        {isOverdue && (
+        <div className="text-xs text-[var(--cs-text-muted)]">{formatDate(item.due_date) || "No due date"}</div>
+        {item.due_date && isOverdue && (
           <div className="text-[10px] text-red-600 font-medium mt-0.5">
             {Math.ceil((new Date(today).getTime() - new Date(item.due_date).getTime()) / 86400000)}d overdue
           </div>
@@ -222,7 +229,7 @@ export default function MaintenancePage() {
     const scheduled = items.filter((m) => m.status === "scheduled");
     const completed = items.filter((m) => m.status === "completed");
     const urgent = items.filter((m) => m.priority === "urgent" && m.status !== "completed");
-    const overdue = items.filter((m) => m.status !== "completed" && m.due_date < today);
+    const overdue = items.filter((m) => isPastDue(m, today));
     return {
       open: open.length,
       scheduled: scheduled.length,
@@ -268,21 +275,21 @@ export default function MaintenancePage() {
         case "priority": {
           const aPrio = PRIO_SORT[a.priority] ?? 99;
           const bPrio = PRIO_SORT[b.priority] ?? 99;
-          return aPrio !== bPrio ? aPrio - bPrio : a.due_date.localeCompare(b.due_date);
+          return aPrio !== bPrio ? aPrio - bPrio : byDueDate(a, b);
         }
         case "date":
-          return a.due_date.localeCompare(b.due_date);
+          return byDueDate(a, b);
         case "category":
           return a.category.localeCompare(b.category);
         case "smart":
         default: {
-          const aOverdue = a.status !== "completed" && a.due_date < today ? 0 : 1;
-          const bOverdue = b.status !== "completed" && b.due_date < today ? 0 : 1;
+          const aOverdue = isPastDue(a, today) ? 0 : 1;
+          const bOverdue = isPastDue(b, today) ? 0 : 1;
           if (aOverdue !== bOverdue) return aOverdue - bOverdue;
           const aPrio = PRIO_SORT[a.priority] ?? 99;
           const bPrio = PRIO_SORT[b.priority] ?? 99;
           if (aPrio !== bPrio) return aPrio - bPrio;
-          return a.due_date.localeCompare(b.due_date);
+          return byDueDate(a, b);
         }
       }
     });
@@ -419,7 +426,7 @@ export default function MaintenancePage() {
                           </div>
                         </div>
                         <Progress value={pct} className="h-1.5" />
-                        <div className="text-[10px] text-[var(--cs-text-muted)] text-right">{pct}% complete</div>
+                        <div className="text-[10px] text-[var(--cs-text-muted)] text-right">{formatRate(pct)} complete</div>
                       </div>
                     );
                   })}

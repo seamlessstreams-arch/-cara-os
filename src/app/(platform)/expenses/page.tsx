@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { currentUserId } from "@/lib/auth/current-user";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -74,6 +74,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 interface ExpensesResponse {
   data: Expense[];
   meta: { total_count: number; pending_count: number; total_amount: number; pending_amount: number };
@@ -128,15 +130,15 @@ const EMPTY_FORM = {
   category: "young_person_activities",
   amount: "",
   date: "",
-  payment_method: "personal card",
+  payment_method: "Personal card",
   description: "",
 };
 
-type StatusFilter = "all" | "submitted" | "approved" | "paid" | "draft";
+type StatusFilter = "all" | "submitted" | "approved" | "rejected" | "paid" | "draft";
 
 function ExpenseRow({
-  expense, onApprove, onReject,
-}: { expense: Expense; onApprove: () => void; onReject: () => void }) {
+  expense, mayDecide, onApprove, onReject,
+}: { expense: Expense; mayDecide: boolean; onApprove: () => void; onReject: () => void }) {
   const Icon = CAT_ICONS[expense.category] || Receipt;
   return (
     <div className="flex items-center gap-3 rounded-xl px-3 py-3 hover:bg-[var(--cs-surface)] transition-colors group">
@@ -173,12 +175,12 @@ function ExpenseRow({
           <AlertTriangle className="h-3.5 w-3.5 text-amber-400" aria-label="No receipt" />
         </div>
       )}
-      {expense.status === "submitted" && (
+      {mayDecide && expense.status === "submitted" && (
         <div className="flex gap-1.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
           <Button size="sm" onClick={onApprove} className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700">
             <CheckCircle2 className="h-3 w-3 mr-1" />Approve
           </Button>
-          <Button aria-label="Close" size="sm" variant="outline" onClick={onReject} className="h-7 text-xs border-red-200 text-red-600 hover:bg-red-50">
+          <Button aria-label="Reject" size="sm" variant="outline" onClick={onReject} className="h-7 text-xs border-red-200 text-red-600 hover:bg-red-50">
             <XCircle className="h-3 w-3" />
           </Button>
         </div>
@@ -189,6 +191,7 @@ function ExpenseRow({
 
 export default function ExpensesPage() {
   const { currentUser } = useAuthContext();
+  const { can } = usePermissions();
   const homeId = currentUser?.home_id ?? "";
   const staffQuery = useStaff();
   const allActiveStaff = (staffQuery.data?.data ?? []).filter((s) => s.is_active);
@@ -258,10 +261,7 @@ export default function ExpensesPage() {
   const grandTotal = byCategory.reduce((a, c) => a + c.total, 0);
 
   function handleApprove(id: string) {
-    updateExpense.mutate({
-      id,
-      data: { status: "approved", approved_by: currentUser?.id ?? currentUserId(), approved_at: new Date().toISOString() },
-    });
+    updateExpense.mutate({ id, data: { status: "approved" } });
   }
 
   function handleReject(id: string) {
@@ -416,7 +416,7 @@ export default function ExpensesPage() {
                 )}
                 <div className="md:col-span-2 flex gap-3">
                   <Button variant="outline" className="flex-1" onClick={() => setShowNewForm(false)}>Cancel</Button>
-                  <Button className="flex-1" onClick={handleSubmitExpense} disabled={createExpense.isPending}>Submit for Approval</Button>
+                  <Button className="flex-1" onClick={handleSubmitExpense} disabled={createExpense.isPending}>{createExpense.isPending ? "Saving…" : "Submit for Approval"}</Button>
                 </div>
               </div>
             </CardContent>
@@ -438,7 +438,7 @@ export default function ExpensesPage() {
                     )}
                   </CardTitle>
                   <div className="flex gap-1">
-                    {(["all", "submitted", "approved", "paid", "draft"] as StatusFilter[]).map((s) => (
+                    {(["all", "submitted", "approved", "rejected", "paid", "draft"] as StatusFilter[]).map((s) => (
                       <button key={s} onClick={() => setStatusFilter(s)}
                         className={cn("px-2.5 py-1 rounded-lg text-xs font-medium capitalize transition-all",
                           statusFilter === s ? "bg-slate-900 text-white" : "bg-slate-100 text-[var(--cs-text-secondary)] hover:bg-slate-200")}
@@ -477,6 +477,7 @@ export default function ExpensesPage() {
                       <ExpenseRow
                         key={expense.id}
                         expense={expense}
+                        mayDecide={can(PERMISSIONS.APPROVE_EXPENSES)}
                         onApprove={() => handleApprove(expense.id)}
                         onReject={() => handleReject(expense.id)}
                       />
@@ -509,10 +510,10 @@ export default function ExpensesPage() {
                           </div>
                           <span className="text-xs text-[var(--cs-text-secondary)] flex-1 truncate">{CAT_LABELS[cat] || cat}</span>
                           <span className="text-xs font-semibold text-[var(--cs-navy)]">£{total.toFixed(2)}</span>
-                          <span className="text-[10px] text-[var(--cs-text-muted)] w-8 text-right">{pct}%</span>
+                          <span className="text-[10px] text-[var(--cs-text-muted)] w-8 text-right">{formatRate(pct)}</span>
                         </div>
                         <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden ml-8">
-                          <div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${pct}%` }} />
+                          <div className="h-full bg-blue-500 rounded-full transition-all" style={{ width: `${pct ?? 0}%` }} />
                         </div>
                       </div>
                     );

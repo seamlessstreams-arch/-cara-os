@@ -8,7 +8,10 @@ import { dal } from "@/lib/db/dal";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
 import type { ChildPACEProfile } from "@/lib/cara-intelligence/pace";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { requireChild } from "@/lib/recording/read-input";
 
 export const dynamic = "force-dynamic";
 
@@ -16,28 +19,26 @@ function arr(v: unknown, fallback: string[] = []): string[] {
   return Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : fallback;
 }
 
-export async function GET(req: NextRequest) {
+export const GET = loading("This child's PACE profile", async (req: NextRequest) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_YOUNG_PEOPLE);
   if (auth instanceof NextResponse) return auth;
   const childId = new URL(req.url).searchParams.get("childId");
   if (!childId) return NextResponse.json({ error: "childId is required" }, { status: 400 });
   return NextResponse.json({ data: { childId, profile: await dal.childPaceProfiles.findByChild(childId) } });
-}
+});
 
-export async function PUT(req: NextRequest) {
+export const PUT = saving("This child's PACE profile", async (req: NextRequest) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.EDIT_YOUNG_PEOPLE);
   if (auth instanceof NextResponse) return auth;
-  let body: Record<string, unknown> = {};
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  try { body = __parsed.data; } catch { body = {}; }
-  const childId = String(body.childId ?? "");
-  if (!childId) return NextResponse.json({ error: "childId is required" }, { status: 400 });
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
+  const childId = await requireChild(body.childId);
 
   const existing = await dal.childPaceProfiles.findByChild(childId);
   const profile: ChildPACEProfile = {
     childId,
-    homeId: String(body.homeId ?? existing?.homeId ?? tenantHomeId()),
+    homeId: existing?.homeId ?? tenantHomeId(),
     knownTriggers: arr(body.knownTriggers, existing?.knownTriggers),
     calmingApproaches: arr(body.calmingApproaches, existing?.calmingApproaches),
     trustedAdults: arr(body.trustedAdults, existing?.trustedAdults),
@@ -51,9 +52,14 @@ export async function PUT(req: NextRequest) {
     updatedBy: auth.userId,
     updatedAt: new Date().toISOString(),
   };
+  const before = existing && { ...existing };
   const saved = await dal.childPaceProfiles.upsert(profile);
-  return NextResponse.json({ data: saved }, { status: existing ? 200 : 201 });
-}
+  auditFromRequest(req, {
+    entityType: "child_pace_profile", entityId: childId, action: before ? "update" : "create", performedBy: auth.userId,
+    ...(before ? { before, after: { ...saved } } : {}),
+  });
+  return NextResponse.json({ data: saved }, { status: before ? 200 : 201 });
+});
 
 // PATCH behaves identically to PUT (upsert) — the app's api client uses PATCH.
 export const PATCH = PUT;

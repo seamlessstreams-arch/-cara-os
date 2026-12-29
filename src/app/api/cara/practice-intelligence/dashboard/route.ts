@@ -7,6 +7,7 @@
 // safeguarding culture radar. Role-gated via cara.use.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { dal } from "@/lib/db";
 import { NextResponse, type NextRequest } from "next/server";
 import { buildPracticeDashboard } from "@/lib/cara-practice/cara-dashboard";
 import { db } from "@/lib/db/store";
@@ -36,12 +37,12 @@ export async function GET(req: NextRequest) {
 
   const byChild = <T extends { child_id?: string | null }>(rows: T[]) => (childId ? rows.filter((r) => r.child_id === childId) : rows);
 
-  const flags = byChild(db.caraPracticeFlags.findAll(homeId));
-  const thresholdConsultations = byChild(db.caraThresholdConsultations.findAll());
+  const flags = byChild(await dal.caraPracticeFlags.findAll(homeId));
+  const thresholdConsultations = byChild(await dal.caraThresholdConsultations.findAll());
   const developmentalGaps = byChild(db.caraDevelopmentalGaps.findAll());
   const protectiveFactorReviews = byChild(db.caraProtectiveFactorReviews.findAll());
   const relationshipDepthReviews = byChild(db.caraRelationshipDepthReviews.findAll());
-  const assessments = byChild(db.caraPracticeAssessments.findAll(homeId));
+  const assessments = byChild(await dal.caraPracticeAssessments.findAll(homeId));
   const wellbeingSignals = db.caraStaffWellbeingSignals.findAll(homeId);
 
   const dashboard = buildPracticeDashboard({

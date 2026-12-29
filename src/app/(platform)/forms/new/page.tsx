@@ -79,8 +79,6 @@ function useStaff(params?: { role?: string; status?: string; employment_type?: s
       api.get<{ data: StaffEnriched[]; meta: Record<string, number> }>(`/staff?${query}`),
   });
 }
-import { useAuthContext } from "@/contexts/auth-context";
-import { currentUserId } from "@/lib/auth/current-user";
 import { type CareFormType } from "@/lib/constants";
 import type { CareForm, YoungPerson, StaffMember } from "@/types";
 
@@ -123,25 +121,13 @@ const FORM_KEYS = {
   detail: (id: string) => ["forms", "detail", id] as const,
 };
 
-function authHeaders() {
-  return { "Content-Type": "application/json", "X-User-Id": currentUserId() };
-}
-
 export default function NewFormPage() {
   const router = useRouter();
   const params = useSearchParams();
-  const currentUser = useAuthContext().currentUser;
   const qc = useQueryClient();
   const createForm = useMutation<CareForm, Error, Partial<CareForm>>({
     mutationFn: async (data) => {
-      const res = await fetch("/api/v1/forms", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create form");
-      const json: FormResponse = await res.json();
-      return json.data;
+      return (await api.post<FormResponse>("/forms", data)).data;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: FORM_KEYS.all }),
   });
@@ -174,7 +160,6 @@ export default function NewFormPage() {
     const payload: Partial<CareForm> = {
       title: title.trim(),
       form_type: formType,
-      status: "draft",
       description: details.trim() || null,
       body: { details: details.trim(), form_registry_id: formId || null, source: "quick-create" },
       linked_child_id: childId || null,
@@ -185,7 +170,6 @@ export default function NewFormPage() {
       priority,
       due_date: dueDate || null,
       tags: def?.category ? [def.category] : [],
-      submitted_by: currentUser?.id ?? null,
     };
     createForm.mutate(payload, {
       onSuccess: (form) => router.push(`/forms/${form.id}`),

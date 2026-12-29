@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/hooks/use-api";
+import { isLiveTenant } from "@/lib/db/live-mode";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
 
@@ -129,8 +130,8 @@ export default function LocalOfferPage() {
           </div>
         </div>
 
-        {/* quick stats */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+        {/* quick stats: sample figures, so a live home isn't shown them */}
+        {!isLiveTenant() && <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
           <Card>
             <CardContent className="pt-3 pb-2 text-center">
               <p className="text-lg font-bold text-blue-600">3</p>
@@ -161,7 +162,8 @@ export default function LocalOfferPage() {
               <p className="text-[10px] text-muted-foreground">Placement Stability</p>
             </CardContent>
           </Card>
-        </div>
+        </div>}
+        {records.length === 0 && <p className="rounded-lg border p-4 text-sm text-muted-foreground">Nothing has been written in the Local Offer yet.</p>}
 
         {/* category cards */}
         <div className="space-y-3">

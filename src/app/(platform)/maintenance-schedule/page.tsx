@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getStaffName } from "@/lib/seed-data";
@@ -147,7 +148,7 @@ export default function MaintenanceSchedulePage() {
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
           <p className={cn("text-2xl font-bold", (inDatePct ?? 0) >= 90 ? "text-green-600" : (inDatePct ?? 0) >= 75 ? "text-amber-600" : "text-red-600")}>
-            {inDatePct}%
+            {formatRate(inDatePct)}
           </p>
           <p className="text-xs text-muted-foreground">In date / booked</p>
         </div>

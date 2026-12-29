@@ -22,6 +22,8 @@ import type {
   CornerstoneApprovalLevel,
   CornerstoneCaraAnalysis,
 } from "@/types/cornerstone-event";
+import { missingRiskLabel } from "@/lib/missing/risk-level";
+import { auditPercent } from "@/lib/audits/audit-score";
 
 // ── Source input types (mapped from the store by the route) ───────────────────
 
@@ -329,7 +331,7 @@ function projectMissing(r: MissingSource, homeId?: string): CornerstoneEvent {
   return {
     id: `evt_mis_${r.id}`, eventType: "missing", ...base(r.home_id ?? homeId, toIso(r.date_missing, r.time_missing), r.created_at),
     childId: r.child_id, occurredAt: toIso(r.date_missing, r.time_missing), createdBy: r.created_by ?? "system",
-    summary: `Missing episode${r.reference ? ` ${r.reference}` : ""} (${r.risk_level} risk)${r.date_returned ? " — returned" : " — active"}`,
+    summary: `Missing episode${r.reference ? ` ${r.reference}` : ""} (${missingRiskLabel(r.risk_level).toLowerCase()})${r.date_returned ? " — returned" : " — active"}`,
     structuredTags: tags, riskLevel: risk, requiresApproval, approvalLevel,
     linkedDocuments: [], linkedTasks: [], linkedRisks: [], linkedNotifications: [],
     caraAnalysis: buildCara("missing", compliance, missing, risk),
@@ -481,17 +483,17 @@ function projectMaintenance(r: MaintenanceSource, homeId?: string): CornerstoneE
 }
 
 function projectAudit(r: AuditSource, homeId?: string): CornerstoneEvent {
-  const ratio = r.max_score && r.max_score > 0 ? (r.score ?? 0) / r.max_score : 1;
-  const risk: CornerstoneRiskLevel = ratio < 0.6 ? "high" : ratio < 0.8 ? "medium" : "low";
+  const percent = auditPercent(r); // null: not finished, or not scored, so it says nothing yet
+  const risk: CornerstoneRiskLevel = percent === null ? "low" : percent < 60 ? "high" : percent < 80 ? "medium" : "low";
   const tags = ["qa_check", r.category, r.status].filter(Boolean) as string[];
   const compliance: string[] = [];
-  if (ratio < 0.7) compliance.push("Audit score below expected standard — action plan required");
+  if (percent !== null && percent < 70) compliance.push("Audit score below expected standard — action plan required");
   const occurredAt = toIso(r.date ?? r.created_at);
   const { requiresApproval, approvalLevel } = deriveApproval("qa_check", risk);
   return {
     id: `evt_qa_${r.id}`, eventType: "qa_check", ...base(r.home_id ?? homeId, occurredAt, r.created_at),
     occurredAt, createdBy: "system",
-    summary: `QA audit: ${r.title}${r.max_score ? ` — ${r.score ?? 0}/${r.max_score}` : ""}${r.status ? ` (${r.status})` : ""}`,
+    summary: `QA audit: ${r.title}${percent === null ? "" : ` — ${r.score ?? 0}/${r.max_score}`}${r.status ? ` (${r.status})` : ""}`,
     structuredTags: tags, riskLevel: risk, requiresApproval, approvalLevel,
     linkedDocuments: [], linkedTasks: [], linkedRisks: [], linkedNotifications: [],
     caraAnalysis: buildCara("qa_check", compliance, [], risk),

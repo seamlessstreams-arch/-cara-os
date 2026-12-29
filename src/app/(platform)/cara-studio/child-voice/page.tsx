@@ -10,6 +10,7 @@
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
+import { formatRate } from "@/lib/metrics/rate";
 import { PageShell } from "@/components/ui/page-shell";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ import {
   Sparkles,
   Search,
 } from "lucide-react";
+import { useRecordChildren } from "@/components/young-people/use-record-children";
 import { demoSeed } from "@/lib/demo/demo-seed";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -86,13 +88,14 @@ const DEMO_CHILDREN = [
 // ══════════════════════════════════════════════════════════════════════════════
 
 export default function ChildVoicePage() {
-  const [selectedChild, setSelectedChild] = useState(demoSeed(DEMO_CHILDREN)[0]?.id ?? "");
+  const { children, childId: selectedChild, setChildId: setSelectedChild } = useRecordChildren(demoSeed(DEMO_CHILDREN));
   const [sentimentFilter, setSentimentFilter] = useState<string | null>(null);
   const [themeFilter, setThemeFilter] = useState<string | null>(null);
 
   const { data: summary, isLoading: loading, isError, error } = useQuery({
     queryKey: ["cara-studio-child-voice", selectedChild],
     queryFn: () => api.get<VoiceSummary>(`/api/cara-studio/child-voice?childId=${selectedChild}&mode=summary`),
+    enabled: !!selectedChild,
   });
 
   const filteredEntries = (summary?.recentEntries ?? []).filter((e) => {
@@ -124,7 +127,7 @@ export default function ChildVoicePage() {
               onChange={(e) => setSelectedChild(e.target.value)}
               className="rounded-lg border border-[var(--cs-border)] bg-white px-3 py-2 text-sm text-[var(--cs-navy)] focus:outline-none focus:ring-2 focus:ring-[var(--cs-cara-gold)]"
             >
-              {demoSeed(DEMO_CHILDREN).map((c) => (
+              {children.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
@@ -199,7 +202,7 @@ export default function ChildVoicePage() {
                       <Icon className="h-4 w-4" />
                       <span className="text-xs font-medium">{config.label}</span>
                       <span className="text-xs font-bold">{count}</span>
-                      <span className="text-[10px] opacity-70">({pct}%)</span>
+                      <span className="text-[10px] opacity-70">({formatRate(pct)})</span>
                     </button>
                   );
                 })}

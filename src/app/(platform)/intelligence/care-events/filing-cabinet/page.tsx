@@ -7,6 +7,7 @@
 // grouped by FilingCategory with verified vs unverified counts.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { useHomeId } from "@/lib/auth/use-home-id";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,7 +36,7 @@ interface FilingExportResponse {
 
 export default function FilingCabinetIndexPage() {
   const HOME_ID = useHomeId();
-  const { data, refetch, isFetching, isLoading } = useQuery({
+  const { data, refetch, isFetching, isLoading, error } = useQuery({
     queryKey: ["filing-cabinet-index", HOME_ID],
     queryFn: () =>
       apiFetch<{ data: FilingCabinetIndex }>(
@@ -95,6 +96,7 @@ export default function FilingCabinetIndexPage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading filing cabinet…</p>}
+      {error && !data && <FeedError error={error} />}
 
       {idx && (
         <div className="space-y-6">

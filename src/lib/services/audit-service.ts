@@ -4,6 +4,8 @@
 // Every significant action in the system is recorded with full context.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { filedUnder } from "@/lib/supabase/audit";
+import { idOrNull } from "@/lib/supabase/recording";
 import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
 import type { CsAuditLogEntry, AuditAction, ServiceResult } from "@/types/operations";
 
@@ -77,11 +79,11 @@ export async function writeAuditLog(input: {
     .insert({
       home_id: input.homeId,
       entity_type: input.entityType,
-      entity_id: input.entityId,
+      entity_id: filedUnder(input.entityId),
       action: input.action,
       changes: input.changes ?? null,
-      metadata: input.metadata ?? null,
-      performed_by: input.performedBy,
+      metadata: idOrNull(input.entityId) ? input.metadata ?? null : { ...input.metadata, record_id: input.entityId },
+      performed_by: idOrNull(input.performedBy),
       ip_address: input.ipAddress ?? null,
       user_agent: input.userAgent ?? null,
       session_id: input.sessionId ?? null,
@@ -140,7 +142,7 @@ export async function getEntityAuditTrail(
   const { data, error } = await (s.from("cs_audit_log") as SB)
     .select("*")
     .eq("entity_type", entityType)
-    .eq("entity_id", entityId)
+    .eq("entity_id", filedUnder(entityId))
     .order("performed_at", { ascending: false })
     .limit(opts?.limit ?? 100);
 
@@ -155,7 +157,10 @@ export async function getHomeAuditTrail(
   homeId: string,
   opts?: {
     entityType?: string;
+    entityId?: string;
     action?: AuditAction;
+    /** Every action except this one. */
+    notAction?: AuditAction;
     performedBy?: string;
     from?: string;
     to?: string;
@@ -169,7 +174,9 @@ export async function getHomeAuditTrail(
   let q = (s.from("cs_audit_log") as SB).select("*").eq("home_id", homeId);
 
   if (opts?.entityType) q = q.eq("entity_type", opts.entityType);
+  if (opts?.entityId) q = q.eq("entity_id", filedUnder(opts.entityId));
   if (opts?.action) q = q.eq("action", opts.action);
+  if (opts?.notAction) q = q.neq("action", opts.notAction);
   if (opts?.performedBy) q = q.eq("performed_by", opts.performedBy);
   if (opts?.from) q = q.gte("performed_at", opts.from);
   if (opts?.to) q = q.lte("performed_at", opts.to);

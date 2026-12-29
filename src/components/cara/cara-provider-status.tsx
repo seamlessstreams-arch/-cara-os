@@ -24,32 +24,12 @@ export function CaraProviderStatus({ className }: CaraProviderStatusProps) {
   useEffect(() => {
     async function checkProvider() {
       try {
-        // Try a lightweight test request to the generate endpoint
-        const res = await fetch("/api/cara/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            commandId: "improve_writing",
-            inputText: "test",
-            actorUserId: "system_check",
-            actorRole: "viewer",
-            dryRun: true,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (data.data?.providerUsed) {
-            setProviderName(data.data.providerUsed);
-            setState("connected");
-          } else {
-            setState("fallback");
-            setProviderName("Template Mode");
-          }
-        } else {
-          setState("fallback");
-          setProviderName("Template Mode");
-        }
+        // Only asks whether a provider is set up. Nothing is run or stored.
+        const res = await fetch("/api/cara/transcribe");
+        if (!res.ok) throw new Error(`API error ${res.status}`);
+        const { configured, providerId } = await res.json();
+        setProviderName(configured ? providerId : "Template Mode");
+        setState(configured ? "connected" : "fallback");
       } catch {
         setState("unavailable");
       }

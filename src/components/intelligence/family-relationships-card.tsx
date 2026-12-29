@@ -88,7 +88,7 @@ export function FamilyRelationshipsCard({ childId }: { childId: string }) {
             <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full border", healthStyle.bg, healthStyle.text, healthStyle.border)}>
               {healthStyle.label}
             </span>
-            <span className="text-xs font-bold tabular-nums text-slate-600">{d.relationship_score}%</span>
+            <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.relationship_score)}</span>
           </CardTitle>
         </div>
         <p className="text-xs text-muted-foreground mt-1">{d.headline}</p>

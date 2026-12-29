@@ -41,6 +41,7 @@ import { toast } from "sonner";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import { ChildSelect } from "@/components/young-people/child-select";
 
 type ListResponse = { data: EducationRecord[]; meta: { total: number; exclusions_term: number; attendance_pct: number } };
 type SingleResponse = { data: EducationRecord };
@@ -85,6 +86,7 @@ const TYPE_CONFIG: Record<EducationRecordType, { label: string; colour: string; 
   managed_move:       { label: "Managed Move",        colour: "bg-orange-100 text-orange-700", icon: School },
   reduced_timetable:  { label: "Reduced Timetable",   colour: "bg-amber-100 text-amber-700", icon: AlertTriangle },
   informal_send_home: { label: "Informal Send-Home",  colour: "bg-red-100 text-red-700",     icon: AlertTriangle },
+  note:               { label: "Education Note",      colour: "bg-slate-100 text-slate-700", icon: FileText },
 };
 
 const ATTENDANCE_LABELS: Record<EducationAttendanceStatus, string> = {
@@ -212,12 +214,13 @@ export default function EducationPage() {
         status: "open",
       },
       {
-        onSuccess: () => toast.success("Education entry saved"),
-        onError: () => toast.error("Failed to save entry"),
+        onSuccess: () => {
+          toast.success("Education entry saved");
+          setShowNew(false);
+          setNChild(""); setNType(""); setNTitle(""); setNDesc(""); setNAttendance(""); setNOutcome("");
+        },
       },
     );
-    setShowNew(false);
-    setNChild(""); setNType(""); setNTitle(""); setNDesc(""); setNAttendance(""); setNOutcome("");
   };
 
   if (isLoading) {
@@ -470,12 +473,7 @@ export default function EducationPage() {
           <div className="space-y-4 py-2">
             <div>
               <label htmlFor="edu-child" className="text-sm font-medium mb-1 block">Child *</label>
-              <Select value={nChild} onValueChange={setNChild}>
-                <SelectTrigger id="edu-child"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>
-                  {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ChildSelect id="edu-child" value={nChild} onChange={setNChild} />
             </div>
             <div>
               <label htmlFor="edu-type" className="text-sm font-medium mb-1 block">Entry Type *</label>

@@ -107,7 +107,7 @@ function useCompleteTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Complete task"),
+    onError: (err) => careToast.actionFailed("Complete task", err),
   });
 }
 
@@ -1366,7 +1366,7 @@ export default function DashboardPage() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Add oversight"),
+    onError: (err) => careToast.actionFailed("Add oversight", err),
   });
   const completeTask = useCompleteTask();
 
@@ -1451,7 +1451,7 @@ export default function DashboardPage() {
 
   return (
     <PageShell
-      title={`${getGreeting()}, ${currentUser?.first_name ?? "Darren"}`}
+      title={currentUser?.first_name ? `${getGreeting()}, ${currentUser.first_name}` : getGreeting()}
       subtitle={`${formatLiveDate()} · ${homeName} · ${d ? d.young_people.current.length : 3} young people in placement`}
       quickCreateContext={{ module: "dashboard" }}
       actions={pageActions}

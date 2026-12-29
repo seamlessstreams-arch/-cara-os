@@ -16,7 +16,10 @@
 // Server-side only — never import in client components.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { InputError } from "@/lib/http/input-error";
 import { createServerClient } from "@/lib/supabase/server";
+import { keptDemoReport } from "./demo-reports";
+import { getReport } from "./report-generator";
 import type {
   ChildReport,
   ChildReportSection,
@@ -314,8 +317,10 @@ export async function linkReportToReg45(
 ): Promise<Regulation45EvidenceItem[]> {
   // Fetch report and sections
   const { report, sections } = await fetchReportAndSections(reportId);
-  if (!report) {
-    throw new Error(`Report not found: ${reportId}`);
+  if (!report) throw new InputError("That report can't be found.");
+  const sb = createServerClient();
+  if (sb && !["approved", "locked", "archived"].includes(report.status)) {
+    throw new InputError("Only an approved report can be used as Regulation 45 evidence.");
   }
 
   // Derive month/year from report date range
@@ -375,68 +380,34 @@ export async function linkReportToReg45(
     items.push(evidenceItem);
   }
 
-  // Persist to database if available
-  const sb = createServerClient();
-  if (sb && items.length > 0) {
-    try {
-      const inserts: Regulation45EvidenceItemInsert[] = items.map((item) => ({
-        organisation_id: item.organisation_id,
-        home_id: item.home_id,
-        child_id: item.child_id,
-        month: item.month,
-        year: item.year,
-        category: item.category,
-        title: item.title,
-        description: item.description,
-        source_table: item.source_table,
-        source_record_id: item.source_record_id,
-        source_date: item.source_date,
-        quality_score: item.quality_score,
-        is_child_voice: item.is_child_voice,
-        is_safeguarding: item.is_safeguarding,
-        is_risk_related: item.is_risk_related,
-        agent_run_id: item.agent_run_id,
-        reviewed_by: null,
-        reviewed_at: null,
-        status: "suggested" as const,
-      }));
+  if (!sb) return items;
+  if (items.length === 0) throw new InputError("Nothing in this report says enough to be used as evidence.");
 
-      const { data } = await sb.from("regulation45_evidence_items")
-        .insert(inserts)
-        .select("*");
+  // A section is evidence once, however often it is added.
+  const { data: already, error } = await sb.from("regulation45_evidence_items").select("*")
+    .eq("source_table", "child_report_sections").in("source_record_id", items.map((item) => item.source_record_id as string));
+  if (error) throw error;
+  const known = (already ?? []) as Regulation45EvidenceItem[];
+  const fresh = items.filter((item) => !known.some((k) => k.source_record_id === item.source_record_id));
+  if (fresh.length === 0) return known;
 
-      if (data) {
-        // Map DB IDs back
-        for (let i = 0; i < data.length && i < items.length; i++) {
-          items[i].id = data[i].id;
-          items[i].created_at = data[i].created_at;
-        }
-      }
+  const { data: saved, error: refused } = await sb.from("regulation45_evidence_items")
+    .insert(fresh.map(({ id: _id, created_at: _created, ...item }): Regulation45EvidenceItemInsert => item)).select("*");
+  if (refused) throw refused;
 
-      // Audit
-      await writeCaraAudit({
-        organisationId: report.organisation_id,
-        homeId: report.home_id,
-        childId: report.child_id,
-        actorId: createdBy,
-        eventType: "reg45_evidence_linked",
-        entityType: "report",
-        entityId: reportId,
-        summary: `Linked ${items.length} Reg 45 evidence items from report "${report.title}"`,
-        metadata: {
-          month,
-          year,
-          itemCount: items.length,
-          categories: [...new Set(items.map((i) => i.category))],
-        },
-      });
-    } catch (err) {
-      console.error("[cara-reg45] Failed to persist Reg 45 evidence items:", err);
-      // Fall through — return in-memory items
-    }
-  }
+  await writeCaraAudit({
+    organisationId: report.organisation_id,
+    homeId: report.home_id,
+    childId: report.child_id,
+    actorId: createdBy,
+    eventType: "reg45_evidence_linked",
+    entityType: "report",
+    entityId: reportId,
+    summary: `Linked ${fresh.length} Reg 45 evidence items from report "${report.title}"`,
+    metadata: { month, year, itemCount: fresh.length, categories: [...new Set(fresh.map((i) => i.category))] },
+  });
 
-  return items;
+  return [...known, ...((saved ?? []) as Regulation45EvidenceItem[])];
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -466,10 +437,7 @@ export async function getReg45Evidence(
 
   const { data, error } = await query;
 
-  if (error) {
-    console.error("[cara-reg45] Failed to fetch Reg 45 evidence:", error);
-    return [];
-  }
+  if (error) throw error;
 
   return (data ?? []) as Regulation45EvidenceItem[];
 }
@@ -484,26 +452,9 @@ async function fetchReportAndSections(reportId: string): Promise<{
 }> {
   const sb = createServerClient();
 
-  if (!sb) {
-    return getDemoReportAndSections(reportId);
-  }
+  if (!sb) return keptDemoReport(reportId) ?? getDemoReportAndSections(reportId);
 
-  const { data: report, error: reportError } = await sb.from("child_reports")
-    .select("*")
-    .eq("id", reportId)
-    .single();
-
-  if (reportError || !report) return { report: null, sections: [] };
-
-  const { data: sections } = await sb.from("child_report_sections")
-    .select("*")
-    .eq("report_id", reportId)
-    .order("order", { ascending: true });
-
-  return {
-    report: report as ChildReport,
-    sections: (sections ?? []) as ChildReportSection[],
-  };
+  return (await getReport(reportId)) ?? { report: null, sections: [] };
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

@@ -130,7 +130,7 @@ export default function ChildrensRightsPage() {
             <Shield className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
             <div className="text-sm">
               <p className="font-semibold text-blue-800">United Nations Convention on the Rights of the Child (UNCRC)</p>
-              <p className="text-blue-700">{`${homeName} is committed to upholding the rights of every child in our care. This charter sets out how we meet the key UNCRC articles relevant to residential care, with evidence, children&apos;s own feedback, and identified actions. This document is reviewed quarterly by the Registered Manager and shared with the Reg 44 Visitor and Ofsted upon request.`}</p>
+              <p className="text-blue-700">{`${homeName} is committed to upholding the rights of every child in our care. This charter sets out how we meet the key UNCRC articles relevant to residential care, with evidence, children's own feedback, and identified actions. This document is reviewed quarterly by the Registered Manager and shared with the Reg 44 Visitor and Ofsted upon request.`}</p>
             </div>
           </div>
         </div>

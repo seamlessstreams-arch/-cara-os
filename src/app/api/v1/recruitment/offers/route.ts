@@ -1,75 +1,49 @@
-import { readJsonBody } from "@/lib/http/read-json";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/store";
 import { requirePermissionAsync } from "@/lib/auth-guard";
+import { dal } from "@/lib/db/dal";
+import { readJsonBody } from "@/lib/http/read-json";
+import { saving } from "@/lib/http/storage-error";
 import { PERMISSIONS } from "@/lib/permissions";
-import { createRecruitmentAuditRecord, persistRecruitmentOffer } from "@/lib/supabase/recruitment-persist";
-import { evaluateCandidateRules } from "@/lib/recruitment-rules";
+import { requireText } from "@/lib/recording/read-input";
+import { candidateRules } from "@/lib/recruitment/candidate-view";
+import { CHECK_TYPE_LABELS } from "@/lib/recruitment-rules";
+import { loadCandidateFile } from "@/lib/safer-recruitment/command-data";
+import { createRecruitmentAuditRecord } from "@/lib/supabase/recruitment-persist";
+import type { CheckStatus } from "@/types/recruitment";
 
-// ── PATCH /api/v1/recruitment/offers ─────────────────────────────────────────
-// Supports: grant_final_clearance, update offer details
+const DONE = new Set<CheckStatus>(["verified", "override_approved", "not_required"]);
 
-export async function PATCH(req: NextRequest) {
+// PATCH /api/v1/recruitment/offers { candidate_id, action: "grant_final_clearance" }
+export const PATCH = saving("This clearance", async (req: NextRequest) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_RECRUITMENT);
   if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  if (parsed.data.action !== "grant_final_clearance") return NextResponse.json({ error: "Unknown action" }, { status: 400 });
 
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  const body = __parsed.data;
-  const { candidate_id, action } = body;
+  const file = await loadCandidateFile(requireText(parsed.data.candidate_id, "The candidate"));
+  if (!file) return NextResponse.json({ error: "Candidate not found" }, { status: 404 });
+  if (!file.offer) return NextResponse.json({ error: "No offer found for this candidate" }, { status: 404 });
 
-  if (!candidate_id) {
-    return NextResponse.json({ error: "candidate_id is required" }, { status: 400 });
+  // Judged as if they were already at final clearance, so nothing is let through
+  // because their stage hasn't been moved on yet. The checklist says every one of
+  // these checks is done, so each has to be recorded as done. (The rules already
+  // cover right to work.)
+  const notDone = file.checks.filter((c) => c.required && c.check_type !== "right_to_work" && !DONE.has(c.status));
+  const reasons = [
+    ...candidateRules(file, "final_clearance").blockers.map((b) => b.message),
+    ...(notDone.length > 0 ? [`Not recorded as verified: ${notDone.map((c) => CHECK_TYPE_LABELS[c.check_type]).join(", ")}`] : []),
+  ];
+  if (reasons.length > 0) {
+    return NextResponse.json({ error: `Final clearance can't be given yet: ${reasons.join("; ")}.`, blockers: reasons }, { status: 422 });
   }
 
-  const candidate = db.candidateProfiles.findById(candidate_id);
-  if (!candidate) {
-    return NextResponse.json({ error: "Candidate not found" }, { status: 404 });
-  }
-
-  const offer = db.conditionalOffers.findByCandidate(candidate_id);
-  if (!offer) {
-    return NextResponse.json({ error: "No offer found for this candidate" }, { status: 404 });
-  }
-
-  // ── Grant Final Clearance ───────────────────────────────────────────────────
-  if (action === "grant_final_clearance") {
-    const checks = db.candidateChecks.findByCandidate(candidate_id);
-    const references = db.candidateReferences.findByCandidate(candidate_id);
-    const gaps = db.gapExplanations.findByCandidate(candidate_id);
-
-    const rules = evaluateCandidateRules(candidate, checks, references, gaps, offer);
-    if (!rules.can_progress && rules.blockers.length > 0) {
-      return NextResponse.json(
-        {
-          error: "Final clearance blocked — compliance issues must be resolved first",
-          blockers: rules.blockers.map((b) => b.message),
-        },
-        { status: 422 }
-      );
-    }
-
-    const now = new Date().toISOString();
-    const updated = db.conditionalOffers.update(offer.id, {
-      final_clearance_completed_at: now,
-      final_clearance_by: auth.userId,
-      status: "final_accepted",
-    });
-    if (updated) void persistRecruitmentOffer(updated); // best-effort write-through (no-op when off)
-
-    createRecruitmentAuditRecord({
-      candidate_id,
-      actor_id: auth.userId,
-      event_type: "final_clearance_granted",
-      entity_type: "conditional_offer",
-      entity_id: offer.id,
-      before_state: null,
-      after_state: { final_clearance_completed_at: now, final_clearance_by: auth.userId },
-      notes: `Final clearance granted by ${auth.userId}`,
-    });
-
-    return NextResponse.json({ data: updated });
-  }
-
-  return NextResponse.json({ error: "Unknown action" }, { status: 400 });
-}
+  const cleared = { final_clearance_completed_at: new Date().toISOString(), final_clearance_by: auth.userId, status: "final_accepted" as const };
+  const updated = await dal.conditionalOffers.update(file.offer.id, cleared);
+  await createRecruitmentAuditRecord({
+    candidate_id: file.profile.id, actor_id: auth.userId, event_type: "final_clearance_granted",
+    entity_type: "conditional_offer", entity_id: file.offer.id, before_state: null, after_state: cleared,
+    notes: "Final clearance granted",
+  });
+  return NextResponse.json({ data: updated });
+});

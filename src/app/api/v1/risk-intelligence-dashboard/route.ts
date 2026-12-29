@@ -12,6 +12,7 @@ import {
   type SignificantEventInput,
   type ChildSummaryInput,
 } from "@/lib/engines/risk-intelligence-dashboard-engine";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 export const dynamic = "force-dynamic";
 
@@ -94,7 +95,7 @@ export async function GET(_request: NextRequest) {
       child_name: childName,
       date: (m.date_missing ?? "").slice(0, 10),
       duration_hours: m.duration_hours ?? 0,
-      risk_level: m.risk_level ?? "medium",
+      risk_level: missingRiskForScoring(m.risk_level),
       return_interview_completed: m.return_interview_completed ?? false,
       contextual_safeguarding_risk: m.contextual_safeguarding_risk ?? null,
       status: m.status ?? "closed",

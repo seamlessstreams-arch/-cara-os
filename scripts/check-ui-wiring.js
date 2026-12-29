@@ -112,6 +112,9 @@ for (const f of srcFiles) {
         const slug = url.split("/")[3] || "";
         if (slugMap.has(slug)) continue;
         if (slug.startsWith("home-") && homeEngines.has(slug.slice(5)) && method === "GET") continue;
+        // The shared endpoint answers home/<engine> too: next.config.ts turns home-<engine> into that.
+        const engine = slug === "home" && url.split("/")[4];
+        if (engine && method === "GET" && (engine === "x" || homeEngines.has(engine) || slugMap.has(`home-${engine}`))) continue;
       }
       problems.push(`MISSING ROUTE  ${key}  ${where}`);
     }

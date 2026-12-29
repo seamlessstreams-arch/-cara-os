@@ -1,91 +1,29 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // API: /api/cara/reports/[id]/approve
 //
-// POST  — Approve or reject a report. Accepts a decision body with
-//         "approve" or "reject", delegates to the approval workflow service,
-//         and returns the updated report.
+// POST  — Move a report on: decision "submit" (anyone who can write reports),
+//         "approve" or "reject" with a reason (managers).
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { NextRequest, NextResponse } from "next/server";
-import {
-  approveReport,
-  rejectReport,
-} from "@/lib/cara/reports/approval-workflow";
+import { NextResponse, type NextRequest } from "next/server";
+import { approveReport, rejectReport, submitForReview } from "@/lib/cara/reports/approval-workflow";
+import { reportActor } from "@/lib/cara/reports/report-actor";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving } from "@/lib/http/storage-error";
+import { readChoice, textOf } from "@/lib/recording/read-input";
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id: reportId } = await params;
+export const POST = saving("This decision", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
+  const { id } = await params;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
+  const decision = readChoice(body.decision, ["submit", "approve", "reject"] as const, "decision");
 
-    let body: Record<string, unknown>;
-    try {
-      const __parsed = await readJsonBody(req);
-      if (!__parsed.ok) return __parsed.response;
-      body = __parsed.data;
-    } catch {
-      return NextResponse.json(
-        { ok: false, error: "Invalid JSON body" },
-        { status: 400 },
-      );
-    }
+  const who = await reportActor(req, decision === "submit" ? "write" : "decide");
+  if (who instanceof NextResponse) return who;
 
-    const decision = body.decision as string | undefined;
-
-    if (decision === "approve") {
-      const approvedBy = body.approvedBy as string | undefined;
-      if (!approvedBy) {
-        return NextResponse.json(
-          { ok: false, error: "approvedBy is required when approving" },
-          { status: 400 },
-        );
-      }
-
-      const reviewNote = body.reviewNote as string | undefined;
-      const updated = await approveReport(reportId, approvedBy, reviewNote);
-
-      return NextResponse.json({ ok: true, data: updated });
-    }
-
-    if (decision === "reject") {
-      const rejectedBy = body.rejectedBy as string | undefined;
-      const reason = body.reason as string | undefined;
-
-      if (!rejectedBy) {
-        return NextResponse.json(
-          { ok: false, error: "rejectedBy is required when rejecting" },
-          { status: 400 },
-        );
-      }
-      if (!reason || reason.trim().length === 0) {
-        return NextResponse.json(
-          { ok: false, error: "reason is required when rejecting a report" },
-          { status: 400 },
-        );
-      }
-
-      const updated = await rejectReport(reportId, rejectedBy, reason);
-
-      return NextResponse.json({ ok: true, data: updated });
-    }
-
-    return NextResponse.json(
-      {
-        ok: false,
-        error: `Invalid decision: "${decision}". Must be "approve" or "reject".`,
-      },
-      { status: 400 },
-    );
-  } catch (err) {
-    console.error("[api/cara/reports/[id]/approve] Error:", err);
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Internal server error",
-      },
-      { status: 500 },
-    );
-  }
-}
+  const data = decision === "submit" ? await submitForReview(id, who.userId, who.role)
+    : decision === "approve" ? await approveReport(id, who.userId, textOf(body.reviewNote) ?? undefined, who.role)
+    : await rejectReport(id, who.userId, textOf(body.reason) ?? "", who.role);
+  return NextResponse.json({ ok: true, data });
+});

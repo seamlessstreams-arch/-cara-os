@@ -5,7 +5,10 @@ import {
   applyCaraPostprocessor,
 } from "@/lib/cara/writingStyleRules";
 import { invokeAiGateway, invokeAiGatewayStream } from "@/lib/cara/ai-gateway";
+import { dal } from "@/lib/db/dal";
 import { getStore } from "@/lib/db/store";
+import { knowPeople } from "@/lib/people/know-people";
+import { childNameOrText, staffNameOrText } from "@/lib/seed-data";
 import { scanForPatterns, type IncidentRecord } from "@/lib/cara/cara-pattern-engine";
 import { computeStaffDevelopmentIntelligence } from "@/lib/engines/staff-development-intelligence-engine";
 import { buildDeterministicLearning } from "@/lib/cara/deterministic-learning";
@@ -132,9 +135,9 @@ function deterministicSafeguardingScan() {
 // works with no AI — escalation / cluster / time-of-day / staff / repeat /
 // oversight-gap / cross-child patterns from the incident data.
 
-function deterministicPatternScan() {
-  const store = getStore();
-  const incidents: IncidentRecord[] = (store.incidents ?? []).map((i) => {
+async function deterministicPatternScan() {
+  await knowPeople();
+  const incidents: IncidentRecord[] = (await dal.incidents.findAll()).map((i) => {
     const x = i as unknown as Record<string, unknown>;
     return {
       id: String(x.id ?? ""),
@@ -155,7 +158,8 @@ function deterministicPatternScan() {
     };
   });
   const homes = [...new Set(incidents.map((i) => i.home_id))];
-  const patterns = homes.flatMap((h) => scanForPatterns(incidents, { homeId: h }));
+  const nameOf = (id: string) => childNameOrText(staffNameOrText(id));
+  const patterns = homes.flatMap((h) => scanForPatterns(incidents, { homeId: h, nameOf }));
   // Map to the shape the pattern-scan UI expects (data.parsed = array).
   return patterns.map((p) => ({
     alert_type: p.type,
@@ -516,7 +520,7 @@ function deterministicInspectionNarrative(): string {
   return renderInspectionNarrative(readiness);
 }
 
-function deterministicCaraResponse(
+async function deterministicCaraResponse(
   mode: string,
   resolvedStyle: string,
   ctx: { childId?: string; periodDays?: number } = {},
@@ -527,7 +531,7 @@ function deterministicCaraResponse(
   if (mode === "inspection_narrative") {
     return caraDeterministicText(deterministicInspectionNarrative(), mode, resolvedStyle);
   }
-  if (mode === "pattern_scan") return caraDeterministicJson(deterministicPatternScan(), mode, resolvedStyle);
+  if (mode === "pattern_scan") return caraDeterministicJson(await deterministicPatternScan(), mode, resolvedStyle);
   if (mode === "return_home_interview") return caraDeterministicJson(deterministicReturnHomeInterview(), mode, resolvedStyle);
   if (mode === "safeguarding_scan") return caraDeterministicJson(deterministicSafeguardingScan(), mode, resolvedStyle);
   if (mode === "ri_reg45_generate") return caraDeterministicJson(deterministicReg45Report(), mode, resolvedStyle);
@@ -967,7 +971,7 @@ Return this exact JSON structure:
   "strengths": ["array of observed strengths — max 4"],
   "concerns": ["array of current concerns — max 4"]
 }
-Score each indicator based strictly on the evidence provided. If evidence is insufficient for an indicator, score it 50 (neutral/unknown). Base every score on what you have been told — do not assume or invent. The overall_score should be a rounded average of all 10 indicators.`,
+Score each indicator based strictly on the evidence provided. If there is not enough evidence for an indicator, give null for it, never a middle score: null means "not enough recorded", and a number is read as a finding. Base every score on what you have been told — do not assume or invent. The overall_score should be a rounded average of the indicators you scored, or null if you scored none.`,
 
   compute_home_climate: `You are in COMPUTE HOME CLIMATE mode. Based ONLY on the provided home-wide intelligence data, compute a home climate snapshot for the residential children's home. Return ONLY a valid JSON object — no markdown, no prose, no code fences, just the raw JSON:
 {
@@ -984,7 +988,7 @@ Score each indicator based strictly on the evidence provided. If evidence is ins
   "hotspot_times": ["array of times/days where concern is elevated — e.g. 'Weekday evenings', 'Contact days'"],
   "risk_flags": ["array of current risk themes requiring manager attention — max 4"]
 }
-Score each indicator based strictly on the evidence provided. If no evidence exists for an indicator, score it 70 (presumed adequate). The overall_climate_score should reflect the weighted picture — weight safeguarding_score and staffing_consistency_score most heavily.`,
+Score each indicator based strictly on the evidence provided. If no evidence exists for an indicator, give null for it, never an assumed score: null means "not enough recorded", and a number is read as a finding. Give null for overall_climate_score only if you scored none of them. The overall_climate_score should reflect the weighted picture — weight safeguarding_score and staffing_consistency_score most heavily.`,
 
   pattern_scan: `You are in PATTERN SCAN mode. Analyse the provided home intelligence data — voice records, interventions, pattern history, action outcomes, and any other evidence — and identify significant patterns, themes, or concerns that should be brought to the attention of the Registered Manager.
 

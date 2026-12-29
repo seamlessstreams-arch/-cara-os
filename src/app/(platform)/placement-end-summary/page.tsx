@@ -126,7 +126,7 @@ export default function PlacementEndSummaryPage() {
       const ratings = [s.outcomes.health.rating, s.outcomes.education.rating, s.outcomes.relationships.rating, s.outcomes.emotional.rating, s.outcomes.independence.rating];
       return sum + ratings.reduce((a, b) => a + b, 0) / ratings.length;
     }, 0) / totalEndings
-  ).toFixed(1) : "0.0";
+  ).toFixed(1) + "/5" : "—";
 
   return (
     <PageShell
@@ -156,7 +156,7 @@ export default function PlacementEndSummaryPage() {
           <p className="text-xs text-muted-foreground">Avg Duration (months)</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-purple-600">{avgRating}/5</p>
+          <p className="text-2xl font-bold text-purple-600">{avgRating}</p>
           <p className="text-xs text-muted-foreground">Avg Outcome Rating</p>
         </div>
       </div>

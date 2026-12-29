@@ -16,6 +16,7 @@ import {
   BookOpen, Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -111,6 +112,8 @@ export default function OfstedSelfEvaluationPage() {
   const totalAreas = entries.length;
   const areasAtGoodPlus = entries.filter((e) => e.self_grade === "good" || e.self_grade === "outstanding").length;
   const totalActions = entries.reduce((sum, e) => sum + (e.actions?.length ?? 0), 0);
+  // Nobody records an overall grade, its author or a review date, so a live home is not shown one.
+  const live = isLiveTenant();
   const overallGrade = "Good (with Outstanding leadership)";
 
   /* ── export columns ─────────────────────────────────────────────── */
@@ -146,7 +149,7 @@ export default function OfstedSelfEvaluationPage() {
     >
       <div id="print-area" className="space-y-6">
         {/* ── overall summary banner ─────────────────────────────────── */}
-        <Card className="border-indigo-200 bg-indigo-50/50">
+        {!live && <Card className="border-indigo-200 bg-indigo-50/50">
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <Award className="h-5 w-5 text-indigo-600" />
@@ -186,12 +189,12 @@ export default function OfstedSelfEvaluationPage() {
               </div>
             </div>
           </CardContent>
-        </Card>
+        </Card>}
 
         {/* ── summary stats ──────────────────────────────────────────── */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
-            { label: "Overall Grade", value: "Good", icon: Award, colour: "text-emerald-600" },
+            { label: "Overall Grade", value: live ? "—" : "Good", icon: Award, colour: live ? "text-slate-500" : "text-emerald-600" },
             { label: "Areas at Good+", value: `${areasAtGoodPlus}/${totalAreas}`, icon: CheckCircle2, colour: "text-emerald-600" },
             { label: "Actions In Progress", value: totalActions, icon: TrendingUp, colour: "text-amber-600" },
             { label: "Judgement Areas", value: totalAreas, icon: ClipboardCheck, colour: "text-indigo-600" },

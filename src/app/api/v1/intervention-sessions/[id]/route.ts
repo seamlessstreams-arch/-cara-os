@@ -1,6 +1,7 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { InterventionSession } from "@/types/extended";
 import { canPerformLiversAction, resolveLiversRole } from "@/lib/livers-access";
 
@@ -9,17 +10,17 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const record = intelligenceDb.interventionSessions.findById(id);
+  const record = await intelligenceDal.interventionSessions.findById(id);
   if (!record) return NextResponse.json({ error: "Not found" }, { status: 404 });
   return NextResponse.json({ data: record });
 }
 
-export async function PATCH(
+export const PATCH = saving("This session", async (
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
-) {
+) => {
   const { id } = await params;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<InterventionSession> & { user_role?: string };
   const role = await resolveLiversRole(req, body.user_role);
@@ -29,7 +30,7 @@ export async function PATCH(
     return NextResponse.json({ error: "Forbidden for your role" }, { status: 403 });
   }
 
-  const updated = intelligenceDb.interventionSessions.patch(id, patchData);
+  const updated = await intelligenceDal.interventionSessions.patch(id, patchData);
   if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
   return NextResponse.json({ data: updated });
-}
+});

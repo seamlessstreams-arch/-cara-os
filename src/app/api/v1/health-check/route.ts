@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isAbsent } from "@/lib/rota/shift-patterns";
 import { dal } from "@/lib/db/dal";
 import { todayStr } from "@/lib/utils";
 
@@ -156,7 +157,7 @@ export async function GET(_req: NextRequest) {
   // ── Staffing ────────────────────────────────────────────────────────────────
   // Unmeasured until shifts exist for today — an empty rota is not 85% covered.
   const todayShifts = shifts.filter((s) => s.date === today || (s.start_time as string | undefined)?.startsWith(today));
-  const filledShifts = todayShifts.filter((s) => s.staff_id && !s.is_open_shift);
+  const filledShifts = todayShifts.filter((s) => s.staff_id && !s.is_open_shift && !isAbsent({ status: String(s.status) }));
   const staffingScore = todayShifts.length > 0
     ? clamp(Math.round((filledShifts.length / todayShifts.length) * 100))
     : null;

@@ -21,8 +21,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestIdentity } from "@/lib/auth-guard";
+import { getRequestIdentity, requirePermissionAsync } from "@/lib/auth-guard";
+import type { Permission } from "@/lib/permissions";
 import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { homeFor } from "@/lib/supabase/tenant";
 
 export interface IntelligenceScope {
   /** Live: the session's home (uuid). Demo: the home the request named, or null. */
@@ -76,4 +78,17 @@ export async function intelligenceScope(
     actorRole: named(requested?.actorRole),
     live: false,
   };
+}
+
+/** Who is acting and for which home, once they are known to hold `permission`. */
+export async function intelligenceActor(
+  request: NextRequest,
+  requested: RequestedScope,
+  permission: Permission,
+): Promise<{ homeId: string; userId: string; role: string } | NextResponse> {
+  const actor = await requirePermissionAsync(request, permission);
+  if (actor instanceof NextResponse) return actor;
+  const scope = await intelligenceScope(request, requested);
+  if (scope instanceof NextResponse) return scope;
+  return { userId: actor.userId, role: actor.role, homeId: scope.homeId ?? homeFor(requested.homeId) };
 }

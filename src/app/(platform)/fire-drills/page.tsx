@@ -9,7 +9,6 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import React, { useState, useMemo } from "react";
-import { useChildren } from "@/components/young-people/child-select";
 import { currentUserId } from "@/lib/auth/current-user";
 import { PageShell } from "@/components/layout/page-shell";
 import { Badge } from "@/components/ui/badge";
@@ -22,8 +21,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { cn, formatDate, todayStr } from "@/lib/utils";
-import { useAuthContext } from "@/contexts/auth-context";
+import { cn, formatDate, londonTimeStr, todayStr } from "@/lib/utils";
 import { PrintButton } from "@/components/common/print-button";
 import { ExportButton, type ExportColumn } from "@/components/common/export-button";
 import { getStaffName, getYPName } from "@/lib/seed-data";
@@ -52,6 +50,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { ChildTicks, StaffTicks, YesNoSelect, yesNo } from "@/components/forms/questions";
 // ── Config ────────────────────────────────────────────────────────────────────
 
 const TYPE_CONFIG: Record<FireDrillType, { label: string; colour: string }> = {
@@ -73,8 +73,6 @@ const RESULT_CONFIG: Record<FireDrillResult, { label: string; colour: string }> 
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function FireDrillsPage() {
-  const { children: liveChildren } = useChildren();
-  const { currentUser } = useAuthContext();
   const qc = useQueryClient();
 
   const { data: fdData, isLoading } = useQuery<{ data: FireDrill[] }>({
@@ -82,7 +80,7 @@ export default function FireDrillsPage() {
     queryFn: () => api.get<{ data: FireDrill[] }>("/api/v1/fire-drills"),
   });
   const createDrill = useMutation({
-    mutationFn: (data: Partial<FireDrill>) =>
+    mutationFn: (data: NewRecord<FireDrill>) =>
       api.post("/api/v1/fire-drills", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["fire-drills"] }),
   });
@@ -101,6 +99,10 @@ export default function FireDrillsPage() {
   const [nIssues, setNIssues] = useState("");
   const [nActions, setNActions] = useState("");
   const [nNotes, setNNotes] = useState("");
+  const [nChildren, setNChildren] = useState<string[]>([]);
+  const [nStaff, setNStaff] = useState<string[]>([]);
+  const [nAllPresent, setNAllPresent] = useState<boolean | null>(null);
+  const [nNextDue, setNNextDue] = useState("");
 
   const filtered = useMemo(() => {
     let list = [...entries];
@@ -127,14 +129,15 @@ export default function FireDrillsPage() {
 
   const stats = useMemo(() => {
     const drills = entries.filter(e => e.drill_type === "fire_drill" || e.drill_type === "evacuation");
-    const avgTime = drills.filter(e => e.evacuation_time_seconds).reduce((sum, e) => sum + (e.evacuation_time_seconds || 0), 0) / (drills.filter(e => e.evacuation_time_seconds).length || 1);
-    const nextDue = entries.reduce((min, e) => e.next_drill_due < min ? e.next_drill_due : min, "9999");
-    const overdue = nextDue < todayStr();
+    const times = drills.flatMap(e => e.evacuation_time_seconds || []);
+    // The date set at the last drill: one from an earlier drill has been met since.
+    const nextDue = [...drills].sort((a, b) => b.date.localeCompare(a.date)).find(e => e.next_drill_due)?.next_drill_due ?? "";
+    const overdue = nextDue !== "" && nextDue < todayStr();
     return {
       total: entries.length,
       satisfactory: entries.filter(e => e.result === "satisfactory").length,
       issues: entries.filter(e => e.result === "issues_identified" || e.result === "failed").length,
-      avgTime: Math.round(avgTime),
+      avgTime: times.length > 0 ? Math.round(times.reduce((sum, t) => sum + t, 0) / times.length) : null,
       nextDue,
       overdue,
     };
@@ -147,7 +150,7 @@ export default function FireDrillsPage() {
     { header: "Type", accessor: r => TYPE_CONFIG[r.drill_type].label },
     { header: "Evacuation Time (s)", accessor: r => r.evacuation_time_seconds?.toString() || "N/A" },
     { header: "Result", accessor: r => RESULT_CONFIG[r.result].label },
-    { header: "All Present", accessor: r => r.all_present ? "Yes" : "No" },
+    { header: "All Present", accessor: r => yesNo(r.all_present) },
     { header: "Children", accessor: r => r.children_present.map(c => getYPName(c)).join(", ") },
     { header: "Staff", accessor: r => r.staff_present.map(s => getStaffName(s)).join(", ") },
     { header: "Issues", accessor: r => r.issues },
@@ -160,26 +163,26 @@ export default function FireDrillsPage() {
     if (!nType || !nResult) return;
     createDrill.mutate({
       date: todayStr(),
-      time: nTime || new Date().toTimeString().slice(0, 5),
+      time: nTime || londonTimeStr(),
       drill_type: nType as FireDrillType,
       evacuation_time_seconds: nEvacTime ? parseInt(nEvacTime) : null,
       result: nResult as FireDrillResult,
-      all_present: true,
-      children_present: liveChildren.map((c) => c.id),
-      staff_present: [currentUser?.id || currentUserId()],
+      all_present: nType === "equipment_check" ? null : nAllPresent,
+      children_present: nChildren,
+      staff_present: nStaff,
       issues: nIssues,
       actions_taken: nActions,
-      next_drill_due: "", // will be set properly later
-      conducted_by: currentUser?.id || currentUserId(),
+      next_drill_due: nNextDue,
+      conducted_by: currentUserId(),
       notes: nNotes,
-    } as Partial<FireDrill>, {
+    }, {
       onSuccess: () => {
         toast.success("Drill recorded");
         setShowNew(false);
         setNType(""); setNTime(""); setNEvacTime(""); setNResult("");
         setNIssues(""); setNActions(""); setNNotes("");
+        setNChildren([]); setNStaff([]); setNAllPresent(null); setNNextDue("");
       },
-      onError: () => toast.error("Failed to record drill"),
     });
   };
 
@@ -215,8 +218,8 @@ export default function FireDrillsPage() {
           { label: "Total Drills",   value: stats.total, icon: Flame, c: "text-red-600" },
           { label: "Satisfactory",   value: stats.satisfactory, icon: CheckCircle2, c: "text-green-600" },
           { label: "Issues Found",   value: stats.issues, icon: AlertTriangle, c: "text-amber-600" },
-          { label: "Avg Time",       value: `${stats.avgTime}s`, icon: Timer, c: "text-blue-600" },
-          { label: "Next Due",       value: formatDate(stats.nextDue), icon: Calendar, c: stats.overdue ? "text-red-600" : "text-indigo-600" },
+          { label: "Avg Time",       value: stats.avgTime === null ? "—" : `${stats.avgTime}s`, icon: Timer, c: "text-blue-600" },
+          { label: "Next Due",       value: stats.nextDue ? formatDate(stats.nextDue) : "Not set", icon: Calendar, c: stats.overdue ? "text-red-600" : "text-indigo-600" },
         ].map(s => (
           <div key={s.label} className="rounded-lg border bg-card p-3 flex items-center gap-3">
             <s.icon className={cn("h-5 w-5", s.c)} />
@@ -321,7 +324,7 @@ export default function FireDrillsPage() {
                 <div className="border-t px-4 py-3 space-y-3 bg-muted/30">
                   <div>
                     <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Issues / Observations</p>
-                    <p className="text-sm">{entry.issues}</p>
+                    <p className="text-sm">{entry.issues || "None recorded"}</p>
                   </div>
                   {entry.actions_taken && (
                     <div>
@@ -336,9 +339,10 @@ export default function FireDrillsPage() {
                     </div>
                   )}
                   <div className="flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
-                    <span><Users className="inline h-3.5 w-3.5 mr-0.5" />Children: {entry.children_present.map(c => getYPName(c)).join(", ") || "None"}</span>
-                    <span><Users className="inline h-3.5 w-3.5 mr-0.5" />Staff: {entry.staff_present.map(s => getStaffName(s)).join(", ")}</span>
-                    <span><Calendar className="inline h-3.5 w-3.5 mr-0.5" />Next due: {formatDate(entry.next_drill_due)}</span>
+                    <span><Users className="inline h-3.5 w-3.5 mr-0.5" />Children: {entry.children_present.map(c => getYPName(c)).join(", ") || "Not recorded"}</span>
+                    <span><Users className="inline h-3.5 w-3.5 mr-0.5" />Staff: {entry.staff_present.map(s => getStaffName(s)).join(", ") || "Not recorded"}</span>
+                    {entry.drill_type !== "equipment_check" && <span>Everyone accounted for: {yesNo(entry.all_present)}</span>}
+                    <span><Calendar className="inline h-3.5 w-3.5 mr-0.5" />Next due: {entry.next_drill_due ? formatDate(entry.next_drill_due) : "Not set"}</span>
                   </div>
                   {entry.children_present.length > 0 && <SmartLinkPanel sourceType="fire_drill" sourceId={entry.id} childId={entry.children_present[0]} compact />}
                 </div>
@@ -402,6 +406,16 @@ export default function FireDrillsPage() {
                 </Select>
               </div>
             </div>
+            {nType !== "equipment_check" && (
+              <>
+                <ChildTicks label="Children who took part" ticked={nChildren} onChange={setNChildren} />
+                <StaffTicks label="Staff who took part" ticked={nStaff} onChange={setNStaff} />
+                <div>
+                  <label htmlFor="f36d-all-present" className="text-sm font-medium mb-1 block">Was everyone in the building accounted for?</label>
+                  <YesNoSelect id="f36d-all-present" value={nAllPresent} onChange={setNAllPresent} />
+                </div>
+              </>
+            )}
             <div>
               <label htmlFor="f36d-issues-observations" className="text-sm font-medium mb-1 block">Issues / Observations</label>
               <Textarea id="f36d-issues-observations" placeholder="Any issues observed..." value={nIssues} onChange={e => setNIssues(e.target.value)} rows={3} />
@@ -414,10 +428,14 @@ export default function FireDrillsPage() {
               <label htmlFor="f36d-notes" className="text-sm font-medium mb-1 block">Notes</label>
               <Textarea id="f36d-notes" placeholder="Additional notes..." value={nNotes} onChange={e => setNNotes(e.target.value)} rows={2} />
             </div>
+            <div>
+              <label htmlFor="f36d-next-due" className="text-sm font-medium mb-1 block">Next one due</label>
+              <Input id="f36d-next-due" type="date" value={nNextDue} onChange={e => setNNextDue(e.target.value)} />
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!nType || !nResult}>Save</Button>
+            <Button onClick={handleCreate} disabled={!nType || !nResult || createDrill.isPending}>{createDrill.isPending ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

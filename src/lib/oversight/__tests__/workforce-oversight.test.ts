@@ -20,9 +20,9 @@ function input(): WorkforceOversightInput {
     homeId: "home_oak",
     nowIso: NOW,
     periodDays: 7,
-    shifts: [
-      { staff_id: "a", date: "2026-09-22", start_time: "08:00", clock_in_at: "2026-09-22T08:00:00.000Z", clock_out_at: null, status: "in_progress", home_id: "home_oak" },
-      { staff_id: "b", date: "2026-09-22", start_time: "08:00", clock_in_at: "2026-09-22T08:30:00.000Z", clock_out_at: "2026-09-22T16:00:00.000Z", status: "completed", home_id: "home_oak" },
+    shifts: [ // rota times are the home's clock, an hour ahead of the stored stamps in September
+      { staff_id: "a", date: "2026-09-22", start_time: "08:00", clock_in_at: "2026-09-22T07:00:00.000Z", clock_out_at: null, status: "in_progress", home_id: "home_oak" },
+      { staff_id: "b", date: "2026-09-22", start_time: "08:00", clock_in_at: "2026-09-22T07:30:00.000Z", clock_out_at: "2026-09-22T15:00:00.000Z", status: "completed", home_id: "home_oak" },
     ],
     verifications: [
       { id: "v1", staff_id: "a", shift_id: "s1", home_id: "home_oak", method: "kiosk", verified: true, band: "on_site", created_at: NOW },

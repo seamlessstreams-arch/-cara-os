@@ -13,6 +13,11 @@ import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FeedError } from "@/components/audit/feed-error";
+import { useReportChildName, useReports } from "@/components/cara/report-parts";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { formatDate } from "@/lib/utils";
+import { REPORT_STATUS_LABELS, REPORT_TYPE_LABELS } from "@/types/cara-reports";
 import {
   Sparkles,
   FileText,
@@ -27,17 +32,6 @@ import {
   BarChart3,
 } from "lucide-react";
 
-// ── Child name lookup ───────────────────────────────────────────────────────
-
-const CHILD_NAMES: Record<string, string> = {
-  "child_1": "Jayden Mitchell",
-  "child_2": "Amara Osei",
-  "child_3": "Reuben Walsh",
-  "demo-child-1": "Jayden Mitchell",
-  "demo-child-2": "Amara Osei",
-  "demo-child-3": "Reuben Walsh",
-};
-
 // ── Demo Activity Data ──────────────────────────────────────────────────────
 
 interface ActivityItem {
@@ -46,6 +40,7 @@ interface ActivityItem {
   label: string;
   date: string;
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  href?: string;
 }
 
 function getDemoActivity(): ActivityItem[] {
@@ -66,8 +61,17 @@ export default function ChildIntelligencePage({
   params: Promise<{ childId: string }>;
 }) {
   const { childId } = use(params);
-  const childName = CHILD_NAMES[childId] ?? childId;
-  const activity = getDemoActivity();
+  const childName = useReportChildName()(childId);
+  const { data: reports = [], isLoading, error } = useReports({ childId });
+  const live = isLiveTenant();
+  // The newest report says how the child stands. The demo has sample figures.
+  const latest = reports[0];
+  const figure = (value: number) => (isLoading ? "…" : error ? "—" : value);
+  const activity: ActivityItem[] = !live ? getDemoActivity() : reports.slice(0, 5).map((r) => ({
+    id: r.id, type: "report_generated", icon: r.status === "locked" ? ShieldCheck : FileText,
+    label: `${REPORT_TYPE_LABELS[r.report_type]}: ${REPORT_STATUS_LABELS[r.status].toLowerCase()}`,
+    date: formatDate(r.updated_at), href: `/cara/reports/${r.id}`,
+  }));
 
   return (
     <PageShell title={`Cara Intelligence — ${childName}`}>
@@ -98,7 +102,7 @@ export default function ChildIntelligencePage({
             </div>
             <div>
               <p className="text-xs" style={{ color: "var(--cs-text-muted)" }}>Total Reports</p>
-              <p className="text-lg font-semibold" style={{ color: "var(--cs-navy)" }}>5</p>
+              <p className="text-lg font-semibold" style={{ color: "var(--cs-navy)" }}>{live ? figure(reports.length) : 5}</p>
             </div>
           </CardContent>
         </Card>
@@ -109,7 +113,9 @@ export default function ChildIntelligencePage({
             </div>
             <div>
               <p className="text-xs" style={{ color: "var(--cs-text-muted)" }}>Pending Review</p>
-              <p className="text-lg font-semibold" style={{ color: "var(--cs-navy)" }}>1</p>
+              <p className="text-lg font-semibold" style={{ color: "var(--cs-navy)" }}>
+                {live ? figure(reports.filter((r) => r.status === "pending_review").length) : 1}
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -121,7 +127,12 @@ export default function ChildIntelligencePage({
             <div>
               <p className="text-xs" style={{ color: "var(--cs-text-muted)" }}>Risk Tier</p>
               <p className="text-lg font-semibold" style={{ color: "var(--cs-navy)" }}>
-                <Badge variant="success" className="text-xs">Low</Badge>
+                {!live ? <Badge variant="success" className="text-xs">Low</Badge>
+                  : latest ? (
+                    <Badge variant={latest.risk_tier === "high" ? "destructive" : latest.risk_tier === "medium" ? "warning" : "success"} className="text-xs capitalize">
+                      {latest.risk_tier}
+                    </Badge>
+                  ) : <span className="text-sm font-normal text-[var(--cs-text-muted)]">{error ? "Not loaded" : isLoading ? "…" : "No report yet"}</span>}
               </p>
             </div>
           </CardContent>
@@ -133,7 +144,9 @@ export default function ChildIntelligencePage({
             </div>
             <div>
               <p className="text-xs" style={{ color: "var(--cs-text-muted)" }}>Evidence Gaps</p>
-              <p className="text-lg font-semibold" style={{ color: "var(--cs-navy)" }}>2</p>
+              <p className="text-lg font-semibold" style={{ color: "var(--cs-navy)" }}>
+                {live ? (latest ? latest.evidence_gap_count : "—") : 2}
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -180,9 +193,14 @@ export default function ChildIntelligencePage({
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
+              {error && <FeedError error={error} />}
+              {live && !error && !isLoading && activity.length === 0 && (
+                <p className="py-6 text-center text-sm" style={{ color: "var(--cs-text-muted)" }}>No reports have been written about {childName} yet.</p>
+              )}
               {activity.map((item) => (
-                <div
+                <Link
                   key={item.id}
+                  href={item.href ?? `/children/${childId}/reports`}
                   className="flex items-center gap-3 rounded-lg border p-3"
                   style={{ borderColor: "var(--cs-border)" }}
                 >
@@ -201,7 +219,7 @@ export default function ChildIntelligencePage({
                     </p>
                   </div>
                   <ChevronRight className="h-4 w-4 shrink-0" style={{ color: "var(--cs-text-muted)" }} />
-                </div>
+                </Link>
               ))}
             </div>
           </CardContent>

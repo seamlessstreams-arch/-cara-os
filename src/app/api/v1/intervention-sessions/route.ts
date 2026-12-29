@@ -1,31 +1,32 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { InterventionSession } from "@/types/extended";
 import { canPerformLiversAction, resolveLiversRole } from "@/lib/livers-access";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const childId = searchParams.get("child_id");
-  const homeId = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId = homeFor(searchParams.get("home_id"));
   const liversId = searchParams.get("livers_id");
 
   let results: InterventionSession[];
   if (liversId) {
-    results = intelligenceDb.interventionSessions.findByLivers(liversId);
+    results = await intelligenceDal.interventionSessions.findByLivers(liversId);
   } else if (childId) {
-    results = intelligenceDb.interventionSessions.findByChild(childId);
+    results = await intelligenceDal.interventionSessions.findByChild(childId);
   } else {
-    results = intelligenceDb.interventionSessions.findAll(homeId);
+    results = await intelligenceDal.interventionSessions.findAll(homeId);
   }
 
   return NextResponse.json({ data: results, meta: { total: results.length } });
 }
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
+export const POST = saving("This session", async (req: NextRequest) => {
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<InterventionSession> & { user_role?: string };
   // Practice record: author is the authenticated caller; an unresolved live
@@ -45,8 +46,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const record = intelligenceDb.interventionSessions.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.interventionSessions.create({
+    home_id: homeFor(body.home_id),
     child_id: body.child_id,
     livers_analysis_id: body.livers_analysis_id,
     linked_keywork_session_id: body.linked_keywork_session_id,
@@ -91,4 +92,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { ChildSelect } from "@/components/young-people/child-select";
+import { formatRate } from "@/lib/metrics/rate";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -133,7 +134,7 @@ export default function ConsequenceFrameworkPage() {
           <p className="text-xs text-muted-foreground">Total Records</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{avgRepairRate}%</p>
+          <p className="text-2xl font-bold text-green-600">{formatRate(avgRepairRate)}</p>
           <p className="text-xs text-muted-foreground">Repair Rate</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

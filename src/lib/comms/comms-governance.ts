@@ -12,17 +12,14 @@
 //      missing-from-care, allegation…) so it is captured once and never lives only
 //      as a chat message ("no hidden second record").
 //
-//   3. ACTION_EVENT_MAP — maps a chosen conversion action to the canonical
-//      Cara event type + task category used by the convert endpoint, so a
-//      message becomes a real record on the event spine / task list, linked back to
-//      its source message.
+//   3. ACTION_EVENT_MAP — maps a chosen conversion action to the kind of record or
+//      task the convert endpoint makes of it, linked back to its source message.
 //
 // No wall-clock, no I/O — every function is a pure transform for deterministic
 // tests. The API routes own identity, persistence and audit.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { scoreRecordingQuality, type QualityScore } from "@/lib/cara/recording-quality";
-import type { CornerstoneEventType } from "@/types/cornerstone-event";
 import type { CommsMessageActionType, CommsLinkedRecordType } from "@/types/comms";
 import type { TaskCategory } from "@/lib/constants";
 
@@ -220,36 +217,33 @@ export function detectRecordableContent(text: string): RecordableDetection {
 // ── 3. Conversion mapping (message → canonical record / task) ─────────────────
 
 export interface ActionMapping {
-  /**
-   * Canonical event type written to the Cara event spine, or null when the
-   * action produces a task rather than a spine event.
-   */
-  eventType: CornerstoneEventType | null;
+  /** What it is saved as, in Record anything's own terms. Null makes a task. */
+  recordType: "daily_log" | "incident" | "safeguarding_concern" | "medication_note" | null;
   /** Task category used when the action produces a task. */
   taskCategory: TaskCategory;
+  /** A task for a manager rather than for whoever picks it up. */
+  forManager?: boolean;
   /** The link type stamped back on the source message (so the thread shows it). */
   linkedRecordType: CommsLinkedRecordType;
   /** Whether converting requires the message to be linked to a child. */
   requiresChild: boolean;
   /** Human label for menus and audit detail. */
   label: string;
-  /** Default risk level for the captured event (advisory; never auto-escalates). */
-  riskLevel: "low" | "medium" | "high" | "critical";
 }
 
+// Four of these are records. The rest are something for a person to do (look at
+// it, review a plan, add it to a report), so they become a task saying so.
 export const ACTION_EVENT_MAP: Record<CommsMessageActionType, ActionMapping> = {
-  task: { eventType: null, taskCategory: "professional_communication", linkedRecordType: "task", requiresChild: false, label: "Task / follow-up", riskLevel: "low" },
-  daily_log: { eventType: "daily_log", taskCategory: "young_person_plans", linkedRecordType: "daily_log", requiresChild: true, label: "Daily log entry", riskLevel: "low" },
-  // incident + safeguarding are CHILD_EVENTS on the spine — a child link is mandatory
-  // (validateDraft rejects them otherwise), so requiresChild must be true here.
-  incident_follow_up: { eventType: "incident", taskCategory: "safeguarding", linkedRecordType: "incident", requiresChild: true, label: "Incident record", riskLevel: "high" },
-  safeguarding_concern: { eventType: "safeguarding", taskCategory: "safeguarding", linkedRecordType: "incident", requiresChild: true, label: "Safeguarding concern", riskLevel: "high" },
-  medication_note: { eventType: "medication", taskCategory: "medication", linkedRecordType: "medication_record", requiresChild: true, label: "Medication record", riskLevel: "medium" },
-  risk_assessment_review: { eventType: "risk_assessment", taskCategory: "young_person_plans", linkedRecordType: "risk_assessment", requiresChild: true, label: "Risk assessment review", riskLevel: "medium" },
-  management_oversight: { eventType: "qa_check", taskCategory: "compliance", linkedRecordType: "management_oversight", requiresChild: false, label: "Management oversight", riskLevel: "low" },
-  keywork_action: { eventType: "keywork", taskCategory: "young_person_plans", linkedRecordType: "keywork_session", requiresChild: true, label: "Key-work action", riskLevel: "low" },
-  reg44_evidence: { eventType: "reg44", taskCategory: "inspection", linkedRecordType: "management_oversight", requiresChild: false, label: "Reg 44 evidence", riskLevel: "low" },
-  reg45_evidence: { eventType: "reg45", taskCategory: "inspection", linkedRecordType: "management_oversight", requiresChild: false, label: "Reg 45 evidence", riskLevel: "low" },
+  task: { recordType: null, taskCategory: "professional_communication", linkedRecordType: "task", requiresChild: false, label: "Task / follow-up" },
+  daily_log: { recordType: "daily_log", taskCategory: "young_person_plans", linkedRecordType: "daily_log", requiresChild: true, label: "Daily log entry" },
+  incident_follow_up: { recordType: "incident", taskCategory: "safeguarding", linkedRecordType: "incident", requiresChild: true, label: "Incident record" },
+  safeguarding_concern: { recordType: "safeguarding_concern", taskCategory: "safeguarding", linkedRecordType: "incident", requiresChild: true, label: "Safeguarding concern" },
+  medication_note: { recordType: "medication_note", taskCategory: "medication", linkedRecordType: "medication_record", requiresChild: true, label: "Medication note" },
+  risk_assessment_review: { recordType: null, taskCategory: "young_person_plans", linkedRecordType: "task", requiresChild: true, label: "Risk assessment review" },
+  management_oversight: { recordType: null, taskCategory: "compliance", forManager: true, linkedRecordType: "task", requiresChild: false, label: "Management oversight" },
+  keywork_action: { recordType: null, taskCategory: "young_person_plans", linkedRecordType: "task", requiresChild: true, label: "Key-work action" },
+  reg44_evidence: { recordType: null, taskCategory: "inspection", forManager: true, linkedRecordType: "task", requiresChild: false, label: "Reg 44 evidence" },
+  reg45_evidence: { recordType: null, taskCategory: "inspection", forManager: true, linkedRecordType: "task", requiresChild: false, label: "Reg 45 evidence" },
 };
 
 /** The set of conversion actions, in the order shown in the UI menu. */

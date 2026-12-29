@@ -499,7 +499,6 @@ export function CaraCommandPanel({
                 <CaraTaskCreator
                   generatedText={cara.result.generatedText}
                   outputId={cara.result.outputId}
-                  homeId={homeId}
                   linkedChildId={childId}
                 />
               )}

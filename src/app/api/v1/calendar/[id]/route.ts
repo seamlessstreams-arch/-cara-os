@@ -8,6 +8,7 @@ import {
   updateCalendarEvent,
 } from "@/lib/calendar/calendar-service";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ const RsvpSchema = z.object({
   }),
 });
 
-export async function PATCH(req: Request, { params }: Params) {
+export const PATCH = saving("This change", async (req: Request, { params }: Params) => {
   const { id } = await params;
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
@@ -51,11 +52,11 @@ export async function PATCH(req: Request, { params }: Params) {
   const updated = await updateCalendarEvent(id, parsed.data);
   if (!updated) return NextResponse.json({ error: "Event not found" }, { status: 404 });
   return NextResponse.json({ data: { event: updated } });
-}
+});
 
-export async function DELETE(_req: Request, { params }: Params) {
+export const DELETE = saving("This cancellation", async (_req: Request, { params }: Params) => {
   const { id } = await params;
   const updated = await updateCalendarEvent(id, { status: "cancelled" });
   if (!updated) return NextResponse.json({ error: "Event not found" }, { status: 404 });
   return NextResponse.json({ data: { event: updated } });
-}
+});

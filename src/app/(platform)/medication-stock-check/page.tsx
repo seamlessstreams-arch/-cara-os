@@ -35,6 +35,7 @@ import { STOCK_CHECK_TYPE_LABEL, STOCK_CHECK_STATUS_LABEL } from "@/types/extend
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 const MEDICATION_STOCK_CHECKS_KEY = "medication-stock-checks";
 const MEDICATION_STOCK_CHECKS_API = "/api/v1/medication-stock-checks";
 
@@ -48,7 +49,7 @@ function useMedicationStockChecks() {
 function useCreateMedicationStockCheck() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<MedicationStockCheck>) =>
+    mutationFn: (data: NewRecord<MedicationStockCheck>) =>
       api.post(MEDICATION_STOCK_CHECKS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [MEDICATION_STOCK_CHECKS_KEY] }),
   });
@@ -72,6 +73,8 @@ const STATUS_TEXT: Record<StockCheckStatus, string> = {
 
 const d = (n: number) => { const dt = new Date(); dt.setDate(dt.getDate() + n); return dt.toISOString().slice(0, 10); };
 
+const BLANK_FORM = { check_type: "weekly" as StockCheckType, status: "" as StockCheckStatus | "", witnessed_by: "", notes: "" };
+
 export default function MedicationStockCheckPage() {
   const { data: res, isLoading } = useMedicationStockChecks();
   const data: MedicationStockCheck[] = useMemo(() => res?.data ?? [], [res]);
@@ -83,14 +86,31 @@ export default function MedicationStockCheckPage() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showNew, setShowNew] = useState(false);
   const createCheck = useCreateMedicationStockCheck();
-  const [scForm, setScForm] = useState({ check_type: "weekly" as StockCheckType, witnessed_by: "", notes: "" });
+  const [scForm, setScForm] = useState(BLANK_FORM);
   const setSC = (k: string, v: unknown) => setScForm((p) => ({ ...p, [k]: v }));
 
   const handleSaveCheck = async (e: React.FormEvent) => {
     e.preventDefault();
-    await createCheck.mutateAsync({ date: todayStr(), check_type: scForm.check_type, checked_by: currentUserId(), witnessed_by: scForm.witnessed_by || currentUserId(), status: "balanced" as StockCheckStatus, items: [], notes: scForm.notes.trim() });
+    const notes = scForm.notes.trim();
+    if (!scForm.status) {
+      toast.error("Please say what the check found.");
+      return;
+    }
+    if (scForm.status !== "balanced" && !notes) {
+      toast.error("Please describe the problem in the notes.");
+      return;
+    }
+    await createCheck.mutateAsync({
+      date: todayStr(),
+      check_type: scForm.check_type,
+      checked_by: currentUserId(),
+      witnessed_by: scForm.witnessed_by,
+      status: scForm.status,
+      items: [],
+      notes,
+    });
     toast.success("Stock check logged.");
-    setScForm({ check_type: "weekly", witnessed_by: "", notes: "" });
+    setScForm(BLANK_FORM);
     setShowNew(false);
   };
 
@@ -292,7 +312,7 @@ export default function MedicationStockCheckPage() {
                         </span>
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        Checked by {getStaffName(r.checked_by)} · Witnessed by {getStaffName(r.witnessed_by)} · {r.items.length} items
+                        Checked by {getStaffName(r.checked_by)} · {r.witnessed_by ? `Witnessed by ${getStaffName(r.witnessed_by)}` : "No witness recorded"} · {r.items.length > 0 ? `${r.items.length} items` : "no medicines listed"}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -315,63 +335,65 @@ export default function MedicationStockCheckPage() {
 
                 {open && (
                   <FlatListRowDetail className="text-sm">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="border-b text-left text-xs text-muted-foreground">
-                            <th className="py-2 pr-3">Young Person</th>
-                            <th className="py-2 pr-3">Medication</th>
-                            <th className="py-2 pr-3 text-center">Expected</th>
-                            <th className="py-2 pr-3 text-center">Actual</th>
-                            <th className="py-2 pr-3 text-center">Unit</th>
-                            <th className="py-2 pr-3 text-center">Expiry</th>
-                            <th className="py-2 text-center">Status</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {r.items.map((item: StockCheckItem, idx: number) => {
-                            const expiringSoon = item.expiry_date <= expiryThreshold && item.expiry_date >= today;
-                            return (
-                              <tr
-                                key={idx}
-                                className={cn(
-                                  "border-b last:border-0",
-                                  item.discrepancy && "bg-[--cs-risk-bg]",
-                                  expiringSoon && !item.discrepancy && "bg-[--cs-warning-bg]"
-                                )}
-                              >
-                                <td className="py-2 pr-3">{getYPName(item.yp)}</td>
-                                <td className="py-2 pr-3 font-medium">{item.medication}</td>
-                                <td className="py-2 pr-3 text-center">{item.expected_count}</td>
-                                <td className={cn(
-                                  "py-2 pr-3 text-center font-medium",
-                                  item.discrepancy ? "text-[--cs-risk]" : "text-[--cs-success]"
-                                )}>
-                                  {item.actual_count}
-                                </td>
-                                <td className="py-2 pr-3 text-center text-muted-foreground">{item.unit}</td>
-                                <td className={cn(
-                                  "py-2 pr-3 text-center",
-                                  expiringSoon && "text-[--cs-warning] font-medium"
-                                )}>
-                                  {item.expiry_date}
-                                  {expiringSoon && <span className="ml-1">⚠</span>}
-                                </td>
-                                <td className="py-2 text-center">
-                                  {item.discrepancy ? (
-                                    <Badge variant="destructive" className="text-xs">Discrepancy</Badge>
-                                  ) : (
-                                    <Badge variant="outline" className="bg-[--cs-success-bg] text-[--cs-success] text-xs">
-                                      <CheckCircle2 className="h-3 w-3 mr-1" /> Match
-                                    </Badge>
+                    {r.items.length > 0 && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b text-left text-xs text-muted-foreground">
+                              <th className="py-2 pr-3">Young Person</th>
+                              <th className="py-2 pr-3">Medication</th>
+                              <th className="py-2 pr-3 text-center">Expected</th>
+                              <th className="py-2 pr-3 text-center">Actual</th>
+                              <th className="py-2 pr-3 text-center">Unit</th>
+                              <th className="py-2 pr-3 text-center">Expiry</th>
+                              <th className="py-2 text-center">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {r.items.map((item: StockCheckItem, idx: number) => {
+                              const expiringSoon = item.expiry_date <= expiryThreshold && item.expiry_date >= today;
+                              return (
+                                <tr
+                                  key={idx}
+                                  className={cn(
+                                    "border-b last:border-0",
+                                    item.discrepancy && "bg-[--cs-risk-bg]",
+                                    expiringSoon && !item.discrepancy && "bg-[--cs-warning-bg]"
                                   )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                                >
+                                  <td className="py-2 pr-3">{getYPName(item.yp)}</td>
+                                  <td className="py-2 pr-3 font-medium">{item.medication}</td>
+                                  <td className="py-2 pr-3 text-center">{item.expected_count}</td>
+                                  <td className={cn(
+                                    "py-2 pr-3 text-center font-medium",
+                                    item.discrepancy ? "text-[--cs-risk]" : "text-[--cs-success]"
+                                  )}>
+                                    {item.actual_count}
+                                  </td>
+                                  <td className="py-2 pr-3 text-center text-muted-foreground">{item.unit}</td>
+                                  <td className={cn(
+                                    "py-2 pr-3 text-center",
+                                    expiringSoon && "text-[--cs-warning] font-medium"
+                                  )}>
+                                    {item.expiry_date}
+                                    {expiringSoon && <span className="ml-1">⚠</span>}
+                                  </td>
+                                  <td className="py-2 text-center">
+                                    {item.discrepancy ? (
+                                      <Badge variant="destructive" className="text-xs">Discrepancy</Badge>
+                                    ) : (
+                                      <Badge variant="outline" className="bg-[--cs-success-bg] text-[--cs-success] text-xs">
+                                        <CheckCircle2 className="h-3 w-3 mr-1" /> Match
+                                      </Badge>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                       <div className="bg-muted/40 rounded p-2 text-center">
@@ -392,13 +414,15 @@ export default function MedicationStockCheckPage() {
                       </div>
                     </div>
 
-                    <div>
-                      <p className="font-medium mb-1">Notes</p>
-                      <p className="text-muted-foreground">{r.notes}</p>
-                    </div>
+                    {r.notes && (
+                      <div>
+                        <p className="font-medium mb-1">Notes</p>
+                        <p className="text-muted-foreground">{r.notes}</p>
+                      </div>
+                    )}
 
                     <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground">
-                      <span>Checked by: {getStaffName(r.checked_by)} · Witnessed: {getStaffName(r.witnessed_by)}</span>
+                      <span>Checked by: {getStaffName(r.checked_by)} · {r.witnessed_by ? `Witnessed: ${getStaffName(r.witnessed_by)}` : "No witness recorded"}</span>
                       <span>{r.date}</span>
                     </div>
                   </FlatListRowDetail>
@@ -426,6 +450,7 @@ export default function MedicationStockCheckPage() {
           <DialogHeader><DialogTitle>New Stock Check</DialogTitle></DialogHeader>
           <form onSubmit={handleSaveCheck} className="space-y-3 py-2">
             <div><Label htmlFor="2ed3-check-type">Check Type</Label><Select value={scForm.check_type} onValueChange={(v) => setSC("check_type", v)}><SelectTrigger id="2ed3-check-type" className="mt-1"><SelectValue /></SelectTrigger><SelectContent>{(Object.keys(STOCK_CHECK_TYPE_LABEL) as StockCheckType[]).map((k) => (<SelectItem key={k} value={k}>{STOCK_CHECK_TYPE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+            <div><Label htmlFor="2ed3-status">What did it find? *</Label><Select value={scForm.status} onValueChange={(v) => setSC("status", v)}><SelectTrigger id="2ed3-status" className="mt-1"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(STOCK_CHECK_STATUS_LABEL) as StockCheckStatus[]).map((k) => (<SelectItem key={k} value={k}>{STOCK_CHECK_STATUS_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
             <div><Label htmlFor="2ed3-witnessed-by">Witnessed By</Label><Select value={scForm.witnessed_by} onValueChange={(v) => setSC("witnessed_by", v)}><SelectTrigger id="2ed3-witnessed-by" className="mt-1"><SelectValue placeholder="Select witness…" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => (<SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>))}</SelectContent></Select></div>
             <div><Label htmlFor="2ed3-notes">Notes</Label><Textarea id="2ed3-notes" className="mt-1" rows={2} value={scForm.notes} onChange={(e) => setSC("notes", e.target.value)} /></div>
             <DialogFooter><Button type="button" variant="outline" onClick={() => setShowNew(false)}>Cancel</Button><Button type="submit" disabled={createCheck.isPending}>{createCheck.isPending ? "Saving…" : "Log Check"}</Button></DialogFooter>

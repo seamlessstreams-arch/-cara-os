@@ -1,21 +1,23 @@
 // CARA STUDIO — POST /api/cara/adapt
 import { NextResponse, type NextRequest } from "next/server";
-import { db } from "@/lib/db/store";
+import { saving } from "@/lib/http/storage-error";
+import { dal } from "@/lib/db/dal";
 import { AdaptRequestSchema, CaraAdaptedContentOutputSchema } from "@/lib/cara-studio/cara-types";
 import { adaptCaraContent } from "@/lib/cara-studio/cara-adaptation-engine";
 import { runCaraGuardrails, computeManagerReview } from "@/lib/cara-studio/cara-guardrails";
-import { actorFromHeaders, persistCaraOutput, caraResponse } from "@/lib/cara-studio/cara-studio-service";
+import { studioActor, persistCaraOutput, caraResponse } from "@/lib/cara-studio/cara-studio-service";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
-  const actor = actorFromHeaders(req.headers);
+export const POST = saving("This draft", async (req: NextRequest) => {
+  const actor = await studioActor(req);
+  if (actor instanceof NextResponse) return actor;
   const body = AdaptRequestSchema.safeParse(await req.json().catch(() => null));
   if (!body.success) return NextResponse.json({ error: body.error.issues[0]?.message ?? "Invalid request" }, { status: 422 });
 
   // The SOURCE content is scanned too — adapting unsafe content doesn't launder it.
   const sourceCheck = runCaraGuardrails(body.data.originalContent);
-  const profile = body.data.childId ? db.caraLearningProfiles.findByChild(body.data.childId) ?? null : null;
+  const profile = body.data.childId ? await dal.caraLearningProfiles.findByChild(body.data.childId) ?? null : null;
   const output = adaptCaraContent({ ...body.data, profile });
   const review = computeManagerReview({
     topicOrTheme: body.data.originalContent.slice(0, 200),
@@ -35,4 +37,4 @@ export async function POST(req: NextRequest) {
     review,
   });
   return NextResponse.json({ data: caraResponse(result) }, { status: 201 });
-}
+});

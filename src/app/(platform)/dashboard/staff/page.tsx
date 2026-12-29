@@ -35,6 +35,8 @@ function useHomeName(fallback = "This home"): string {
 }
 import React, { useState } from "react";
 import { currentUserId } from "@/lib/auth/current-user";
+import { getYPName, staffNameOrText } from "@/lib/seed-data";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import Link from "next/link";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -258,16 +260,12 @@ function NotificationsList({ notifications }: {
 
 // ─── Handover Items ───────────────────────────────────────────────────────────
 
-function HandoverSection({ handover, yp }: {
+function HandoverSection({ handover }: {
   handover: StaffDashData["handover"];
-  yp: YoungPerson[];
 }) {
   if (!handover.latest) {
     return <EmptyState icon={ArrowRightLeft} text="No handover recorded yet for this period" />;
   }
-
-  const ypName = (id: string) => yp.find((y) => y.id === id)?.preferred_name ?? "Unknown";
-  const staffName = (id: string) => id.replace("staff_", "").replace(/^\w/, (c) => c.toUpperCase());
 
   return (
     <div className="space-y-3">
@@ -278,7 +276,7 @@ function HandoverSection({ handover, yp }: {
             {handover.latest.shift_type.replace("_", " ")} handover — {handover.latest.date}
           </div>
           <div className="text-[11px] text-slate-400">
-            Written by {staffName(handover.latest.written_by)}
+            Written by {staffNameOrText(handover.latest.written_by)}
           </div>
         </div>
         <Link href="/handover" className="text-[11px] font-medium text-blue-600 hover:underline shrink-0">
@@ -303,7 +301,7 @@ function HandoverSection({ handover, yp }: {
             <div key={i} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
               <div className="flex items-center gap-2 mb-1.5">
                 <Heart className="h-3.5 w-3.5 text-rose-400" />
-                <span className="text-xs font-semibold text-slate-700">{ypName(upd.child_id)}</span>
+                <span className="text-xs font-semibold text-slate-700">{getYPName(upd.child_id)}</span>
                 {upd.mood_score !== null && (
                   <span className={cn(
                     "ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold",
@@ -401,7 +399,8 @@ export default function StaffDashboardPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard-staff", staffId],
     queryFn: () => api.get<{ data: StaffDashData }>(`/dashboard/staff?staff_id=${staffId}`),
-    enabled: !!staffId,
+    // Until Cara knows who is signed in, staffId is the demo's stand-in, who no live home has.
+    enabled: !!currentUser || !isLiveTenant(),
     refetchInterval: 60_000,
   });
 
@@ -429,7 +428,6 @@ export default function StaffDashboardPage() {
   }
 
   const progress = d.shift.today ? shiftProgress(d.shift.today) : 0;
-  const ypName = (id: string) => d.young_people.current.find((y) => y.id === id)?.preferred_name ?? id;
 
   return (
     <PageShell
@@ -477,7 +475,7 @@ export default function StaffDashboardPage() {
                     {d.shift.today.start_time} — {d.shift.today.end_time}
                   </span>
                 </div>
-                <h2 className="text-lg font-bold">{`You&apos;re on shift at ${homeName}`}</h2>
+                <h2 className="text-lg font-bold">{`You're on shift at ${homeName}`}</h2>
                 <p className="mt-0.5 text-sm text-slate-300">
                   {d.shift.on_shift_count} staff on shift today
                   {d.shift.co_workers.length > 0
@@ -669,7 +667,7 @@ export default function StaffDashboardPage() {
                 </div>
               </CardHeader>
               <CardContent>
-                <HandoverSection handover={d.handover} yp={d.young_people.current} />
+                <HandoverSection handover={d.handover} />
               </CardContent>
             </Card>
 
@@ -731,7 +729,7 @@ export default function StaffDashboardPage() {
                           <Pill className="h-4 w-4 text-purple-500 shrink-0" />
                           <div className="flex-1 min-w-0">
                             <div className="text-xs font-medium text-purple-800">
-                              {ypName(med.child_id)} — {med.scheduled_time.split("T")[1]?.slice(0, 5)}
+                              {getYPName(med.child_id)} — {med.scheduled_time.split("T")[1]?.slice(0, 5)}
                             </div>
                             <div className="text-[11px] text-purple-600 capitalize">{med.status}</div>
                           </div>
@@ -764,7 +762,7 @@ export default function StaffDashboardPage() {
                           )}
                         </div>
                         {apt.linked_child_id && (
-                          <span className="text-[11px] text-slate-500 shrink-0">{ypName(apt.linked_child_id)}</span>
+                          <span className="text-[11px] text-slate-500 shrink-0">{getYPName(apt.linked_child_id)}</span>
                         )}
                       </div>
                     ))}
@@ -988,7 +986,7 @@ export default function StaffDashboardPage() {
                         <div className="flex-1 min-w-0">
                           <div className="text-xs font-medium text-slate-800 line-clamp-1">{inc.title}</div>
                           <div className="text-[11px] text-slate-400">
-                            {inc.reference} · {ypName(inc.child_id)}
+                            {inc.reference} · {getYPName(inc.child_id)}
                           </div>
                         </div>
                         <Badge

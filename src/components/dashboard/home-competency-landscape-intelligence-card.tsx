@@ -101,7 +101,7 @@ export function HomeCompetencyLandscapeIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.competency_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.competency_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.competency_score)}</span>
             )}
           </CardTitle>
         </div>

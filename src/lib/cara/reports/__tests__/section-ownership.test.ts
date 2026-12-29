@@ -6,105 +6,49 @@
 // together, so ANY report id accepted ANY section: a manager editing report A
 // could rewrite a section of report B — a different child's report — and both
 // the URL and the response would look entirely ordinary.
-//
-// Two siblings already got this right, which is what makes it a bug rather than
-// a design choice: `rewriteSection` in the very same file scopes with
-// `.eq("id", sectionId).eq("report_id", reportId)`, and the regulatory
-// reporting service loads its report by id before touching a section.
-//
-// The handler runs for real against a fake Supabase client that answers only
-// when BOTH filters match.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const createServerClient = vi.fn();
-vi.mock("@/lib/supabase/server", () => ({
-  createServerClient: () => createServerClient(),
-  isSupabaseEnabled: () => true,
-}));
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_CARA_MODE = "live";
+  process.env.SUPABASE_HOME_ID = "11111111-1111-4111-8111-111111111111";
+});
+vi.mock("@/lib/supabase/server", async () => (await import("@/lib/test-utils/strict-supabase")).strictSupabase());
+vi.mock("@/lib/supabase/auth", async () => {
+  const { signedIn } = await import("@/lib/test-utils/live-home");
+  return { resolveStaffSession: async () => signedIn.current };
+});
 
 import { PUT } from "@/app/api/cara/reports/[id]/route";
-import { NextRequest } from "next/server";
+import { CHILD, HOME, MANAGER, openHome, send, signIn } from "@/lib/test-utils/live-home";
+import { storage } from "@/lib/test-utils/strict-supabase";
 
-const REPORT_A = "11111111-1111-4111-8111-111111111111";
-const REPORT_B = "22222222-2222-4222-8222-222222222222";
-const SECTION_OF_B = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const edit = (reportId: string, content: string) =>
+  send(PUT, "PUT", `/api/cara/reports/${reportId}`, { action: "update_section", sectionId: "section-of-b", content, updatedBy: "somebody_else" }, { id: reportId });
 
-/** Honours .eq() the way PostgREST does: every filter must match. */
-function ownershipAwareClient() {
-  return {
-    from: () => {
-      const filters: Record<string, unknown> = {};
-      const builder: Record<string, unknown> = {
-        update: () => builder,
-        select: () => builder,
-        eq: (col: string, val: unknown) => {
-          filters[col] = val;
-          return builder;
-        },
-        single: () => {
-          const matches =
-            filters.id === SECTION_OF_B &&
-            (filters.report_id === undefined || filters.report_id === REPORT_B);
-          return Promise.resolve(
-            matches
-              ? { data: { id: SECTION_OF_B, report_id: REPORT_B, content: "new" }, error: null }
-              : { data: null, error: { message: "No rows found" } },
-          );
-        },
-      };
-      return builder;
-    },
-  };
-}
-
-function putReq(body: unknown) {
-  return new NextRequest(
-    new Request("http://x/api/cara/reports/whatever", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }),
-  );
-}
-const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+beforeEach(() => {
+  openHome();
+  signIn(MANAGER);
+  for (const id of ["report-a", "report-b"]) {
+    storage.add("child_reports", {
+      id, home_id: HOME, child_id: CHILD, report_type: "weekly_child_report", audience: "internal_manager", title: id,
+      status: "draft", requested_by: MANAGER,
+    });
+  }
+  storage.add("child_report_sections", { id: "section-of-b", report_id: "report-b", section_key: "overview", title: "Overview", content: "As written." });
+});
 
 describe("report section ownership", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    createServerClient.mockReturnValue(ownershipAwareClient());
-  });
-
   it("refuses a section that belongs to a different report", async () => {
-    const res = await PUT(
-      putReq({
-        action: "update_section",
-        sectionId: SECTION_OF_B, // belongs to report B…
-        content: "edited from the wrong report",
-        updatedBy: "staff_darren",
-      }),
-      ctx(REPORT_A), // …but the URL names report A
-    );
-
-    expect(res.status).toBe(404);
-    expect((await res.json()).ok).toBe(false);
+    expect((await edit("report-a", "edited from the wrong report")).status).toBe(404);
+    expect(storage.rows("child_report_sections")[0]).toMatchObject({ content: "As written." });
   });
 
-  it("updates a section that does belong to the report", async () => {
-    const res = await PUT(
-      putReq({
-        action: "update_section",
-        sectionId: SECTION_OF_B,
-        content: "edited from its own report",
-        updatedBy: "staff_darren",
-      }),
-      ctx(REPORT_B),
-    );
-
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.ok).toBe(true);
-    expect(body.data.report_id).toBe(REPORT_B);
+  it("updates a section that does belong to the report, under the person signed in", async () => {
+    const { status, body } = await edit("report-b", "edited from its own report");
+    expect(status).toBe(200);
+    expect(body.data).toMatchObject({ report_id: "report-b", content: "edited from its own report" });
+    expect(storage.rows("child_report_sections")[0]).toMatchObject({ content: "edited from its own report", last_edited_by: MANAGER, manager_edited: true });
   });
 });

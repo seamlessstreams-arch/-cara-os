@@ -19,6 +19,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Badge } from "@/components/ui/badge";
@@ -199,8 +200,8 @@ export default function ReferralTrackerPage() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {[
             { l: "Total Referrals (12 mo)", v: stats.total, icon: UserPlus, c: "text-blue-600" },
-            { l: "Accepted", v: `${stats.accepted} (${stats.acceptedPct}%)`, icon: CheckCircle2, c: "text-green-600" },
-            { l: "Declined", v: `${stats.declined} (${stats.declinedPct}%)`, icon: XCircle, c: "text-red-600" },
+            { l: "Accepted", v: `${stats.accepted} (${formatRate(stats.acceptedPct)})`, icon: CheckCircle2, c: "text-green-600" },
+            { l: "Declined", v: `${stats.declined} (${formatRate(stats.declinedPct)})`, icon: XCircle, c: "text-red-600" },
             { l: "Avg Decision Time", v: `${stats.avgDays} days`, icon: Timer, c: "text-amber-600" },
             { l: "Active / In Progress", v: records.filter((r) => ["received", "screening", "under_assessment", "matching_panel", "waitlisted"].includes(r.status)).length, icon: Clock, c: "text-purple-600" },
           ].map((s) => (

@@ -40,6 +40,7 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const CATEGORY_CONFIG: Record<VisitorCategory, { label: string; icon: React.ElementType; color: string; bg: string; border: string }> = {
@@ -154,7 +155,8 @@ function NewVisitorDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (entry: Partial<VisitorEntry>) => void;
+  /** `done` clears the form: call it once the visitor has been saved. */
+  onSubmit: (entry: NewRecord<VisitorEntry>, done: () => void) => void;
 }) {
   const { currentUser } = useAuthContext();
   const [name, setName] = useState("");
@@ -162,14 +164,12 @@ function NewVisitorDialog({
   const [category, setCategory] = useState<VisitorCategory>("professional");
   const [purpose, setPurpose] = useState("");
   const [dbsChecked, setDbsChecked] = useState(false);
-  const [idVerified, setIdVerified] = useState(true);
+  const [idVerified, setIdVerified] = useState(false);
   const [notes, setNotes] = useState("");
 
   function handleSubmit() {
     if (!name.trim() || !purpose.trim()) return;
-    const now = new Date();
-    const time = londonTimeStr(now);
-    const entry: Partial<VisitorEntry> = {
+    const entry: NewRecord<VisitorEntry> = {
       date: todayStr(),
       visitor_name: name.trim(),
       organisation: org.trim() || null,
@@ -177,16 +177,16 @@ function NewVisitorDialog({
       purpose: purpose.trim(),
       dbs_checked: dbsChecked,
       id_verified: idVerified,
-      sign_in_time: time,
+      sign_in_time: londonTimeStr(),
       sign_out_time: null,
       status: "signed_in",
       host_staff_id: currentUser?.id ?? "",
       children_seen: [],
       notes: notes.trim() || null,
-      created_at: now.toISOString(),
     };
-    onSubmit(entry);
-    setName(""); setOrg(""); setPurpose(""); setNotes(""); setDbsChecked(false);
+    onSubmit(entry, () => {
+      setName(""); setOrg(""); setPurpose(""); setNotes(""); setDbsChecked(false); setIdVerified(false);
+    });
   }
 
   return (
@@ -265,7 +265,7 @@ export default function VisitorLogPage() {
     queryFn: () => api.get<{ data: VisitorEntry[] }>("/api/v1/visitors"),
   });
   const createVisitor = useMutation({
-    mutationFn: (data: Partial<VisitorEntry>) =>
+    mutationFn: (data: NewRecord<VisitorEntry>) =>
       api.post("/api/v1/visitors", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["visitors"] }),
   });
@@ -463,9 +463,8 @@ export default function VisitorLogPage() {
       <NewVisitorDialog
         open={showNew}
         onClose={() => setShowNew(false)}
-        onSubmit={(entry) => createVisitor.mutate(entry as Partial<VisitorEntry>, {
-          onSuccess: () => { toast.success("Visitor signed in"); setShowNew(false); },
-          onError: () => toast.error("Failed to sign in visitor"),
+        onSubmit={(entry, done) => createVisitor.mutate(entry, {
+          onSuccess: () => { toast.success("Visitor signed in"); done(); setShowNew(false); },
         })}
       />
       <CareEventsPanel

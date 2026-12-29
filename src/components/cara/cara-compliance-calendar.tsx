@@ -16,6 +16,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { staffNameOrText } from "@/lib/seed-data";
 import {
   Sparkles,
   Calendar,
@@ -198,7 +199,7 @@ export function CaraComplianceCalendar({ items = [] }: CaraComplianceCalendarPro
                       )}
                       {deadline.assignedTo && (
                         <span className="flex items-center gap-1">
-                          <Users className="h-2.5 w-2.5" /> {deadline.assignedTo}
+                          <Users className="h-2.5 w-2.5" /> {staffNameOrText(deadline.assignedTo)}
                         </span>
                       )}
                     </div>

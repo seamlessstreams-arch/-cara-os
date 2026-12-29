@@ -6,11 +6,12 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { analysePatterns, type TimelineEvent } from "@/lib/cara/pattern-detection";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import type { SB } from "@/lib/supabase/loose-client";
+import { dal } from "@/lib/db/dal";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { daysFromNow } from "@/lib/utils";
+import type { Incident } from "@/types";
 
 // ── Demo data ───────────────────────────────────────────────────────────────
 
@@ -67,7 +68,6 @@ function getDemoEvents(childId: string): TimelineEvent[] {
 export async function GET(req: NextRequest) {
   try {
     const childId = req.nextUrl.searchParams.get("childId") ?? "child_jordan";
-    const homeId = req.nextUrl.searchParams.get("homeId") ?? tenantHomeId();
     const days = parseInt(req.nextUrl.searchParams.get("days") ?? "28", 10);
 
     if (!isSupabaseEnabled()) {
@@ -77,77 +77,37 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: true, data: analysis });
     }
 
-    // Live mode — aggregate from multiple tables
-    const sb = createServerClient();
-    if (!sb) {
-      return NextResponse.json({ error: "Database not available" }, { status: 503 });
+    if (!(await dal.youngPeople.findAll()).some((child) => child.id === childId)) {
+      return NextResponse.json({ error: "Please choose a child." }, { status: 404 });
     }
-
-    const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-    const events: TimelineEvent[] = [];
-
-    // Fetch incidents
-    const { data: incidents } = await (sb.from("cs_incidents") as SB)
-      .select("id, date, time, type, severity, child_id")
-      .eq("home_id", homeId)
-      .eq("child_id", childId)
-      .gte("date", cutoff);
-
-    if (incidents) {
-      for (const inc of incidents as { id: string; date: string; time?: string; type?: string; severity?: number; child_id: string }[]) {
-        events.push({
-          id: inc.id,
-          date: inc.date,
-          time: inc.time,
-          category: mapIncidentType(inc.type),
-          severity: inc.severity,
-          childId: inc.child_id,
-        });
-      }
-    }
-
-    // Fetch daily logs for mood/activity
-    const { data: logs } = await (sb.from("cs_daily_logs") as SB)
-      .select("id, date, time, entry_type, mood_score, is_significant, child_id, content")
-      .eq("home_id", homeId)
-      .eq("child_id", childId)
-      .gte("date", cutoff);
-
-    if (logs) {
-      for (const log of logs as { id: string; date: string; time?: string; entry_type: string; mood_score?: number; is_significant?: boolean; child_id: string; content?: string }[]) {
-        const cat = mapLogType(log.entry_type, log.mood_score, log.content);
-        if (cat) {
-          events.push({
-            id: log.id,
-            date: log.date,
-            time: log.time,
-            category: cat,
-            childId: log.child_id,
-            context: log.content,
-          });
-        }
-      }
-    }
-
-    // Fetch missing episodes
-    const { data: missing } = await (sb.from("cs_missing_episodes") as SB)
-      .select("id, date, time_noticed, child_id")
-      .eq("home_id", homeId)
-      .eq("child_id", childId)
-      .gte("date", cutoff);
-
-    if (missing) {
-      for (const ep of missing as { id: string; date: string; time_noticed?: string; child_id: string }[]) {
-        events.push({
-          id: ep.id,
-          date: ep.date,
-          time: ep.time_noticed,
-          category: "missing",
-          childId: ep.child_id,
-          severity: 4,
-        });
-      }
-    }
+    const cutoff = daysFromNow(-days);
+    const [incidents, logs, missing] = await Promise.all([
+      dal.incidents.findAll({ child_id: childId }),
+      dal.dailyLog.findAll({ child_id: childId, days }),
+      dal.missingEpisodes.findAll({ child_id: childId }),
+    ]);
+    const events: TimelineEvent[] = [
+      ...incidents.filter((incident) => incident.date >= cutoff).map((incident) => ({
+        id: incident.id,
+        date: incident.date,
+        time: incident.time || undefined,
+        category: mapIncidentType(incident.type),
+        severity: SEVERITY[incident.severity],
+        childId,
+      })),
+      ...logs.flatMap((log) => {
+        const category = mapLogType(log.entry_type, log.mood_score ?? undefined, log.content);
+        return category ? [{ id: log.id, date: log.date, time: log.time || undefined, category, childId, context: log.content }] : [];
+      }),
+      ...missing.filter((episode) => episode.date_missing >= cutoff).map((episode) => ({
+        id: episode.id,
+        date: episode.date_missing,
+        time: episode.time_missing || undefined,
+        category: "missing" as const,
+        severity: 4,
+        childId,
+      })),
+    ];
 
     const analysis = analysePatterns(events, childId, days);
     return NextResponse.json({ ok: true, data: analysis });
@@ -177,6 +137,9 @@ export async function POST(req: NextRequest) {
 }
 
 // ── Type mapping helpers ────────────────────────────────────────────────────
+
+/** The engine scores severity from 1 to 5. */
+const SEVERITY: Record<Incident["severity"], number> = { low: 2, medium: 3, high: 4, critical: 5 };
 
 function mapIncidentType(type?: string): TimelineEvent["category"] {
   if (!type) return "incident";

@@ -7,6 +7,7 @@
 
 import type { CaraRole, CaraTaskType, CaraRiskLevel } from "../core/types";
 import { CaraPermissionDeniedError } from "../core/errors";
+import type { AppRole } from "@/lib/permissions";
 
 // ── Permission Matrix ─────────────────────────────────────────────────────
 
@@ -220,6 +221,22 @@ const ROLE_TASK_PERMISSIONS: Record<CaraRole, Partial<Record<CaraTaskType, Permi
     filing_cabinet_search: "review",
   },
 };
+
+/** What this list calls each job in the home. One it has no name for gets the least. */
+const FROM_JOB: Partial<Record<AppRole, CaraRole>> = {
+  residential_care_worker: "support_worker",
+  bank_staff: "support_worker",
+  team_leader: "team_leader",
+  deputy_manager: "deputy_manager",
+  registered_manager: "registered_manager",
+  responsible_individual: "responsible_individual",
+  organisation_director: "director",
+  super_admin: "system_admin",
+  admin: "system_admin",
+  auditor: "inspector_readonly",
+};
+
+export const routerRoleFor = (job: AppRole): CaraRole => FROM_JOB[job] ?? "external_professional";
 
 // ── Permission Checks ─────────────────────────────────────────────────────
 

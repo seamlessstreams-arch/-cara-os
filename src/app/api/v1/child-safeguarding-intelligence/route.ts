@@ -24,6 +24,7 @@ import {
   type RiskTrend,
   type MitigationEffectiveness,
 } from "@/lib/engines/child-safeguarding-intelligence-engine";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -96,7 +97,7 @@ export async function GET(request: NextRequest) {
       id: m.id,
       date: (m.date_missing ?? "").slice(0, 10),
       duration_hours: m.duration_hours ?? null,
-      risk_level: m.risk_level ?? "medium",
+      risk_level: missingRiskForScoring(m.risk_level),
       returned: m.status === "returned" || m.status === "closed" || !!m.date_returned,
       return_interview_completed: !!m.return_interview_completed,
       contextual_safeguarding_risk: !!m.contextual_safeguarding_risk,

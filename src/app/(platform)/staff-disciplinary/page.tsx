@@ -26,6 +26,8 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { ConfidentialPage } from "@/components/staff/confidential-page";
+import { PERMISSIONS } from "@/lib/permissions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { StaffDisciplinaryRecord, StaffDisciplinaryCategory, StaffDisciplinarySeverity } from "@/types/extended";
 import {
@@ -105,6 +107,10 @@ const EXPORT_COLS: ExportColumn<FlatRow>[] = [
 /* ── component ────────────────────────────────────────────────────────── */
 
 export default function StaffDisciplinaryPage() {
+  return <ConfidentialPage needs={PERMISSIONS.VIEW_DISCIPLINARY} title="Staff Disciplinary"><StaffDisciplinaryRecords /></ConfidentialPage>;
+}
+
+function StaffDisciplinaryRecords() {
   const { data: records = [], isLoading } = useStaffDisciplinaryRecords();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");

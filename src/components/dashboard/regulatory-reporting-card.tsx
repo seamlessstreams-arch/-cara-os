@@ -224,7 +224,7 @@ export function RegulatoryReportingCard() {
                     : (o.overall_compliance_score ?? 0) >= 60 ? "bg-amber-500"
                     : "bg-red-500",
                 )}
-                style={{ width: `${o.overall_compliance_score}%` }}
+                style={{ width: `${o.overall_compliance_score ?? 0}%` }}
               />
             </div>
             <span className={cn(
@@ -233,7 +233,7 @@ export function RegulatoryReportingCard() {
                 : (o.overall_compliance_score ?? 0) >= 60 ? "text-[--cs-warning]"
                 : "text-[--cs-risk]",
             )}>
-              {o.overall_compliance_score}%
+              {formatRate(o.overall_compliance_score)}
             </span>
           </div>
         </div>

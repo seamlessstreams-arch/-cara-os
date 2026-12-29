@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -336,7 +337,7 @@ export default function ChildSmokingVapingTrackerPage() {
                     <SmartLinkPanel sourceType="smoking-vaping-record" sourceId={r.id} childId={r.child_id} compact />
 
                     <div className="text-xs text-muted-foreground border-t pt-2">
-                      Logged by {getStaffName("staff_darren")} · Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
+                      {!isLiveTenant() && `Logged by ${getStaffName("staff_darren")} · `}Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
                     </div>
                   </CardContent>
                 )}

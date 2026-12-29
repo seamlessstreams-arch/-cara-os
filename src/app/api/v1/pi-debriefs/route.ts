@@ -1,16 +1,18 @@
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 
 import { londonDayDiff } from "@/lib/utils";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 export async function GET(req: NextRequest) {
-  const homeId     = req.nextUrl.searchParams.get("home_id") ?? tenantHomeId();
+  const homeId     = homeFor(req.nextUrl.searchParams.get("home_id"));
   const incidentId = req.nextUrl.searchParams.get("incident_id");
 
-  const records = intelligenceDb.piDebriefs.findAll(homeId);
+  const records = await intelligenceDal.piDebriefs.findAll(homeId);
   const filtered = incidentId ? records.filter((r) => r.incident_id === incidentId) : records;
 
   const pending    = filtered.filter((r) => r.status === "pending").length;
@@ -26,7 +28,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This restraint debrief", async (req: NextRequest) => {
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
@@ -51,8 +53,8 @@ export async function POST(req: NextRequest) {
     "de_escalation_attempted",
   ]);
   if (__missing) return __missing;
-  const record = intelligenceDb.piDebriefs.create({
-    home_id:     body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.piDebriefs.create({
+    home_id:     homeFor(body.home_id),
     incident_id: body.incident_id ?? "",
     technique_used:              body.technique_used,
     technique_other:             body.technique_other ?? null,
@@ -92,5 +94,6 @@ export async function POST(req: NextRequest) {
     ...body,
     created_by:                  recordedBy, // after ...body: the request actor is authoritative, a client-sent created_by cannot override it
   });
+  auditFromRequest(req, { entityType: "restraint_debrief", entityId: record.id, action: "create", performedBy: recordedBy, after: { ...record } });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

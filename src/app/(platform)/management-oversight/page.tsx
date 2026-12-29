@@ -8,8 +8,8 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
-import type { Task } from "@/types/index";
 import type { CareEvent } from "@/types/care-events";
+import type { CareEventRef, QueueTask } from "@/lib/care-events/compliance-queues";
 import { PageShell } from "@/components/layout/page-shell";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,7 +30,6 @@ import {
   Clock,
   AlertTriangle,
   CheckCircle2,
-  User,
   Calendar,
   Zap,
   ChevronDown,
@@ -39,17 +38,17 @@ import {
   Eye,
 } from "lucide-react";
 import { cn, formatDate, todayStr } from "@/lib/utils";
-import { useAuthContext } from "@/contexts/auth-context";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { getStaffName, getYPName } from "@/lib/seed-data";
+import { careToast } from "@/lib/toast";
+import { Tick } from "@/components/forms/questions";
 import { toast } from "sonner";
 import Link from "next/link";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
-// ── Inlined from (deleted) src/hooks/use-oversight-queues.ts ──────────────────
-
-interface OversightTask extends Task {
-  care_event: Pick<CareEvent, "id" | "title" | "category" | "event_date" | "status" | "staff_id" | "child_id"> | null;
-}
+// ── Data ──────────────────────────────────────────────────────────────────────
 
 interface OversightMeta {
   total: number;
@@ -58,31 +57,23 @@ interface OversightMeta {
   overdue: number;
 }
 
-function useManagementOversight(params?: { status?: string; priority?: string; child_id?: string }) {
-  const searchParams = new URLSearchParams();
-  if (params?.status) searchParams.set("status", params.status);
-  if (params?.priority) searchParams.set("priority", params.priority);
-  if (params?.child_id) searchParams.set("child_id", params.child_id);
-  const qs = searchParams.toString();
-
+function useManagementOversight(status?: "active" | "completed") {
   return useQuery({
-    queryKey: ["management-oversight", params],
+    queryKey: ["management-oversight", { status }],
     queryFn: () =>
-      api.get<{ data: OversightTask[]; meta: OversightMeta }>(
-        `/management-oversight${qs ? `?${qs}` : ""}`
-      ),
+      api.get<{ data: QueueTask[]; meta: OversightMeta }>(`/management-oversight${status ? `?status=${status}` : ""}`),
   });
 }
 
-function useCompleteOversightTask() {
+function useSignOff() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { task_id: string; completed_by: string; evidence_note?: string }) =>
-      api.patch<{ data: Task }>("/management-oversight", { ...payload, action: "complete" }),
+    mutationFn: (payload: { task_id: string; manager_signature: boolean; evidence_note?: string }) =>
+      api.patch<{ data: CareEvent; not_updated: string[] }>("/management-oversight", payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["management-oversight"] });
-      queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      queryClient.invalidateQueries({ queryKey: ["care-events"] });
+      for (const list of ["management-oversight", "care-events", "care-event", "reg45-evidence", "annex-a-readiness", "filing-cabinet"]) {
+        queryClient.invalidateQueries({ queryKey: [list] });
+      }
     },
   });
 }
@@ -96,12 +87,13 @@ const PRIORITY_CLR: Record<string, string> = {
   low: "bg-green-100 text-green-800 border-green-200",
 };
 
-const STATUS_CLR: Record<string, string> = {
-  not_started: "bg-slate-100 text-slate-700",
-  in_progress: "bg-blue-100 text-blue-700",
+const STATUS_CLR: Partial<Record<QueueTask["status"], string>> = {
+  pending: "bg-slate-100 text-slate-700",
   completed: "bg-emerald-100 text-emerald-700",
-  cancelled: "bg-slate-100 text-slate-400",
-  blocked: "bg-red-100 text-red-700",
+};
+const STATUS_LABEL: Partial<Record<QueueTask["status"], string>> = {
+  pending: "waiting for a manager",
+  completed: "signed off",
 };
 
 const CATEGORY_CLR: Record<string, string> = {
@@ -117,20 +109,18 @@ const CATEGORY_CLR: Record<string, string> = {
 
 // ── Oversight task card ────────────────────────────────────────────────────────
 
-function OversightTaskCard({
-  task,
-  onComplete,
-}: {
-  task: OversightTask;
-  onComplete: (task: OversightTask) => void;
-}) {
+/** Who the entry is about, who recorded it and when it happened. */
+const sourceLine = (event: CareEventRef) =>
+  [
+    event.child_id && `About ${getYPName(event.child_id)}`,
+    event.staff_id && `recorded by ${getStaffName(event.staff_id)}`,
+    formatDate(event.event_date),
+  ].filter(Boolean).join(" · ");
+
+function OversightTaskCard({ task, onSignOff }: { task: QueueTask; onSignOff: (task: QueueTask) => void }) {
   const [expanded, setExpanded] = useState(false);
-  const today = todayStr();
-  const isOverdue =
-    task.due_date &&
-    task.due_date < today &&
-    task.status !== "completed" &&
-    task.status !== "cancelled";
+  const canSignOff = usePermissions().can(PERMISSIONS.APPROVE_FORMS);
+  const isOverdue = task.status !== "completed" && !!task.due_date && task.due_date < todayStr();
 
   return (
     <Card
@@ -150,7 +140,7 @@ function OversightTaskCard({
                 {task.priority.toUpperCase()}
               </Badge>
               <Badge variant="outline" className={cn("text-xs", STATUS_CLR[task.status] ?? "")}>
-                {task.status.replace(/_/g, " ")}
+                {STATUS_LABEL[task.status] ?? task.status.replace(/_/g, " ")}
               </Badge>
               {task.care_event && (
                 <Badge
@@ -172,29 +162,20 @@ function OversightTaskCard({
 
             <h3 className="font-medium text-slate-900 text-sm">{task.title}</h3>
 
-            {task.care_event && (
-              <p className="text-xs text-slate-500 mt-0.5">
-                Source: {task.care_event.title} — {formatDate(task.care_event.event_date)}
-              </p>
-            )}
+            {task.care_event && <p className="text-xs text-slate-500 mt-0.5">{sourceLine(task.care_event)}</p>}
 
             <div className="flex flex-wrap gap-3 mt-2 text-xs text-slate-500">
-              {task.due_date && (
+              {task.status !== "completed" && task.due_date && (
                 <span className={cn("flex items-center gap-1", isOverdue && "text-red-600 font-medium")}>
                   <Calendar className="h-3 w-3" />
                   Due {formatDate(task.due_date)}
                 </span>
               )}
-              {task.assigned_to && (
+              {task.status === "completed" && task.completed_by && (
                 <span className="flex items-center gap-1">
-                  <User className="h-3 w-3" />
-                  {(task as never as { assigned_to_name?: string }).assigned_to_name ?? task.assigned_to}
-                </span>
-              )}
-              {task.created_at && (
-                <span className="flex items-center gap-1">
-                  <Clock className="h-3 w-3" />
-                  Created {formatDate(task.created_at)}
+                  <CheckCircle2 className="h-3 w-3" />
+                  Signed off by {getStaffName(task.completed_by)}
+                  {task.completed_at && ` on ${formatDate(task.completed_at)}`}
                 </span>
               )}
             </div>
@@ -216,14 +197,10 @@ function OversightTaskCard({
             >
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </Button>
-            {task.status !== "completed" && task.status !== "cancelled" && (
-              <Button
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => onComplete(task)}
-              >
+            {canSignOff && task.status === "pending" && (
+              <Button size="sm" className="h-7 text-xs" onClick={() => onSignOff(task)}>
                 <CheckCircle2 className="h-3 w-3 mr-1" />
-                Complete
+                Sign off
               </Button>
             )}
           </div>
@@ -234,24 +211,8 @@ function OversightTaskCard({
             <p className="text-sm text-slate-700">{task.description}</p>
             {task.evidence_note && (
               <div className="bg-slate-50 rounded p-2">
-                <p className="text-xs font-medium text-slate-500 mb-0.5">Evidence note</p>
+                <p className="text-xs font-medium text-slate-500 mb-0.5">Manager&apos;s note</p>
                 <p className="text-xs text-slate-700">{task.evidence_note}</p>
-              </div>
-            )}
-            {task.care_event && (
-              <div className="bg-blue-50 rounded p-2">
-                <p className="text-xs font-medium text-blue-700 mb-0.5">Care Event flags</p>
-                <div className="flex flex-wrap gap-1 mt-1">
-                  {task.care_event.status === "manager_review_required" && (
-                    <Badge className="text-xs bg-amber-100 text-amber-800">Manager Review Required</Badge>
-                  )}
-                  {task.care_event.status === "verified" && (
-                    <Badge className="text-xs bg-emerald-100 text-emerald-800">Verified</Badge>
-                  )}
-                  {task.care_event.status === "returned" && (
-                    <Badge className="text-xs bg-red-100 text-red-800">Returned</Badge>
-                  )}
-                </div>
               </div>
             )}
           </div>
@@ -261,33 +222,21 @@ function OversightTaskCard({
   );
 }
 
-// ── Complete dialog ────────────────────────────────────────────────────────────
+// ── Sign-off dialog ────────────────────────────────────────────────────────────
 
-function CompleteDialog({
-  task,
-  onClose,
-}: {
-  task: OversightTask;
-  onClose: () => void;
-}) {
-  const { currentUser } = useAuthContext();
-  const completeMutation = useCompleteOversightTask();
+function SignOffDialog({ task, onClose }: { task: QueueTask; onClose: () => void }) {
+  const signOff = useSignOff();
   const [note, setNote] = useState("");
+  const [signed, setSigned] = useState(false);
 
-  const handleComplete = () => {
-    completeMutation.mutate(
+  const handleSignOff = () => {
+    signOff.mutate(
+      { task_id: task.id, manager_signature: signed, evidence_note: note || undefined },
       {
-        task_id: task.id,
-        completed_by: currentUser?.id ?? "",
-        evidence_note: note || undefined,
-      },
-      {
-        onSuccess: () => {
-          toast.success("Oversight task completed");
+        onSuccess: ({ not_updated }) => {
+          if (not_updated.length > 0) careToast.followUpIncomplete("Your sign-off", not_updated);
+          else toast.success("Entry verified and signed in your name");
           onClose();
-        },
-        onError: () => {
-          toast.error("Failed to complete task");
         },
       }
     );
@@ -297,46 +246,46 @@ function CompleteDialog({
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Complete Oversight Task</DialogTitle>
+          <DialogTitle>Sign off this entry</DialogTitle>
           <DialogDescription>
-            Mark this management oversight task as complete. Add an evidence note to record your action.
+            Signing off verifies the entry. It becomes the home&apos;s final record and can only be changed by an amendment.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
-          <div className="bg-slate-50 rounded-lg p-3">
+          <div className="bg-slate-50 rounded-lg p-3 space-y-1.5">
             <p className="text-sm font-medium text-slate-900">{task.title}</p>
-            {task.care_event && (
-              <p className="text-xs text-slate-500 mt-0.5">
-                {task.care_event.title} — {formatDate(task.care_event.event_date)}
-              </p>
-            )}
+            {task.care_event && <p className="text-xs text-slate-500">{sourceLine(task.care_event)}</p>}
+            <p className="text-xs text-slate-700">{task.description}</p>
+            <Link href={`/care-events/${task.id}`} className="inline-block text-xs font-medium text-indigo-600 hover:underline">
+              Read the full entry, or return it to the person who recorded it
+            </Link>
           </div>
           <div>
             <Label htmlFor="evidence_note" className="text-sm">
-              Evidence note <span className="text-slate-400">(optional)</span>
+              Your oversight note <span className="text-slate-400">(optional)</span>
             </Label>
             <Textarea
               id="evidence_note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Describe what management action was taken..."
+              placeholder="What you checked, and anything you did about it"
               rows={3}
               className="mt-1 text-sm"
             />
           </div>
+          <Tick checked={signed} onChange={setSigned}>
+            I have read the full entry and I am signing it off
+          </Tick>
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            onClick={handleComplete}
-            disabled={completeMutation.isPending}
-          >
-            {completeMutation.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-            Complete Task
+          <Button onClick={handleSignOff} disabled={!signed || signOff.isPending}>
+            {signOff.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+            {signOff.isPending ? "Saving…" : "Sign and verify"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -348,10 +297,9 @@ function CompleteDialog({
 
 export default function ManagementOversightPage() {
   const [filter, setFilter] = useState<"active" | "all" | "completed">("active");
-  const [completingTask, setCompletingTask] = useState<OversightTask | null>(null);
+  const [signingOff, setSigningOff] = useState<QueueTask | null>(null);
 
-  const statusParam = filter === "active" ? "not_started" : filter === "completed" ? "completed" : undefined;
-  const { data, isLoading } = useManagementOversight({ status: statusParam });
+  const { data, isLoading, isError } = useManagementOversight(filter === "all" ? undefined : filter);
 
   const tasks = data?.data ?? [];
   const meta = data?.meta;
@@ -383,25 +331,25 @@ export default function ManagementOversightPage() {
         {[
           {
             label: "Active",
-            value: meta?.active ?? 0,
+            value: meta?.active ?? "–",
             icon: <Clock className="h-4 w-4 text-blue-600" />,
             colour: "bg-blue-50 border-blue-100",
           },
           {
             label: "Urgent",
-            value: meta?.urgent ?? 0,
+            value: meta?.urgent ?? "–",
             icon: <AlertTriangle className="h-4 w-4 text-red-600" />,
             colour: "bg-red-50 border-red-100",
           },
           {
             label: "Overdue",
-            value: meta?.overdue ?? 0,
+            value: meta?.overdue ?? "–",
             icon: <AlertTriangle className="h-4 w-4 text-orange-600" />,
             colour: "bg-orange-50 border-orange-100",
           },
           {
             label: "Total",
-            value: meta?.total ?? 0,
+            value: meta?.total ?? "–",
             icon: <Zap className="h-4 w-4 text-slate-500" />,
             colour: "bg-slate-50 border-slate-100",
           },
@@ -442,34 +390,33 @@ export default function ManagementOversightPage() {
           <Loader2 className="h-6 w-6 animate-spin mr-2" />
           Loading oversight queue...
         </div>
+      ) : isError ? (
+        <Card className="border-amber-200 bg-amber-50">
+          <CardContent className="p-6 text-sm text-amber-900">
+            The queue couldn&apos;t be loaded, so there may be entries waiting that you can&apos;t see here. Refresh the page to try again.
+          </CardContent>
+        </Card>
       ) : tasks.length === 0 ? (
         <Card className="border-dashed">
           <CardContent className="p-8 text-center">
             <ShieldCheck className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-            <p className="font-medium text-slate-600">No items in queue</p>
+            <p className="font-medium text-slate-600">{filter === "active" ? "Nothing is waiting for a manager" : "No items to show"}</p>
             <p className="text-sm text-slate-400 mt-1">
-              {filter === "active"
-                ? "No active oversight tasks — submit Care Events to generate oversight items."
-                : "No tasks found for the selected filter."}
+              {filter === "completed"
+                ? "Entries appear here once a manager has signed them off."
+                : "Entries that need a manager appear here as soon as staff submit them."}
             </p>
           </CardContent>
         </Card>
       ) : (
         <div className="space-y-3">
           {tasks.map((task) => (
-            <OversightTaskCard
-              key={task.id}
-              task={task}
-              onComplete={setCompletingTask}
-            />
+            <OversightTaskCard key={task.id} task={task} onSignOff={setSigningOff} />
           ))}
         </div>
       )}
 
-      {/* Complete dialog */}
-      {completingTask && (
-        <CompleteDialog task={completingTask} onClose={() => setCompletingTask(null)} />
-      )}
+      {signingOff && <SignOffDialog task={signingOff} onClose={() => setSigningOff(null)} />}
       <CareEventsPanel
         title="Care Events Awaiting Review"
         status="manager_review_required"

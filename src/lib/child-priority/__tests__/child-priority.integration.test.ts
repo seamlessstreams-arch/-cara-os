@@ -3,6 +3,7 @@
 // is verified without needing a running server.
 import { describe, it, expect } from "vitest";
 import { getStore } from "@/lib/db/store";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 import {
   computeChildPriority,
   type PriorityIncidentInput,
@@ -33,7 +34,7 @@ describe("child-priority integration (real seed data)", () => {
   const medicationErrors: PriorityMedErrorInput[] = ((store.medicationErrors))
     .filter((e): e is typeof e & { child_id: string } => Boolean(e.child_id))
     .map((e) => ({ child_id: e.child_id, date: d(e.date_occurred ?? e.created_at), severity: e.severity ?? "no_harm" }));
-  const missingEpisodes = ((store.missingEpisodes)).map((m) => ({ child_id: m.child_id ?? "", date_missing: d(m.date_missing ?? m.created_at), risk_level: m.risk_level ?? "low", return_interview_completed: !!m.return_interview_completed }));
+  const missingEpisodes = ((store.missingEpisodes)).map((m) => ({ child_id: m.child_id ?? "", date_missing: d(m.date_missing ?? m.created_at), risk_level: missingRiskForScoring(m.risk_level), return_interview_completed: !!m.return_interview_completed }));
   const restraints = ((store.restraints)).map((r) => ({ child_id: r.child_id ?? "", date: d(r.date ?? r.created_at) }));
   const sanctions = ((store.sanctionRewards)).map((s) => ({ child_id: s.child_id ?? "", date: d(s.date ?? s.created_at), direction: s.direction ?? "sanction", proportionate: s.proportionate !== false }));
   const behaviour = ((store.behaviourLog)).map((b) => ({ child_id: b.child_id ?? "", date: d(b.date ?? b.created_at), direction: b.direction ?? "concern", intensity: b.intensity ?? "low" }));

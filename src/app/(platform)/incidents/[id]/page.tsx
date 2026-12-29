@@ -41,7 +41,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import { INCIDENT_TYPE_LABELS } from "@/lib/constants";
 import { getStaffName, getYPName, getYPById } from "@/lib/seed-data";
-import { cn, formatDate, formatRelative } from "@/lib/utils";
+import { cn, formatDate, formatDateAndTime, formatRelative } from "@/lib/utils";
 import { CaraQuickActions } from "@/components/intelligence/cara-quick-actions";
 import { CaraUsageBadge } from "@/components/cara/cara-usage-badge";
 import { CaraContextLinker } from "@/components/cara/cara-context-linker";
@@ -374,7 +374,7 @@ export default function IncidentDetailPage({ params }: { params: Promise<{ id: s
                 )}
               </div>
               <div className="text-xs text-[var(--cs-text-secondary)] mt-0.5">
-                {INCIDENT_TYPE_LABELS[incident.type]} · {formatDate(incident.date)} at {incident.time}
+                {INCIDENT_TYPE_LABELS[incident.type]} · {formatDateAndTime(incident.date, incident.time)}
                 {incident.location && ` · ${incident.location}`}
               </div>
             </div>
@@ -484,7 +484,7 @@ export default function IncidentDetailPage({ params }: { params: Promise<{ id: s
             </div>
             <div className="rounded-xl bg-slate-50 p-3">
               <div className="text-[var(--cs-text-muted)] mb-0.5">Date &amp; Time</div>
-              <div className="font-semibold text-[var(--cs-navy)]">{formatDate(incident.date)} · {incident.time}</div>
+              <div className="font-semibold text-[var(--cs-navy)]">{formatDateAndTime(incident.date, incident.time)}</div>
             </div>
             {incident.location && (
               <div className="rounded-xl bg-slate-50 p-3">

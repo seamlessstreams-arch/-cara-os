@@ -3,6 +3,8 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -126,7 +128,7 @@ export default function AnnualHealthAssessmentPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           {[
             { label: "Active Assessments", value: total, icon: Heart, clr: "text-rose-600" },
-            { label: "Within Deadline %", value: `${withinDeadlinePct}%`, icon: CalendarClock, clr: "text-blue-600" },
+            { label: "Within Deadline %", value: `${formatRate(withinDeadlinePct)}`, icon: CalendarClock, clr: "text-blue-600" },
             { label: "Full Health Pack", value: `${fullHealthPack}/${total}`, icon: ShieldCheck, clr: "text-green-600" },
             { label: "Reviews Due 60d", value: reviewsDue60, icon: Activity, clr: "text-amber-600" },
           ].map((s) => (
@@ -299,7 +301,7 @@ export default function AnnualHealthAssessmentPage() {
                       <div className="bg-muted/30 rounded p-2">
                         <p className="text-xs font-medium mb-1">LA Sign-Off</p>
                         <p className="text-xs text-muted-foreground">{r.signed_off_by_la ? "Signed off by Local Authority" : "Awaiting LA sign-off"}</p>
-                        <p className="text-xs text-muted-foreground mt-1">Logged by {getStaffName("staff_darren")}</p>
+                        {!isLiveTenant() && <p className="text-xs text-muted-foreground mt-1">Logged by {getStaffName("staff_darren")}</p>}
                       </div>
                     </div>
 

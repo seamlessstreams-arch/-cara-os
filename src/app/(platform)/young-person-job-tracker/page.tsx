@@ -79,7 +79,7 @@ export default function YoungPersonJobTrackerPage() {
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold">{total}</p><p className="text-xs text-muted-foreground">Active Jobs</p></div>
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-green-600">{active}</p><p className="text-xs text-muted-foreground">Currently Working</p></div>
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-blue-600">£{totalEarnings}</p><p className="text-xs text-muted-foreground">Total Earnings (Children)</p></div>
-        <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-purple-600">{allCompliant ? "100%" : "Action"}</p><p className="text-xs text-muted-foreground">Compliance</p></div>
+        <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-purple-600">{data.length === 0 ? "—" : allCompliant ? "100%" : "Action"}</p><p className="text-xs text-muted-foreground">Compliance</p></div>
       </div>
       <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 mb-6 flex items-start gap-2">
         <Briefcase className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />

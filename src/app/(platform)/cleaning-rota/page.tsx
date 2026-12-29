@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getStaffName } from "@/lib/seed-data";
@@ -132,7 +133,7 @@ export default function CleaningRotaPage() {
         <p className="text-sm text-emerald-800">
           A clean home is a homely home. Routine cleaning happens every shift; deep cleans quarterly;
           age-appropriate child involvement builds independence skills and accountability. Sensory-aware
-          products used in Casey&apos;s spaces.
+          products are used where a child needs them.
         </p>
       </div>
 
@@ -183,7 +184,7 @@ export default function CleaningRotaPage() {
                   <div className="min-w-0">
                     <p className="font-medium truncate">{c.date} — {CLEANING_AREA_LABEL[c.area]} ({CLEANING_SHIFT_LABEL[c.shift]})</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {getStaffName(c.staff_member)} &middot; {c.duration_minutes} mins &middot; {taskPct}% tasks
+                      {getStaffName(c.staff_member)} &middot; {c.duration_minutes} mins &middot; {formatRate(taskPct)} tasks
                     </p>
                   </div>
                 </div>

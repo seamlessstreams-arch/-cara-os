@@ -13,6 +13,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { YoungPerson, StaffMember } from "@/types";
 
@@ -125,7 +126,7 @@ export default function RegulationProfilePage() {
           >
             {youngPeople.map((yp) => <option key={yp.id} value={yp.id}>{yp.name}</option>)}
           </select>
-          {p && <span className="text-xs text-[var(--cs-text-muted,#64748b)]">Updated {p.updated_at.slice(0, 10)} by {p.updated_by}</span>}
+          {p && <span className="text-xs text-[var(--cs-text-muted,#64748b)]">Updated {p.updated_at.slice(0, 10)} by {staffNameOrText(p.updated_by)}</span>}
         </div>
 
         {q.isLoading && (

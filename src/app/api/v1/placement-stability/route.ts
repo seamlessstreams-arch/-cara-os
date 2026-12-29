@@ -18,6 +18,7 @@ import {
   type KeyworkSessionInput,
   type OutcomeTargetInput,
 } from "@/lib/engines/placement-stability-engine";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 export async function GET() {
   const [dailyLogList, incidentsList, keyWorkingSessionsList, missingEpisodesList, outcomeTargetsList, youngPeopleList] = await Promise.all([
@@ -67,7 +68,7 @@ export async function GET() {
     child_id: me.child_id,
     date_missing: me.date_missing,
     status: me.status,
-    risk_level: me.risk_level,
+    risk_level: missingRiskForScoring(me.risk_level),
   }));
 
   // ── Map keywork sessions ──────────────────────────────────────────────

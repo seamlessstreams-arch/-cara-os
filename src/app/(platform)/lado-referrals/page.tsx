@@ -36,7 +36,9 @@ import {
 } from "lucide-react";
 import { cn, todayStr } from "@/lib/utils";
 import { toast } from "sonner";
-import { getStaffName, getYPName } from "@/lib/seed-data";
+import { getStaffById, getStaffName, getYPName } from "@/lib/seed-data";
+import { ConfidentialPage } from "@/components/staff/confidential-page";
+import { PERMISSIONS } from "@/lib/permissions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { LadoReferral, LadoAllegationType, LadoOutcome, LadoReferralStatus, LadoStaffAction } from "@/types/extended";
 import {
@@ -50,6 +52,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 /* ── inlined from @/hooks/use-lado-referrals ─────────────────────────────── */
 
 function useLadoReferrals() {
@@ -62,7 +65,7 @@ function useLadoReferrals() {
 function useCreateLadoReferral() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<LadoReferral>) =>
+    mutationFn: (data: NewRecord<LadoReferral>) =>
       api.post("/api/v1/lado-referrals", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["lado-referrals"] }),
   });
@@ -85,6 +88,10 @@ const STAFF_ACTION_TEXT: Record<LadoStaffAction, string> = { suspended: "text-[-
 /* ── page ─────────────────────────────────────────────────────────────────── */
 
 export default function LADOReferralsPage() {
+  return <ConfidentialPage needs={PERMISSIONS.VIEW_ALLEGATIONS} title="LADO Referrals"><LADOReferralsRecords /></ConfidentialPage>;
+}
+
+function LADOReferralsRecords() {
   const { data: res, isLoading } = useLadoReferrals();
   const data: LadoReferral[] = useMemo(() => res?.data ?? [], [res]);
   const createMut = useCreateLadoReferral();
@@ -107,6 +114,9 @@ export default function LADOReferralsPage() {
     allegation_type: "" as LadoAllegationType | "",
     child_id: "",
     lado_name: "",
+    staff_action: "" as LadoStaffAction | "",
+    ofsted_notified: false,
+    police_involved: false,
     allegation_summary: "",
     evidence_summary: "",
   };
@@ -116,7 +126,48 @@ export default function LADOReferralsPage() {
   // A LADO referral that does not say who it is about, what is alleged, or
   // what happened is not a referral. Everything else can follow.
   const canSubmitReferral =
-    ref.subject_staff_id !== "" && ref.allegation_type !== "" && ref.allegation_summary.trim() !== "";
+    ref.subject_staff_id !== "" && ref.allegation_type !== "" && ref.staff_action !== "" && ref.allegation_summary.trim() !== "";
+
+  const submitReferral = () => {
+    if (!ref.allegation_type || !ref.staff_action) return;
+    createMut.mutate({
+      date_allegation: ref.date_allegation,
+      date_referred: ref.date_referred,
+      referred_by: currentUserId(),
+      subject_staff_id: ref.subject_staff_id,
+      subject_staff_role: getStaffById(ref.subject_staff_id)?.job_title ?? "",
+      allegation_type: ref.allegation_type,
+      status: "lado_contacted",
+      outcome: "pending",
+      staff_action: ref.staff_action,
+      child_ids: ref.child_id ? [ref.child_id] : [],
+      lado_name: ref.lado_name.trim(),
+      lado_contact: "",
+      allegation_summary: ref.allegation_summary.trim(),
+      evidence_summary: ref.evidence_summary.trim(),
+      strategy_meeting_date: null,
+      strategy_meeting_attendees: [],
+      investigation_findings: "",
+      ofsted_notified: ref.ofsted_notified,
+      ofsted_notified_date: null,
+      dbs_referral: false,
+      police_involved: ref.police_involved,
+      police_ref: null,
+      support_for_staff: "",
+      support_for_child: "",
+      lesson_learned: "",
+      confidentiality_level: "restricted",
+      review_dates: [],
+      closed_date: null,
+      closed_by: null,
+    }, {
+      onSuccess: () => {
+        toast.success("LADO referral recorded");
+        setShowNew(false);
+        setRef(EMPTY_REFERRAL);
+      },
+    });
+  };
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -162,7 +213,7 @@ export default function LADOReferralsPage() {
     { header: "Staff Action", accessor: (r: LadoReferral) => LADO_STAFF_ACTION_LABEL[r.staff_action] },
     { header: "LADO", accessor: (r: LadoReferral) => r.lado_name },
     { header: "Ofsted Notified", accessor: (r: LadoReferral) => r.ofsted_notified ? "Yes" : "No" },
-    { header: "Police", accessor: (r: LadoReferral) => r.police_involved ? `Yes (${r.police_ref})` : "No" },
+    { header: "Police", accessor: (r: LadoReferral) => r.police_involved ? `Yes${r.police_ref ? ` (${r.police_ref})` : ""}` : "No" },
     { header: "DBS Referral", accessor: (r: LadoReferral) => r.dbs_referral ? "Yes" : "No" },
     { header: "Referred By", accessor: (r: LadoReferral) => getStaffName(r.referred_by) },
   ];
@@ -244,12 +295,12 @@ export default function LADOReferralsPage() {
                   <div className="flex items-start justify-between flex-1 min-w-0">
                     <div className="space-y-1 min-w-0">
                       <p className="text-base font-semibold text-[var(--cs-navy)] flex items-center gap-2 flex-wrap">
-                        {getStaffName(r.subject_staff_id)} — {r.subject_staff_role}
+                        {getStaffName(r.subject_staff_id)}{r.subject_staff_role && ` — ${r.subject_staff_role}`}
                         <Badge variant="outline" className={ALLG_CLR[r.allegation_type]}>{LADO_ALLEGATION_TYPE_LABEL[r.allegation_type]}</Badge>
                         <span className="text-xs font-normal text-muted-foreground">{LADO_REFERRAL_STATUS_LABEL[r.status]}</span>
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        Referred: {r.date_referred} · Children: {r.child_ids.map(getYPName).join(", ")} · Outcome: <span className={cn("font-medium", OUTCOME_TEXT[r.outcome])}>{LADO_OUTCOME_LABEL[r.outcome]}</span>
+                        Referred: {r.date_referred} · Children: {r.child_ids.map(getYPName).join(", ") || "none named"} · Outcome: <span className={cn("font-medium", OUTCOME_TEXT[r.outcome])}>{LADO_OUTCOME_LABEL[r.outcome]}</span>
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -267,13 +318,13 @@ export default function LADOReferralsPage() {
                       </div>
                       <div>
                         <p className="font-medium mb-1">Evidence Summary</p>
-                        <p className="text-muted-foreground">{r.evidence_summary}</p>
+                        <p className="text-muted-foreground">{r.evidence_summary || "Nothing recorded yet."}</p>
                       </div>
                     </div>
 
                     <div className="bg-indigo-50 rounded-lg p-3">
                       <p className="font-medium text-indigo-800 mb-1">LADO Details</p>
-                      <p className="text-indigo-700 text-xs">{r.lado_name} — {r.lado_contact}</p>
+                      <p className="text-indigo-700 text-xs">{[r.lado_name, r.lado_contact].filter(Boolean).join(" — ") || "No name recorded yet."}</p>
                       {r.strategy_meeting_date && (
                         <div className="mt-2">
                           <p className="text-indigo-700 text-xs font-medium">Strategy Meeting: {r.strategy_meeting_date}</p>
@@ -292,11 +343,11 @@ export default function LADOReferralsPage() {
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div className="bg-muted/40 rounded p-2">
                         <p className="font-medium text-xs">Ofsted Notified</p>
-                        <p className="text-xs text-muted-foreground">{r.ofsted_notified ? `Yes — ${r.ofsted_notified_date}` : "No"}</p>
+                        <p className="text-xs text-muted-foreground">{r.ofsted_notified ? ["Yes", r.ofsted_notified_date].filter(Boolean).join(" — ") : "No"}</p>
                       </div>
                       <div className="bg-muted/40 rounded p-2">
                         <p className="font-medium text-xs">Police Involved</p>
-                        <p className="text-xs text-muted-foreground">{r.police_involved ? `Yes — ${r.police_ref}` : "No"}</p>
+                        <p className="text-xs text-muted-foreground">{r.police_involved ? ["Yes", r.police_ref].filter(Boolean).join(" — ") : "No"}</p>
                       </div>
                       <div className="bg-muted/40 rounded p-2">
                         <p className="font-medium text-xs">DBS Referral</p>
@@ -311,11 +362,11 @@ export default function LADOReferralsPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="bg-green-50 rounded-lg p-3">
                         <p className="font-medium text-green-800 mb-1">Support for Staff Member</p>
-                        <p className="text-green-700 text-xs">{r.support_for_staff}</p>
+                        <p className="text-green-700 text-xs">{r.support_for_staff || "Nothing recorded yet."}</p>
                       </div>
                       <div className="bg-blue-50 rounded-lg p-3">
                         <p className="font-medium text-blue-800 mb-1">Support for Child</p>
-                        <p className="text-blue-700 text-xs">{r.support_for_child}</p>
+                        <p className="text-blue-700 text-xs">{r.support_for_child || "Nothing recorded yet."}</p>
                       </div>
                     </div>
 
@@ -367,13 +418,18 @@ export default function LADOReferralsPage() {
             <div><Label htmlFor="6c8e-allegation-type">Allegation Type</Label><Select value={ref.allegation_type} onValueChange={(v) => setR("allegation_type", v as LadoAllegationType)}><SelectTrigger id="6c8e-allegation-type"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(LADO_ALLEGATION_TYPE_LABEL) as LadoAllegationType[]).map((k) => (<SelectItem key={k} value={k}>{LADO_ALLEGATION_TYPE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
             <div><Label htmlFor="6c8e-child-involved">Child Involved</Label><ChildSelect value={ref.child_id} onChange={(v) => setR("child_id", v)} /></div>
             <div><Label htmlFor="6c8e-lado-name">LADO Name</Label><Input id="6c8e-lado-name" placeholder="LADO officer name" value={ref.lado_name} onChange={(e) => setR("lado_name", e.target.value)} /></div>
+            <div className="col-span-2"><Label htmlFor="6c8e-staff-action">What is this member of staff doing for now?</Label><Select value={ref.staff_action} onValueChange={(v) => setRef((p) => ({ ...p, staff_action: v as LadoStaffAction }))}><SelectTrigger id="6c8e-staff-action"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(LADO_STAFF_ACTION_LABEL) as LadoStaffAction[]).map((k) => (<SelectItem key={k} value={k}>{LADO_STAFF_ACTION_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+            <div className="col-span-2 flex flex-wrap gap-6 text-sm">
+              <label className="flex items-center gap-2"><input type="checkbox" className="rounded border" checked={ref.ofsted_notified} onChange={(e) => setR("ofsted_notified", e.target.checked)} /> Ofsted has been told</label>
+              <label className="flex items-center gap-2"><input type="checkbox" className="rounded border" checked={ref.police_involved} onChange={(e) => setR("police_involved", e.target.checked)} /> The police are involved</label>
+            </div>
             <div className="col-span-2"><Label htmlFor="6c8e-allegation-summary">Allegation Summary</Label><Textarea id="6c8e-allegation-summary" placeholder="Describe the allegation…" rows={4} value={ref.allegation_summary} onChange={(e) => setR("allegation_summary", e.target.value)} /></div>
             <div className="col-span-2"><Label htmlFor="6c8e-evidence-summary">Evidence Summary</Label><Textarea id="6c8e-evidence-summary" placeholder="Evidence gathered so far…" rows={3} value={ref.evidence_summary} onChange={(e) => setR("evidence_summary", e.target.value)} /></div>
           </div>
           {!canSubmitReferral && (
-            <p className="text-xs text-amber-700">Name the staff member, the allegation type and what is alleged before submitting — a LADO referral has to say who it concerns and what happened.</p>
+            <p className="text-xs text-amber-700">Name the staff member, the allegation type, what they are doing for now and what is alleged before submitting — a LADO referral has to say who it concerns and what happened.</p>
           )}
-          <DialogFooter><Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button><Button disabled={!canSubmitReferral || createMut.isPending} onClick={() => createMut.mutate({ date_allegation: ref.date_allegation, date_referred: ref.date_referred, referred_by: currentUserId(), subject_staff_id: ref.subject_staff_id, subject_staff_role: "", allegation_type: ref.allegation_type as LadoAllegationType, status: "referred" as LadoReferralStatus, outcome: "pending" as LadoOutcome, staff_action: "normal_duties" as LadoStaffAction, child_ids: ref.child_id ? [ref.child_id] : [], lado_name: ref.lado_name.trim(), lado_contact: "", allegation_summary: ref.allegation_summary.trim(), evidence_summary: ref.evidence_summary.trim() }, { onSuccess: () => { toast.success("LADO referral recorded"); setShowNew(false); setRef(EMPTY_REFERRAL); }, onError: () => toast.error("The referral did not save — nothing has been recorded") })}>{createMut.isPending ? "Submitting…" : "Submit Referral"}</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button><Button disabled={!canSubmitReferral || createMut.isPending} onClick={submitReferral}>{createMut.isPending ? "Submitting…" : "Submit Referral"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <CareEventsPanel

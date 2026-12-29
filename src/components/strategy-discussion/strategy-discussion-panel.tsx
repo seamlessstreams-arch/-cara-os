@@ -10,6 +10,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import React, { useState } from "react";
+import { staffNameOrText } from "@/lib/seed-data";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChevronDown, ChevronUp, FileText, Loader2, ShieldQuestion } from "lucide-react";
@@ -74,7 +75,6 @@ function RequestRow({ item, questions }: { item: StrategyRequestWithStatus; ques
   const [open, setOpen] = useState(false);
   const mutate = useStrategyMutation();
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [decidedBy, setDecidedBy] = useState("");
   const [reasoning, setReasoning] = useState("");
 
   const draft = request.status === "draft";
@@ -159,22 +159,22 @@ function RequestRow({ item, questions }: { item: StrategyRequestWithStatus; ques
             <div className="space-y-2 rounded-md bg-[var(--cs-surface-subtle,#f5f8f9)] p-3">
               <BiasReflectionPanel compact signal={{ context: "strategy_discussion", childVoiceQuoted: request.evidence.some((e) => e.kind === "direct") }} />
               <p className="text-xs font-semibold uppercase tracking-wide text-[var(--cs-text-muted,#6c7a83)]">Manager threshold judgement</p>
-              <input value={decidedBy} onChange={(e) => setDecidedBy(e.target.value)} placeholder="Your name (the manager)" className="w-full rounded-md border border-[var(--cs-border,#e2e8ec)] px-2 py-1.5 text-sm" />
               <textarea value={reasoning} onChange={(e) => setReasoning(e.target.value)} placeholder="Your reasoning — required either way" rows={2} className="w-full rounded-md border border-[var(--cs-border,#e2e8ec)] px-2 py-1.5 text-sm" />
               {mutate.isError && <p className="text-xs text-red-700">{(mutate.error as Error).message}</p>}
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={mutate.isPending} onClick={() => mutate.mutate({ kind: "decide", requestId: request.id, decidedBy, requestDiscussion: true, reasoning })} className="rounded-md bg-[var(--cs-teal,#0d9488)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+                <button type="button" disabled={mutate.isPending} onClick={() => mutate.mutate({ kind: "decide", requestId: request.id, requestDiscussion: true, reasoning })} className="rounded-md bg-[var(--cs-teal,#0d9488)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
                   Threshold met — request discussion
                 </button>
-                <button type="button" disabled={mutate.isPending} onClick={() => mutate.mutate({ kind: "decide", requestId: request.id, decidedBy, requestDiscussion: false, reasoning })} className="rounded-md border border-[var(--cs-border,#e2e8ec)] px-3 py-1.5 text-xs font-medium text-[var(--cs-text,#14202a)] disabled:opacity-50">
+                <button type="button" disabled={mutate.isPending} onClick={() => mutate.mutate({ kind: "decide", requestId: request.id, requestDiscussion: false, reasoning })} className="rounded-md border border-[var(--cs-border,#e2e8ec)] px-3 py-1.5 text-xs font-medium text-[var(--cs-text,#14202a)] disabled:opacity-50">
                   Threshold not met — do not pursue
                 </button>
               </div>
+              <p className="text-[11px] text-[var(--cs-text-muted,#6c7a83)]">This is recorded in your name.</p>
             </div>
           ) : (
             request.managerDecision && (
               <p className="rounded-md bg-[var(--cs-surface-subtle,#f5f8f9)] p-2 text-xs text-[var(--cs-text,#14202a)]">
-                <b>{request.managerDecision.decidedBy}:</b> {request.managerDecision.reasoning}
+                <b>{staffNameOrText(request.managerDecision.decidedBy)}:</b> {request.managerDecision.reasoning}
               </p>
             )
           )}

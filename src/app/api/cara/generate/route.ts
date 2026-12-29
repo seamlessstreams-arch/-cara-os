@@ -17,8 +17,8 @@ import {
   type CaraApprovalDecision,
 } from "@/lib/cara/cara-service";
 import type { CaraCommandId } from "@/lib/cara/cara-types";
-import type { CaraActor, CaraPermission, CaraRole } from "@/lib/cara/cara-permissions";
-import { readJsonBody } from "@/lib/http/read-json";
+import { appRoleToCaraRole, type CaraActor, type CaraPermission, type CaraRole } from "@/lib/cara/cara-permissions";
+import { readActorBody } from "@/lib/http/read-actor";
 
 const VALID_DECISIONS: CaraApprovalDecision[] = [
   "approve",
@@ -44,7 +44,7 @@ function actorFromBody(body: Record<string, unknown>): CaraActor | null {
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
-    const __parsed2 = await readJsonBody(req);
+    const __parsed2 = await readActorBody(req, appRoleToCaraRole);
     if (!__parsed2.ok) return __parsed2.response;
     body = __parsed2.data;
   } catch {
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
-    const __parsed = await readJsonBody(req);
+    const __parsed = await readActorBody(req, appRoleToCaraRole);
     if (!__parsed.ok) return __parsed.response;
     body = __parsed.data;
   } catch {

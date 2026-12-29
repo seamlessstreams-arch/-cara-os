@@ -8,6 +8,7 @@
 import type { EventProjectorInput } from "./event-projector";
 import { getStore } from "@/lib/db/store";
 import { intelligenceDb } from "@/lib/intelligence/store";
+import type { ContactLog } from "@/types/extended";
 
 const d = (v: unknown, fallback = ""): string => (v == null ? fallback : v.toString().slice(0, 10));
 
@@ -34,7 +35,7 @@ export type EventStoreShape = Pick<
   | "riskAssessments"
   | "shifts"
   | "supervisions"
->;
+> & { contactLogs?: ContactLog[] };
 
 export function mapStoreToEventInput(store: EventStoreShape): EventProjectorInput {
   return {
@@ -107,9 +108,9 @@ export function mapStoreToEventInput(store: EventStoreShape): EventProjectorInpu
       includes_safeguarding_element: c.includes_safeguarding_element, response_sent_at: c.response_sent_at,
       home_id: c.home_id, created_by: c.created_by, created_at: c.created_at,
     })),
-    // Family contact lives in the separate intelligence store (contactLogs), so the
-    // spine reads it from there — the assembly layer is the right place to bridge.
-    familyContacts: (((intelligenceDb.contactLogs.findAll("home_oak") ?? []))).map((c) => ({
+    // Family contact lives in a store of its own. loadEventStoreShape supplies it;
+    // the demo's raw store doesn't have it, so there it is read from its own.
+    familyContacts: (store.contactLogs ?? intelligenceDb.contactLogs.findAll("home_oak")).map((c) => ({
       id: c.id, child_id: c.child_id, contact_type: c.contact_type, date: d(c.date ?? c.created_at), start_time: c.start_time,
       supervision_level: c.supervision_level, outcome: c.outcome, status: c.status, narrative: c.narrative, yp_voice: c.yp_voice,
       yp_mood_after: c.yp_mood_after, concerns_identified: c.concerns_identified, safeguarding_concern: c.safeguarding_concern,

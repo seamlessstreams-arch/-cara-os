@@ -89,6 +89,7 @@ export function CaraPatternAlert({
 }) {
   const [analysis, setAnalysis] = useState<PatternAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [expandedPattern, setExpandedPattern] = useState<string | null>(null);
 
@@ -98,8 +99,9 @@ export function CaraPatternAlert({
       const res = await fetch(`/api/cara/pattern-detection?childId=${childId}&homeId=${homeId}&days=${days}`);
       const json = await res.json();
       if (json.ok && json.data) setAnalysis(json.data);
+      setFailed(!json.ok);
     } catch {
-      // Silent
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -126,7 +128,9 @@ export function CaraPatternAlert({
       <div className="rounded-2xl border border-[var(--cs-border)] bg-white p-5">
         <div className="flex items-center gap-2">
           <BrainCircuit className="h-4 w-4 text-[var(--cs-text-gentle)]" />
-          <span className="text-xs text-[var(--cs-text-muted)]">No significant patterns detected in the last {days} days</span>
+          <span className="text-xs text-[var(--cs-text-muted)]">
+            {failed ? "Behavioural patterns could not be checked" : `No significant patterns detected in the last ${days} days`}
+          </span>
         </div>
       </div>
     );

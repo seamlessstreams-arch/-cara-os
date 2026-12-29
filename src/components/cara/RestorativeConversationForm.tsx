@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { careToast } from "@/lib/toast";
 import { Loader2, HeartHandshake, Check, Sparkles } from "lucide-react";
 
 import type { PostIncidentReflectionRecord, RestorativeConversationRecord } from "@/lib/cara-incident/post-incident-engine";
@@ -45,8 +46,13 @@ function useSavePostIncident(sessionId: string | null) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: Record<string, unknown>) =>
-      fetch(`/api/v1/cara-incident/${sessionId}/post-incident`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(json),
-    onSuccess: () => {
+      fetch(`/api/v1/cara-incident/${sessionId}/post-incident`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(async (res) => {
+        const reply = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(reply.error || "Request failed");
+        return reply as { not_updated?: string[] };
+      }),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated?.length) careToast.followUpIncomplete("The conversation", not_updated);
       qc.invalidateQueries({ queryKey: ["cara-post-incident", sessionId ?? ""] });
       qc.invalidateQueries({ queryKey: ["cara-incident", sessionId ?? ""] }); // timeline + gate refresh
     },

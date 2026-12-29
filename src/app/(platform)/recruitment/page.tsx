@@ -37,6 +37,7 @@ import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
 import { ExportButton, type ExportColumn } from "@/components/common/export-button";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
+import { careToast } from "@/lib/toast";
 const STAFF_REFERRAL_SOURCE = "staff_referral"; // seed-actor-ok: recruitment referral-source enum, not a staff id
 
 // ── Inlined from use-recruitment ─────────────────────────────────────────────
@@ -265,7 +266,7 @@ interface RecruitmentOverview {
     total_active: number;
     blocked: number;
     exceptional_starts: number;
-    avg_days_to_appoint: number;
+    avg_days_to_appoint: number | null;
   };
 }
 
@@ -274,7 +275,7 @@ interface CreateCandidatePayload {
   last_name: string;
   email: string;
   phone?: string;
-  role_applied: string;
+  role_applied?: string;
   source?: string;
 }
 
@@ -289,7 +290,7 @@ function useCreateCandidate() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (payload: CreateCandidatePayload) =>
-      api.post<{ data: CandidateDetail }>("/recruitment", payload),
+      api.post<{ data: CandidateDetail; not_updated: string[] }>("/recruitment", payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["recruitment"] });
     },
@@ -521,7 +522,7 @@ function PipelineTab({
 }: {
   candidates: CandidateDetail[];
   alerts: ComplianceAlert[];
-  stats: { total_active: number; blocked: number; exceptional_starts: number; avg_days_to_appoint: number };
+  stats: { total_active: number; blocked: number; exceptional_starts: number; avg_days_to_appoint: number | null };
   loading: boolean;
 }) {
   const activeCandidates = candidates.filter(
@@ -539,7 +540,7 @@ function PipelineTab({
           { label: "Total Active", value: loading ? "–" : stats.total_active, icon: Users, color: "text-blue-600", bg: "bg-blue-50" },
           { label: "Blocked", value: loading ? "–" : stats.blocked, icon: XCircle, color: "text-red-600", bg: "bg-red-50" },
           { label: "Exceptional Starts", value: loading ? "–" : stats.exceptional_starts, icon: Zap, color: "text-purple-600", bg: "bg-purple-50" },
-          { label: "Avg Days to Appoint", value: loading ? "–" : stats.avg_days_to_appoint, icon: TrendingUp, color: "text-emerald-600", bg: "bg-emerald-50" },
+          { label: "Avg Days to Appoint", value: loading ? "–" : stats.avg_days_to_appoint ?? "—", icon: TrendingUp, color: "text-emerald-600", bg: "bg-emerald-50" },
         ].map(({ label, value, icon: Icon, color, bg }) => (
           <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5">
             <div className="flex items-start justify-between gap-3">
@@ -1017,15 +1018,15 @@ export default function RecruitmentPage() {
         email: addCandidateForm.email,
         phone: addCandidateForm.phone || undefined,
         source: addCandidateForm.source || undefined,
-        role_applied: addCandidateForm.role_applied || "Care Worker",
+        role_applied: addCandidateForm.role_applied || undefined,
       },
       {
-        onSuccess: () => {
+        onSuccess: ({ not_updated }) => {
+          if (not_updated.length > 0) careToast.followUpIncomplete("The candidate", not_updated);
           setShowAddCandidate(false);
           setAddCandidateForm({ first_name: "", last_name: "", email: "", phone: "", source: "", role_applied: "" });
           setAddCandidateError("");
         },
-        onError: () => setAddCandidateError("Failed to add candidate. Please try again."),
       }
     );
   }
@@ -1037,7 +1038,7 @@ export default function RecruitmentPage() {
     total_active: 0,
     blocked: 0,
     exceptional_starts: 0,
-    avg_days_to_appoint: 0,
+    avg_days_to_appoint: null,
   };
 
   const tabs: { id: MainTab; label: string; icon: React.ElementType }[] = [
@@ -1143,7 +1144,7 @@ export default function RecruitmentPage() {
               <XCircle className="h-4 w-4" />
             </button>
           </div>
-          <p className="text-xs text-slate-500">A candidate record will be created with 5 standard pre-employment checks auto-assigned.</p>
+          <p className="text-xs text-slate-500">The standard pre-employment checks are added for you to carry out.</p>
           <form onSubmit={handleAddCandidateSubmit} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -1205,7 +1206,7 @@ export default function RecruitmentPage() {
               >
                 <option value="">Select source…</option>
                 <option value="indeed">Indeed</option>
-                <option value="totaljobs">TotalJobs</option>
+                <option value="total_jobs">TotalJobs</option>
                 <option value="reed">Reed</option>
                 <option value={STAFF_REFERRAL_SOURCE}>Staff referral</option>
                 <option value="agency">Agency</option>

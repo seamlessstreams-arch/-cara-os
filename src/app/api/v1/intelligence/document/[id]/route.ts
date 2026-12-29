@@ -1,16 +1,17 @@
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
-import { readJsonBody } from "@/lib/http/read-json";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 
-export async function PATCH(
+export const PATCH = saving("This document", async (
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
-) {
+) => {
   const { id } = await params;
 
   let body: Record<string, unknown>;
   try {
-    const __parsed = await readJsonBody(req);
+    const __parsed = await readSignedBody(req);
     if (!__parsed.ok) return __parsed.response;
     body = __parsed.data;
   } catch {
@@ -48,11 +49,11 @@ export async function PATCH(
   if (placement_ref_id !== undefined) patch.placement_ref_id = placement_ref_id;
   if (cara_notes !== undefined) patch.cara_notes = cara_notes;
 
-  const updated = intelligenceDb.docJobs.patch(id, patch as Parameters<typeof intelligenceDb.docJobs.patch>[1]);
+  const updated = await intelligenceDal.docJobs.patch(id, patch as Parameters<typeof intelligenceDal.docJobs.patch>[1]);
 
   if (!updated) {
     return NextResponse.json({ error: "Document job not found" }, { status: 404 });
   }
 
   return NextResponse.json({ data: updated });
-}
+});

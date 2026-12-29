@@ -137,7 +137,7 @@ export function BehaviourIntelligenceCard() {
                   <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
                     <div
                       className={cn("h-full rounded-full", CATEGORY_COLOURS[cat.category] ?? "bg-gray-400")}
-                      style={{ width: `${cat.percentage}%` }}
+                      style={{ width: `${cat.percentage ?? 0}%` }}
                     />
                   </div>
                   <span className="w-8 text-right tabular-nums font-medium">{cat.count}</span>

@@ -18,7 +18,8 @@ export interface NightCheckInput {
   sleep_status: string;       // sleeping | awake_settled | awake_unsettled | distressed | not_in_room | asleep_restless
   check_type: string;         // scheduled | additional | concern_follow_up
   concern_raised: boolean;
-  room_temp_ok: boolean;
+  /** null when it wasn't checked. */
+  room_temp_ok: boolean | null;
 }
 
 export interface NightStaffHandoverInput {
@@ -242,8 +243,8 @@ export function computeHomeNightCareSafety(
   const ncChildIds = new Set(nc30.map(c => c.child_id));
   const ncChecksPerChild: number | null = total_children > 0 ? Math.round((nc30.length / total_children) * 10) / 10
       : null;
-  const ncTempOk = nc30.filter(c => c.room_temp_ok).length;
-  const ncTempOkRate = rate(ncTempOk, nc30.length);
+  const ncTempChecked = nc30.filter(c => c.room_temp_ok !== null);
+  const ncTempOkRate = rate(ncTempChecked.filter(c => c.room_temp_ok).length, ncTempChecked.length);
   const ncConcernRaised = nc30.filter(c => c.concern_raised).length;
   const ncConcernFollowUps = nc30.filter(c => c.check_type === "concern_follow_up").length;
   const ncConcernFollowUpRate = rate(ncConcernFollowUps, ncConcernRaised);

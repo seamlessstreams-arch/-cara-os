@@ -80,7 +80,7 @@ function formatShiftDataForPrompt(data: ShiftData, shiftDate: string, shiftPerio
   if (data.dailyLogs.length > 0) {
     parts.push("── DAILY LOGS ──");
     for (const log of data.dailyLogs) {
-      parts.push(`[${log.time}] ${log.child_name} (${log.entry_type}${log.mood_score ? `, mood: ${log.mood_score}/5` : ""}): ${log.content}`);
+      parts.push(`[${log.time || "time not recorded"}] ${log.child_name} (${log.entry_type}${log.mood_score ? `, mood: ${log.mood_score}/5` : ""}): ${log.content}`);
     }
     parts.push("");
   }
@@ -88,7 +88,7 @@ function formatShiftDataForPrompt(data: ShiftData, shiftDate: string, shiftPerio
   if (data.incidents.length > 0) {
     parts.push("── INCIDENTS ──");
     for (const inc of data.incidents) {
-      parts.push(`[${inc.time}] ${inc.reference} — ${inc.child_name}: ${inc.type} (${inc.severity}). ${inc.description}`);
+      parts.push(`[${inc.time || "time not recorded"}] ${inc.reference} — ${inc.child_name}: ${inc.type} (${inc.severity}). ${inc.description}`);
     }
     parts.push("");
   }

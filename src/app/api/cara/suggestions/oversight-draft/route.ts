@@ -5,21 +5,17 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import {
-  checkCaraAccess,
-  type CaraActor,
-  type CaraRole,
-} from "@/lib/cara/cara-permissions";
+import { appRoleToCaraRole, checkCaraAccess, type CaraActor, type CaraRole } from "@/lib/cara/cara-permissions";
 import {
   generateManagementOversightDraft,
   writeAuditEntry,
 } from "@/lib/cara/cara-suggestions";
-import { readJsonBody } from "@/lib/http/read-json";
+import { readActorBody } from "@/lib/http/read-actor";
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
-    const __parsed = await readJsonBody(req);
+    const __parsed = await readActorBody(req, appRoleToCaraRole);
     if (!__parsed.ok) return __parsed.response;
     body = __parsed.data;
   } catch {

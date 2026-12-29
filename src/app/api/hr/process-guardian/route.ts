@@ -1,37 +1,28 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // API: /api/hr/process-guardian
 //
-// POST    /api/hr/process-guardian              — review a draft HR action,
-//                                                 persist a draft Guardian
-//                                                 review
-// GET     /api/hr/process-guardian?id=...       — fetch a single review
-// GET     /api/hr/process-guardian?caseId=...   — list reviews for a case
-// PATCH   /api/hr/process-guardian              — manager edit / approve /
-//                                                 reject / request rewrite
+// POST    /api/hr/process-guardian              — check a draft letter or decision
+//                                                 and keep the check
+// GET     /api/hr/process-guardian?id=...       — one check, with its history
+// GET     /api/hr/process-guardian?staffId=...  — a person's checks, newest first
+// GET     /api/hr/process-guardian?caseId=...   — a case's checks, newest first
+// PATCH   /api/hr/process-guardian              — approve / edit / reject / ask
+//                                                 for a rewrite
 //
-// Every state change is audit-logged in hr_process_guardian_audit_log.
+// Every step is kept in hr_process_guardian_audit_log and hr_audit_log.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { storageFailure } from "@/lib/http/storage-error";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import type { Database, Json } from "@/lib/supabase/types";
-import {
-  reviewHrAction,
-  type GuardianInput,
-  type GuardianReview,
-  type GuardianActionType,
-  ENGINE_VERSION,
-} from "@/lib/cara/hrProcessGuardian";
-import { checkHrAccess, type HrRole } from "@/lib/hr/permissions";
+import { decideDraft, draftDatabase, notKept, run } from "@/lib/cara/draft-review";
+import { reviewHrAction, type GuardianActionType, type GuardianInput, type GuardianReview } from "@/lib/cara/hrProcessGuardian";
+import { GUARDIAN, readGuardianReview, saveGuardianReview } from "@/lib/hr/guardian-review";
+import { ABOUT_YOU, hrActor, logHr, notAllowed, requireEmployee } from "@/lib/hr/request";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { readChoice, requireText, textOf } from "@/lib/recording/read-input";
+import { tenantHomeId } from "@/lib/supabase/tenant";
 
-// The HR tables are typed since the promotion — the client runs un-loosened.
-
-const VALID_DECISIONS = ["approve", "edit", "reject", "request_rewrite"] as const;
-type Decision = (typeof VALID_DECISIONS)[number];
-
-const VALID_ACTION_TYPES: GuardianActionType[] = [
+const ACTION_TYPES: GuardianActionType[] = [
   "investigation_invite",
   "witness_invite",
   "disciplinary_invite",
@@ -50,343 +41,92 @@ const VALID_ACTION_TYPES: GuardianActionType[] = [
   "generic_hr_action",
 ];
 
-// ─── POST: review and persist ────────────────────────────────────────────────
+const ENTITY = "hr_process_guardian_review";
 
-export async function POST(req: NextRequest) {
-  let body: Record<string, unknown>;
-  try {
-    const __parsed2 = await readJsonBody(req);
-    if (!__parsed2.ok) return __parsed2.response;
-    body = __parsed2.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
+// ─── POST: check a draft ─────────────────────────────────────────────────────
 
-  const {
-    caseId,
-    staffId,
-    homeId,
-    draftSubject,
-    draftActionType,
-    draftBody,
-    caseContext,
-    enableLlm,
-    persist = true,
-    actorUserId,
-    actorRole,
-  } = body as Partial<GuardianInput> & {
-    persist?: boolean;
-    actorUserId?: string;
-    actorRole?: HrRole;
-  };
-
-  if (!actorUserId) {
-    return NextResponse.json({ error: "actorUserId is required" }, { status: 400 });
-  }
-  if (!actorRole) {
-    return NextResponse.json({ error: "actorRole is required" }, { status: 400 });
-  }
-  if (!draftSubject || !draftBody) {
-    return NextResponse.json({ error: "draftSubject and draftBody are required" }, { status: 400 });
-  }
-  if (!draftActionType || !VALID_ACTION_TYPES.includes(draftActionType as GuardianActionType)) {
-    return NextResponse.json(
-      { error: `draftActionType must be one of: ${VALID_ACTION_TYPES.join(", ")}` },
-      { status: 400 },
-    );
-  }
-
-  const access = checkHrAccess(
-    { role: actorRole, userId: actorUserId, homeId },
-    { action: "guardian.run", homeId, staffId },
-  );
-  if (!access.allowed) {
-    return NextResponse.json({ error: "Access denied", reason: access.reason }, { status: 403 });
-  }
+export const POST = saving("This check", async (req: NextRequest) => {
+  const actor = await hrActor(req, "guardian.run");
+  if (actor instanceof NextResponse) return actor;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
   const input: GuardianInput = {
-    caseId,
-    staffId,
-    homeId,
-    draftSubject,
-    draftActionType: draftActionType as GuardianActionType,
-    draftBody,
-    caseContext,
-    enableLlm,
+    staffId: await requireEmployee(body.staffId, actor),
+    caseId: textOf(body.caseId) || undefined,
+    homeId: tenantHomeId(),
+    draftSubject: requireText(body.draftSubject, "A subject line"),
+    draftActionType: readChoice(body.draftActionType, ACTION_TYPES, "action type"),
+    draftBody: requireText(body.draftBody, "The draft wording"),
+    caseContext: body.caseContext as GuardianInput["caseContext"],
+    enableLlm: body.enableLlm as boolean | undefined,
   };
-
   let review: GuardianReview;
   try {
     review = await reviewHrAction(input);
-  } catch (_err) {
-    return NextResponse.json(
-      { error: "Engine error" },
-      { status: 500 },
-    );
+  } catch {
+    return NextResponse.json({ error: "Cara couldn't check this draft. Please try again." }, { status: 500 });
   }
 
-  if (!persist || !isSupabaseEnabled()) {
-    return NextResponse.json({
-      data: { review, persisted: false, caraLabel: review.caraLabel },
-    });
-  }
+  const db = draftDatabase();
+  if (!db) return NextResponse.json({ data: { review, persisted: false } });
+  const saved = await saveGuardianReview(db, actor, input, review);
+  const not_updated = [...saved.not_updated, ...(await logHr(db, actor, ENTITY, saved.id, "created", {
+    caseId: input.caseId ?? null, staffId: input.staffId, draftActionType: input.draftActionType, fairnessJudgement: review.fairnessJudgement,
+  }))];
+  return NextResponse.json({ data: { reviewId: saved.id, review, persisted: true }, not_updated });
+});
 
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({
-      data: { review, persisted: false, caraLabel: review.caraLabel },
-    });
-  }
-  const supabase = supabaseRaw;
+// ─── GET ─────────────────────────────────────────────────────────────────────
 
-  const reviewId = `hpg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-  const { error: insertError } = await supabase.from("hr_process_guardian_reviews").insert({
-    id: reviewId,
-    case_id: caseId ?? null,
-    staff_id: staffId ?? null,
-    home_id: homeId ?? null,
-    draft_subject: draftSubject,
-    draft_action_type: draftActionType,
-    draft_body: draftBody,
-    status: "draft",
-    fairness_score: review.fairnessScore,
-    fairness_judgement: review.fairnessJudgement,
-    acas_alignment: review.acasAlignment,
-    safeguarding_alignment: review.safeguardingAlignment,
-    discrimination_risk: review.discriminationRisk,
-    proportionality: review.proportionality,
-    rights_check: review.rightsCheck,
-    evidence_quality: review.evidenceQuality,
-    wording_risk: review.wordingRisk,
-    prejudgment_signals: review.prejudgmentSignals,
-    flags: review.flags as unknown as Json,
-    suggested_safer_wording: review.suggestedSaferWording ?? null,
-    suggested_actions: review.suggestedActions as unknown as Json,
-    regulatory_links: review.regulatoryLinks,
-    cara_confidence: review.caraConfidence,
-    llm_used: review.llmUsed,
-    engine_version: review.engineVersion,
-    generated_at: review.generatedAt,
-  });
-
-  if (insertError) {
-    return NextResponse.json(
-      { error: "Persistence error", detail: insertError.message, review },
-      { status: 500 },
-    );
-  }
-
-  await supabase.from("hr_process_guardian_audit_log").insert({
-    id: `hpg_aud_${reviewId}_create`,
-    review_id: reviewId,
-    actor_user_id: actorUserId,
-    actor_role: actorRole,
-    event_type: "draft_generated",
-    event_detail: {
-      engineVersion: ENGINE_VERSION,
-      llmUsed: review.llmUsed,
-      fairnessScore: review.fairnessScore,
-      fairnessJudgement: review.fairnessJudgement,
-      flagsBlocking: review.flags.filter((f) => f.severity === "block").length,
-    },
-  });
-
-  await supabase.from("hr_audit_log").insert({
-    id: `hr_aud_${reviewId}_create`,
-    entity_type: "hr_process_guardian_review",
-    entity_id: reviewId,
-    actor_user_id: actorUserId,
-    actor_role: actorRole,
-    event_type: "created",
-    event_detail: {
-      caseId: caseId ?? null,
-      staffId: staffId ?? null,
-      draftActionType,
-      fairnessJudgement: review.fairnessJudgement,
-    },
-  });
-
-  return NextResponse.json({
-    data: { reviewId, review, persisted: true, caraLabel: review.caraLabel },
-  });
-}
-
-// ─── GET: fetch ──────────────────────────────────────────────────────────────
-
-export async function GET(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = supabaseRaw;
-
-  const { searchParams } = new URL(req.url);
+export const GET = loading("HR process checks", async (req: NextRequest) => {
+  const actor = await hrActor(req, "guardian.read");
+  if (actor instanceof NextResponse) return actor;
+  const { searchParams } = req.nextUrl;
   const id = searchParams.get("id");
+  const staffId = searchParams.get("staffId");
   const caseId = searchParams.get("caseId");
+  const db = draftDatabase();
 
   if (id) {
-    const { data, error } = await supabase
-      .from("hr_process_guardian_reviews")
-      .select("*, hr_process_guardian_audit_log(*)")
-      .eq("id", id)
-      .single();
-    if (error) { console.error("[api] not-found:", error); return NextResponse.json({ error: "Not found." }, { status: 404 }); }
-    return NextResponse.json({ data });
+    if (!db) return notKept("HR process checks");
+    const [[row], history] = await Promise.all([
+      run(db.from(GUARDIAN.table).select("*").eq("id", id)),
+      run(db.from(GUARDIAN.history).select("*").eq(GUARDIAN.key, id).order("created_at")),
+    ]);
+    if (!row) return NextResponse.json({ error: "Not found." }, { status: 404 });
+    if (row.staff_id === actor.userId) return notAllowed(ABOUT_YOU);
+    return NextResponse.json({ data: { reviewId: row.id, review: readGuardianReview(row), draft: row, history, persisted: true } });
   }
-
-  if (caseId) {
-    const { data, error } = await supabase
-      .from("hr_process_guardian_reviews")
-      .select("*")
-      .eq("case_id", caseId)
-      .order("generated_at", { ascending: false });
-    if (error) return storageFailure("HR process checks", error);
-    return NextResponse.json({ data });
-  }
-
-  return NextResponse.json({ error: "Provide ?id or ?caseId" }, { status: 400 });
-}
-
-// ─── PATCH: manager decision ─────────────────────────────────────────────────
-
-export async function PATCH(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = supabaseRaw;
-
-  let body: Record<string, unknown>;
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
-  const {
-    reviewId,
-    decision,
-    editedSaferWording,
-    rejectionReason,
-    rewriteInstructions,
-    actorUserId,
-    actorRole,
-  } = body as {
-    reviewId?: string;
-    decision?: Decision;
-    editedSaferWording?: string;
-    rejectionReason?: string;
-    rewriteInstructions?: string;
-    actorUserId?: string;
-    actorRole?: HrRole;
-  };
-
-  if (!reviewId) {
-    return NextResponse.json({ error: "reviewId is required" }, { status: 400 });
-  }
-  if (!decision || !VALID_DECISIONS.includes(decision)) {
-    return NextResponse.json(
-      { error: `decision must be one of: ${VALID_DECISIONS.join(", ")}` },
-      { status: 400 },
-    );
-  }
-  if (!actorUserId) {
-    return NextResponse.json({ error: "actorUserId is required" }, { status: 400 });
-  }
-  if (!actorRole) {
-    return NextResponse.json({ error: "actorRole is required" }, { status: 400 });
-  }
-
-  const access = checkHrAccess(
-    { role: actorRole, userId: actorUserId },
-    { action: decision === "approve" ? "guardian.approve" : decision === "reject" ? "guardian.reject" : "guardian.run" },
+  if (!staffId && !caseId) return NextResponse.json({ error: "Provide ?id, ?staffId or ?caseId" }, { status: 400 });
+  if (staffId === actor.userId) return notAllowed(ABOUT_YOU);
+  if (!db) return NextResponse.json({ data: [], kept: false });
+  const [column, about] = staffId ? ["staff_id", staffId] : ["case_id", caseId];
+  const checks = await run(
+    db.from(GUARDIAN.table).select("*").eq(column, about).neq("staff_id", actor.userId).order("created_at", { ascending: false }),
   );
-  if (!access.allowed) {
-    return NextResponse.json({ error: "Access denied", reason: access.reason }, { status: 403 });
-  }
+  return NextResponse.json({ data: checks, kept: true });
+});
 
-  const now = new Date().toISOString();
-  const updates: Record<string, unknown> = { updated_at: now };
-  let eventType = "decision";
-  const eventDetail: Record<string, unknown> = { decision };
+// ─── PATCH: a manager's decision ─────────────────────────────────────────────
 
-  switch (decision) {
-    case "approve":
-      updates.status = "approved";
-      updates.approved_at = now;
-      updates.approved_by = actorUserId;
-      if (editedSaferWording) {
-        updates.suggested_safer_wording = editedSaferWording;
-        eventDetail.editedOnApproval = true;
-      }
-      eventType = "approved";
-      break;
-    case "edit":
-      if (!editedSaferWording) {
-        return NextResponse.json({ error: "editedSaferWording is required" }, { status: 400 });
-      }
-      updates.status = "draft";
-      updates.suggested_safer_wording = editedSaferWording;
-      eventType = "edited";
-      break;
-    case "reject":
-      if (!rejectionReason) {
-        return NextResponse.json({ error: "rejectionReason is required" }, { status: 400 });
-      }
-      updates.status = "rejected";
-      updates.rejection_reason = rejectionReason;
-      updates.rejected_at = now;
-      updates.rejected_by = actorUserId;
-      eventType = "rejected";
-      eventDetail.rejectionReason = rejectionReason;
-      break;
-    case "request_rewrite":
-      if (!rewriteInstructions) {
-        return NextResponse.json({ error: "rewriteInstructions is required" }, { status: 400 });
-      }
-      updates.status = "rewrite_requested";
-      updates.rewrite_instructions = rewriteInstructions;
-      eventType = "rewrite_requested";
-      eventDetail.rewriteInstructions = rewriteInstructions;
-      break;
-  }
+export const PATCH = saving("This decision", async (req: NextRequest) => {
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
+  const decision = textOf(body.decision);
+  const decided = decision === "approve" ? "approved" : decision === "reject" ? "rejected" : null;
+  const actor = await hrActor(req, decided === "approved" ? "guardian.approve" : decided ? "guardian.reject" : "guardian.run");
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("HR process checks");
 
-  const { data: updated, error: updateError } = await supabase
-    .from("hr_process_guardian_reviews")
-    .update(updates as Database["public"]["Tables"]["hr_process_guardian_reviews"]["Update"]) // keys allowlisted above
-    .eq("id", reviewId)
-    .select()
-    .single();
-
-  if (updateError) return storageFailure("HR process checks", updateError);
-
-  await supabase.from("hr_process_guardian_audit_log").insert({
-    id: `hpg_aud_${reviewId}_${eventType}_${Date.now()}`,
-    review_id: reviewId,
-    actor_user_id: actorUserId,
-    actor_role: actorRole,
-    event_type: eventType,
-    event_detail: eventDetail as Json,
-  });
-
-  await supabase.from("hr_audit_log").insert({
-    id: `hr_aud_${reviewId}_${eventType}_${Date.now()}`,
-    entity_type: "hr_process_guardian_review",
-    entity_id: reviewId,
-    actor_user_id: actorUserId,
-    actor_role: actorRole,
-    event_type: eventType === "approved" ? "approved" : eventType === "rejected" ? "rejected" : "edited",
-    event_detail: eventDetail as Json,
-  });
-
-  return NextResponse.json({ data: { review: updated, decision } });
-}
+  const id = textOf(body.reviewId);
+  const [check] = await run(db.from(GUARDIAN.table).select("staff_id").eq("id", id));
+  if (check?.staff_id === actor.userId) return notAllowed(ABOUT_YOU);
+  const reply = await decideDraft(db, GUARDIAN, id, actor, body);
+  // The check's own history already has the decision, so this entry is best effort.
+  if (reply.ok) await logHr(db, actor, ENTITY, id, decided ?? "edited", { decision });
+  return reply;
+});

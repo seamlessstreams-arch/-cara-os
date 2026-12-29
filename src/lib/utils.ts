@@ -17,6 +17,15 @@ export function formatDate(date: string | Date | null | undefined): string {
   return d.toLocaleDateString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric" });
 }
 
+/**
+ * When something happened, from a record that keeps the date and time apart:
+ * "26 Dec 2026 at 14:05". The database returns times with seconds, and nothing
+ * at all when nobody gave one.
+ */
+export function formatDateAndTime(date: string | null | undefined, time: string | null | undefined): string {
+  return time ? `${formatDate(date)} at ${time.slice(0, 5)}` : `${formatDate(date)}, time not recorded`;
+}
+
 export function formatDateTime(date: string | Date | null | undefined): string {
   if (!date) return "";
   const d = typeof date === "string" ? new Date(date) : date;
@@ -166,6 +175,19 @@ export function londonTimeStr(d: Date = new Date()): string {
 }
 
 /**
+ * A London date and clock time as one timestamp, carrying London's own offset:
+ * "2026-07-01T14:05:00+01:00". The first ten characters are still the London
+ * date, and it parses to the right instant anywhere. Sticking a "Z" on the end
+ * instead moves every summer time by an hour.
+ */
+export function londonTimestamp(date: string, time: string): string {
+  const inSummer = `${date}T${time}:00+01:00`;
+  const instant = new Date(inSummer);
+  if (Number.isNaN(instant.getTime())) throw new RangeError(`Not a date and time: ${date} ${time}`);
+  return londonDateStr(instant) === date && londonTimeStr(instant) === time ? inSummer : `${date}T${time}:00+00:00`;
+}
+
+/**
  * Weekday (0=Sun…6=Sat, matching getDay) of the London calendar day holding
  * the instant — or of the date itself for a date-only string. getDay() is the
  * RUNTIME zone: a 23:30Z Thursday in summer is London FRIDAY, and a date-only
@@ -216,6 +238,12 @@ export function addWorkingDays(dateStr: string, days: number): string {
 export function daysFromNow(n: number): string {
   const [y, m, d] = londonDateStr().split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+}
+
+/** A date some days after (or, with a minus, before) another. */
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
 export function todayStr(): string {

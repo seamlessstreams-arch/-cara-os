@@ -2,7 +2,9 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
-import { toastSuccess, toastError } from "@/lib/toast";
+import { toastSuccess } from "@/lib/toast";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
 
@@ -75,6 +77,11 @@ const STATUS_CONFIG: Record<string, { label: string; icon: React.ElementType; co
   completed:   { label: "Completed",   icon: CheckCheck,  colour: "text-[--cs-success]" },
 };
 
+/** The other Reg 44 page keeps the judgement in the visitor's own words, so one we
+ *  don't have a colour for is shown as written, never as "Good". */
+const judgementOf = (value: string) => JUDGEMENT_CONFIG[value]
+  ?? { label: value || "No judgement recorded", colour: "text-slate-600", bg: "bg-slate-50 border-slate-200" };
+
 function formatDate(d: string) {
   if (!d) return "—";
   return new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -96,10 +103,17 @@ function recommendationStatus(recs: Reg44Recommendation[]) {
 
 // ── Recommendation row ────────────────────────────────────────────────────────
 
+interface RecommendationUpdate {
+  visit_id: string;
+  recommendation_id: string;
+  status: "completed" | "in_progress" | "outstanding";
+}
+
 function RecommendationRow({ rec, visitId, onUpdate }: {
   rec: Reg44Recommendation;
   visitId: string;
-  onUpdate: (args: { visit_id: string; recommendation_id: string; status: "completed" | "in_progress" | "outstanding" }) => void;
+  /** Left out for people who can only read. */
+  onUpdate?: (args: RecommendationUpdate) => void;
 }) {
   const cfg = STATUS_CONFIG[rec.status] ?? STATUS_CONFIG.outstanding;
   const Icon = cfg.icon;
@@ -120,7 +134,7 @@ function RecommendationRow({ rec, visitId, onUpdate }: {
           {rec.priority === "high" && <Flag className="h-2.5 w-2.5 mr-1 inline" />}
           {cfg.label}
         </Badge>
-        {rec.status !== "completed" && (
+        {onUpdate && rec.status !== "completed" && (
           <div className="flex gap-1 ml-1">
             {rec.status === "outstanding" && (
               <button title="Mark In Progress" onClick={() => onUpdate({ visit_id: visitId, recommendation_id: rec.id, status: "in_progress" })} className="rounded-lg p-1 text-[--cs-warning] hover:bg-[--cs-warning-bg]">
@@ -141,17 +155,17 @@ function RecommendationRow({ rec, visitId, onUpdate }: {
 
 function VisitCard({ visit, onUpdate }: {
   visit: Reg44VisitReport;
-  onUpdate: (args: { visit_id: string; recommendation_id: string; status: "completed" | "in_progress" | "outstanding" }) => void;
+  onUpdate?: (args: RecommendationUpdate) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const jCfg = JUDGEMENT_CONFIG[visit.overall_judgement] ?? JUDGEMENT_CONFIG.good;
+  const jCfg = judgementOf(visit.overall_judgement);
   const recStats = recommendationStatus(visit.recommendations ?? []);
   const pctDone = recStats.total > 0 ? Math.round((recStats.completed / recStats.total) * 100) : 100;
 
   return (
     <div>
       <FlatListRow
-        severity={JUDGEMENT_ROW[visit.overall_judgement] ?? "info"}
+        severity={JUDGEMENT_ROW[visit.overall_judgement] ?? "neutral"}
         className="items-center gap-4"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
@@ -272,10 +286,10 @@ function VisitCard({ visit, onUpdate }: {
           )}
 
           {/* Ofsted send info */}
-          {visit.report_sent_to_ofsted && visit.report_sent_date && (
+          {visit.report_sent_to_ofsted && (
             <div className="rounded-xl bg-[--cs-success-bg] border border-[--cs-success-soft] px-4 py-2.5 flex items-center gap-2 text-sm text-[--cs-success]">
               <CheckCheck className="h-4 w-4 shrink-0" />
-              Report sent to Ofsted on {formatDate(visit.report_sent_date)}
+              Report sent to Ofsted{visit.report_sent_date ? ` on ${formatDate(visit.report_sent_date)}` : " (date not recorded)"}
             </div>
           )}
         </FlatListRowDetail>
@@ -308,23 +322,22 @@ function CreateVisitModal({ onClose }: { onClose: () => void }) {
       visitor: string;
       duration: string;
       children_spoken: string;
-      staff_spoken: number;
+      staff_spoken: string;
       overall_judgement: string;
       notes: string;
-      records_reviewed?: string[];
-      strengths?: string[];
-      areas_for_development?: string[];
-      recommendations?: Reg44Recommendation[];
-      report_sent_to_ofsted?: boolean;
-      report_sent_date?: string;
-      previous_actions_status?: string;
+      records_reviewed: string[];
+      strengths: string[];
+      areas_for_development: string[];
+      recommendations: { recommendation: string }[];
+      report_sent_to_ofsted: boolean;
+      report_sent_date: string;
+      previous_actions_status: string;
     }) =>
       api.post<{ data: Reg44VisitReport }>("/reg44", data),
     onSuccess: () => {
       toastSuccess("Visit recorded", "New Reg 44 visit report has been saved.");
       qc.invalidateQueries({ queryKey: ["reg44"] });
     },
-    onError: () => toastError("Create failed", "Could not save visit report."),
   });
   const [form, setForm] = useState({
     visit_date: "",
@@ -332,7 +345,7 @@ function CreateVisitModal({ onClose }: { onClose: () => void }) {
     duration: "",
     children_spoken: "",
     staff_spoken: "",
-    overall_judgement: "good",
+    overall_judgement: "",
     notes: "",
     previous_actions_status: "",
     report_sent_to_ofsted: false,
@@ -359,7 +372,7 @@ function CreateVisitModal({ onClose }: { onClose: () => void }) {
         visitor: form.visitor,
         duration: form.duration,
         children_spoken: form.children_spoken,
-        staff_spoken: Number(form.staff_spoken) || 0,
+        staff_spoken: form.staff_spoken,
         overall_judgement: form.overall_judgement,
         notes: form.notes,
         previous_actions_status: form.previous_actions_status,
@@ -368,20 +381,11 @@ function CreateVisitModal({ onClose }: { onClose: () => void }) {
         records_reviewed: records,
         strengths: strengths.split("\n").map((s) => s.trim()).filter(Boolean),
         areas_for_development: areasForDevelopment.split("\n").map((s) => s.trim()).filter(Boolean),
-        recommendations: recommendations.split("\n").map((s) => s.trim()).filter(Boolean).map((text) => ({
-          id: `rec_${Date.now()}_${Math.random().toString(36).slice(2)}`,
-          visit_id: "",
-          recommendation: text,
-          priority: "medium" as const,
-          status: "outstanding" as const,
-          evidence_notes: null,
-          completed_at: null,
-          rm_response: "",
-        })),
+        recommendations: recommendations.split("\n").map((s) => s.trim()).filter(Boolean).map((text) => ({ recommendation: text })),
       });
       onClose();
     } catch {
-      // mutation handles toast
+      // The reason is already on screen, and the form stays open.
     }
   }
 
@@ -421,6 +425,7 @@ function CreateVisitModal({ onClose }: { onClose: () => void }) {
             <div>
               <label htmlFor="1ff2-overall-judgement" className="text-xs font-semibold text-slate-700 block mb-1">Overall judgement</label>
               <select id="1ff2-overall-judgement" value={form.overall_judgement} onChange={(e) => setForm((f) => ({ ...f, overall_judgement: e.target.value }))} className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="">Not recorded</option>
                 {JUDGEMENT_OPTIONS.map((j) => <option key={j.value} value={j.value}>{j.label}</option>)}
               </select>
             </div>
@@ -493,6 +498,8 @@ function CreateVisitModal({ onClose }: { onClose: () => void }) {
 
 export default function Regulation44Page() {
   const homeName = useHomeName();
+  const { can } = usePermissions();
+  const mayManage = can(PERMISSIONS.MANAGE_INSPECTION);
   const visitsQ = useQuery({
     queryKey: ["reg44"],
     queryFn: () => api.get<{ data: Reg44VisitReport[] }>("/reg44"),
@@ -517,11 +524,11 @@ export default function Regulation44Page() {
       toastSuccess("Recommendation updated", `Status set to ${label}.`);
       qc.invalidateQueries({ queryKey: ["reg44"] });
     },
-    onError: () => toastError("Update failed", "Could not update recommendation status."),
   });
   const [showCreate, setShowCreate] = useState(false);
 
   const visits: Reg44VisitReport[] = (visitsQ.data?.data ?? []);
+  const unknown = !visitsQ.data; // still loading, or couldn't be loaded
 
   // Compute summary stats
   const allRecs = visits.flatMap((v) => v.recommendations ?? []);
@@ -544,9 +551,9 @@ export default function Regulation44Page() {
       caraContext={{ pageTitle: "Regulation 44 — Independent Visiting", sourceType: "reg45" }}
       actions={
         <div className="flex items-center gap-2">
-          <Button className="bg-slate-900 hover:bg-slate-800 h-9 text-sm" onClick={() => setShowCreate(true)}>
+          {mayManage && <Button className="bg-slate-900 hover:bg-slate-800 h-9 text-sm" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4 mr-1.5" />Record Visit
-          </Button>
+          </Button>}
           <CaraStudioQuickActionButton context={{ record_type: "reg45" }} />
         </div>
       }
@@ -558,7 +565,7 @@ export default function Regulation44Page() {
             <FileText className="h-4 w-4 text-slate-600" />
           </div>
           <div>
-            <div className="text-lg font-bold text-slate-900">{visits.length}</div>
+            <div className="text-lg font-bold text-slate-900">{unknown ? "—" : visits.length}</div>
             <div className="text-xs text-slate-500">Total visits</div>
           </div>
         </div>
@@ -580,7 +587,7 @@ export default function Regulation44Page() {
             <AlertCircle className={cn("h-4 w-4", outstanding > 0 ? "text-[--cs-risk]" : "text-slate-600")} />
           </div>
           <div>
-            <div className={cn("text-lg font-bold", outstanding > 0 ? "text-[--cs-risk]" : "text-slate-900")}>{outstanding}</div>
+            <div className={cn("text-lg font-bold", outstanding > 0 ? "text-[--cs-risk]" : "text-slate-900")}>{unknown ? "—" : outstanding}</div>
             <div className={cn("text-xs", outstanding > 0 ? "text-[--cs-risk]" : "text-slate-500")}>Outstanding</div>
           </div>
         </div>
@@ -589,7 +596,7 @@ export default function Regulation44Page() {
             <CheckCheck className="h-4 w-4 text-[--cs-success]" />
           </div>
           <div>
-            <div className="text-lg font-bold text-[--cs-success]">{completed}</div>
+            <div className="text-lg font-bold text-[--cs-success]">{unknown ? "—" : completed}</div>
             <div className="text-xs text-slate-500">Completed</div>
           </div>
         </div>
@@ -635,19 +642,24 @@ export default function Regulation44Page() {
             <div key={i} className="h-20 rounded-2xl bg-slate-100 animate-pulse" />
           ))}
         </div>
+      ) : unknown ? (
+        <div className="text-center py-16 text-sm text-slate-500">
+          <AlertCircle className="h-10 w-10 mx-auto mb-3 text-[--cs-warning]" />
+          The visit reports couldn&apos;t be loaded. That doesn&apos;t mean there are none. Please refresh the page.
+        </div>
       ) : !visits.length ? (
         <div className="text-center py-16 text-slate-400">
           <Eye className="h-12 w-12 mx-auto mb-3 opacity-30" />
           <p className="text-sm font-medium">No Regulation 44 visits recorded yet</p>
           <p className="text-xs mt-1">Record the first independent visitor&apos;s report to start tracking compliance.</p>
-          <Button className="mt-4 bg-slate-900 hover:bg-slate-800 h-9 text-sm" onClick={() => setShowCreate(true)}>
+          {mayManage && <Button className="mt-4 bg-slate-900 hover:bg-slate-800 h-9 text-sm" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4 mr-1.5" />Record First Visit
-          </Button>
+          </Button>}
         </div>
       ) : (
         <FlatList>
           {visits.map((visit) => (
-            <VisitCard key={visit.id} visit={visit} onUpdate={(args) => updateRec.mutate(args as Parameters<typeof updateRec.mutate>[0])} />
+            <VisitCard key={visit.id} visit={visit} onUpdate={mayManage ? updateRec.mutate : undefined} />
           ))}
         </FlatList>
       )}

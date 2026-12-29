@@ -73,6 +73,9 @@ const STATUS_ORDER: Record<ObjectiveStatus, number> = { overdue: 0, in_progress:
 const SOURCE_LABELS = OBJECTIVE_SOURCE_LABEL;
 
 /* ── component ───────────────────────────────────────────────────────── */
+/** A plan Cara drafted has no owner until somebody takes it on. */
+const ownerName = (o: ImprovementObjective) => (o.owner ? getStaffName(o.owner) : "Not recorded");
+
 export default function HomeImprovementPlanPage() {
   // Inlined useImprovementObjectives
   const objectivesQuery = useQuery<{ data: ImprovementObjective[] }>({
@@ -117,7 +120,7 @@ export default function HomeImprovementPlanPage() {
         (e) =>
           e.title.toLowerCase().includes(q) ||
           e.notes.toLowerCase().includes(q) ||
-          getStaffName(e.owner).toLowerCase().includes(q)
+          ownerName(e).toLowerCase().includes(q)
       );
     }
     if (filterStatus !== "all") list = list.filter((e) => e.status === filterStatus);
@@ -152,7 +155,7 @@ export default function HomeImprovementPlanPage() {
     { header: "Source", accessor: (r: ImprovementObjective) => SOURCE_LABELS[r.source] },
     { header: "Priority", accessor: (r: ImprovementObjective) => r.priority },
     { header: "Status", accessor: (r: ImprovementObjective) => STATUS_LABELS[r.status] },
-    { header: "Owner", accessor: (r: ImprovementObjective) => getStaffName(r.owner) },
+    { header: "Owner", accessor: (r: ImprovementObjective) => ownerName(r) },
     { header: "Target Date", accessor: (r: ImprovementObjective) => r.target_date },
     { header: "Completed Date", accessor: (r: ImprovementObjective) => r.completed_date ?? "" },
     { header: "Progress (%)", accessor: (r: ImprovementObjective) => r.progress },
@@ -326,7 +329,7 @@ export default function HomeImprovementPlanPage() {
                         </Badge>
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        Owner: {getStaffName(obj.owner)} · Target: {obj.target_date}
+                        Owner: {ownerName(obj)} · Target: {obj.target_date}
                         {obj.completed_date ? ` · Completed: ${obj.completed_date}` : ""}
                         {obj.budget ? ` · Budget: £${obj.budget.toLocaleString()}` : ""}
                       </p>
@@ -438,7 +441,7 @@ export default function HomeImprovementPlanPage() {
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                       <div>
                         <span className="text-muted-foreground">Owner:</span>{" "}
-                        <span className="font-medium">{getStaffName(obj.owner)}</span>
+                        <span className="font-medium">{ownerName(obj)}</span>
                       </div>
                       <div>
                         <span className="text-muted-foreground">Source:</span>{" "}

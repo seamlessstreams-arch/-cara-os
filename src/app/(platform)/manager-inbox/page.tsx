@@ -9,6 +9,7 @@ import Link from "next/link";
 
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { childNameOrText, staffNameOrText } from "@/lib/seed-data";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -122,7 +123,7 @@ export default function ManagerInboxPage() {
                     </div>
                     <p className="text-[10px] text-[var(--cs-text-muted)] mt-1">
                       {CAT_LABEL[it.category] ?? it.category} · {it.event_type.replace(/_/g, " ")}
-                      {it.child_id ? ` · ${it.child_id}` : ""}{it.staff_id ? ` · ${it.staff_id}` : ""}
+                      {it.child_id ? ` · ${childNameOrText(it.child_id)}` : ""}{it.staff_id ? ` · ${staffNameOrText(it.staff_id)}` : ""}
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-2">

@@ -6,8 +6,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { applyApprovalDecision, type CaraApprovalDecision } from "@/lib/cara/cara-service";
-import type { CaraActor, CaraPermission, CaraRole } from "@/lib/cara/cara-permissions";
-import { readJsonBody } from "@/lib/http/read-json";
+import { appRoleToCaraRole, type CaraActor, type CaraPermission, type CaraRole } from "@/lib/cara/cara-permissions";
+import { readActorBody } from "@/lib/http/read-actor";
 
 const VALID_DECISIONS: CaraApprovalDecision[] = [
   "approve", "reject", "request_changes", "commit", "withdraw",
@@ -22,7 +22,7 @@ function actorFromBody(body: Record<string, unknown>): CaraActor | null {
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readActorBody(req, appRoleToCaraRole);
   if (!__parsed.ok) return __parsed.response;
   try { body = __parsed.data; } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
 

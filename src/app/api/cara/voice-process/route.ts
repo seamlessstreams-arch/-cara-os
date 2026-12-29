@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { orchestrate } from "@/lib/cara/orchestrator";
 import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import { readJsonBody } from "@/lib/http/read-json";
+import { readActorBody } from "@/lib/http/read-actor";
 import type { SB } from "@/lib/supabase/loose-client";
 
 export interface VoiceProcessRequest {
@@ -27,7 +27,7 @@ export interface VoiceProcessRequest {
 
 export async function POST(req: NextRequest) {
   try {
-    const __parsed = await readJsonBody(req);
+    const __parsed = await readActorBody(req);
     if (!__parsed.ok) return __parsed.response;
     const body = __parsed.data as VoiceProcessRequest;
 

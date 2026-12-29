@@ -61,7 +61,7 @@ export default function OnCallRotaPage() {
   const shiftsThisFortnight = data.filter(r => r.date_from >= fourteenDaysAgoStr).length;
   const totalCalls = data.reduce((sum, r) => sum + r.calls_received.length, 0);
   const criticalIncidents = data.reduce((sum, r) => sum + r.critical_incidents_handled, 0);
-  const avgCallsPerShift = data.length ? (totalCalls / data.length).toFixed(1) : "0";
+  const avgCallsPerShift = data.length ? (totalCalls / data.length).toFixed(1) : "—";
 
   const exportCols: ExportColumn<OnCallShift>[] = useMemo(() => [
     { header: "From", accessor: (r: OnCallShift) => r.date_from },

@@ -6,6 +6,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { requireOnShift } from "@/lib/permissions/require-on-shift";
 import { auditFromRequest } from "@/lib/audit/audit-recorder";
 import { evaluateTransition } from "@/lib/quality-gates/quality-gate-engine";
+import { saveFailure } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_INCIDENTS);
   if (auth instanceof NextResponse) return auth;
-  const shift = requireOnShift(req);
+  const shift = await requireOnShift(req, auth);
   if (shift) return shift;
 
   const incident = await dal.incidents.findById(id);
@@ -26,7 +27,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { id } = await params;
   const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_INCIDENTS);
   if (auth instanceof NextResponse) return auth;
-  const shift = requireOnShift(req); // parity with GET — off-shift general staff can't edit either
+  const shift = await requireOnShift(req, auth); // parity with GET — off-shift general staff can't edit either
   if (shift) return shift;
 
   const incident = await dal.incidents.findById(id);
@@ -38,12 +39,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { action, ...rest } = body;
 
   if (action === "oversight") {
-    const updated = await dal.incidents.addOversight(
-      id,
-      rest.oversight_note ?? "",
-      auth.userId
-    );
-    return NextResponse.json({ data: updated });
+    try {
+      return NextResponse.json({ data: await dal.incidents.addOversight(id, rest.oversight_note ?? "", auth.userId) });
+    } catch (err) {
+      return saveFailure("This oversight note", err);
+    }
   }
 
   // General update — strip audit fields (dal merges + stamps updated_at, dual-mode)
@@ -80,7 +80,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
   }
 
-  const updated = await dal.incidents.update(id, { ...safe, updated_by: auth.userId });
+  let updated;
+  try {
+    updated = await dal.incidents.update(id, { ...safe, updated_by: auth.userId });
+  } catch (err) {
+    return saveFailure("This change", err);
+  }
   if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   // Record the change: field-level before→after, in-memory always + durable

@@ -106,7 +106,7 @@ export function HomeFireSafetyIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.fire_safety_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.fire_safety_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.fire_safety_score)}</span>
             )}
           </CardTitle>
         </div>

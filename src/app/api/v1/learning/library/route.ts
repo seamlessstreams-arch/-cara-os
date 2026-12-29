@@ -1,21 +1,22 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 
 export async function GET(req: NextRequest) {
-  const homeId = req.nextUrl.searchParams.get("home_id") ?? tenantHomeId();
-  const entries = intelligenceDb.resourceLibrary.findAll(homeId);
+  const homeId = homeFor(req.nextUrl.searchParams.get("home_id"));
+  const entries = await intelligenceDal.resourceLibrary.findAll(homeId);
   return NextResponse.json({
     data: entries,
     meta: { total: entries.length, approved: entries.filter((e) => e.is_approved).length, pinned: entries.filter((e) => e.is_pinned).length },
   });
 }
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
+export const POST = saving("This resource", async (req: NextRequest) => {
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
   // Practice record: the author is the authenticated caller. An unresolved
@@ -24,8 +25,8 @@ export async function POST(req: NextRequest) {
   const recordedBy = __identity instanceof NextResponse ? "" : __identity.userId;
   const __missing = requireFields(body, ["title"]);
   if (__missing) return __missing;
-  const record = intelligenceDb.resourceLibrary.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.resourceLibrary.create({
+    home_id: homeFor(body.home_id),
     resource_id: body.resource_id ?? "",
     resource_type: body.resource_type ?? "guidance_note",
     title: body.title ?? "Resource",
@@ -36,4 +37,4 @@ export async function POST(req: NextRequest) {
     created_by: recordedBy,
   });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

@@ -33,7 +33,7 @@ function useYoungPeople(status = "current") {
   });
 }
 import { useAuthContext } from "@/contexts/auth-context";
-import { getYPName } from "@/lib/seed-data";
+import { getYPName, staffNameOrText } from "@/lib/seed-data";
 import { cn, formatDate } from "@/lib/utils";
 import type { CaraAuditEntry, AuditActionType } from "@/types/extended";
 import {
@@ -143,7 +143,7 @@ function AuditTimelineItem({ entry }: { entry: CaraAuditEntry }) {
                 {formatActionType(entry.action_type)}
               </p>
               <div className="flex items-center gap-2 flex-wrap text-[10px] text-[var(--cs-text-muted)]">
-                <span>{entry.user_id.replace("staff_", "").replace(/_/g, " ")}</span>
+                <span>{staffNameOrText(entry.user_id)}</span>
                 {childName && (
                   <>
                     <span className="text-[var(--cs-text-gentle)]">·</span>

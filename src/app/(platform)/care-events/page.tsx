@@ -8,62 +8,33 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
   AlertCircle, CheckCircle2, Clock, FileText, Loader2, Plus,
   RefreshCw, Search, Shield, Zap, ChevronRight, BookOpen,
-  AlertTriangle, Lock, RotateCcw, ArrowUpRight, Eye, Route,
-  FolderOpen, BarChart2, ListChecks,
+  AlertTriangle, Lock, RotateCcw, ArrowUpRight,
 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import { toast } from "sonner";
 import { careToast } from "@/lib/toast";
-import type { YoungPerson, StaffMember } from "@/types";
-
-interface YPEnriched extends YoungPerson {
-  age: number;
-  key_worker: StaffMember | null;
-  secondary_worker: StaffMember | null;
-  open_incidents: number;
-  active_tasks: number;
-  missing_episodes_total: number;
-  last_log_date: string | null;
-  active_medications: number;
-  risk_flags_count: number;
-}
-
-function useYoungPeople(status = "current") {
-  return useQuery({
-    queryKey: ["young-people", status],
-    queryFn: () =>
-      api.get<{ data: YPEnriched[]; meta: Record<string, number> }>(
-        `/young-people?status=${status}`
-      ),
-  });
-}
 import { cn, formatDate, todayStr } from "@/lib/utils";
 import {
   CARE_EVENT_STATUS_LABEL, CARE_EVENT_CATEGORY_LABEL,
 } from "@/types/care-events";
 import type {
-  CareEvent, CareEventCategory, CareEventStatus, EvidencePrompt,
-  CreateCareEventPayload, SubmitCareEventPayload,
+  CareEvent, CareEventCategory, CareEventStatus,
   VerifyCareEventPayload, ReturnCareEventPayload,
 } from "@/types/care-events";
+import { EmptyState } from "@/components/ui/empty-state";
+import { CareEventDialog } from "@/components/care-events/care-event-dialog";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 // ── Inlined from former hook wrapper: use-care-events (8 of 12 exports) ────
-// NOTE: this file already declares its own `RoutingResult` (display shape for
-// RoutingResultBanner, below). The API-response shape from the hook is
-// renamed CareEventApiRoutingResult here to avoid colliding with it — same
-// value/shape as the hook's original `RoutingResult`, local name only.
+// Creating and submitting live in CareEventDialog, shared with the detail page.
 
 interface CareEventsParams {
   child_id?: string;
@@ -124,39 +95,6 @@ function useCareEvents(params?: CareEventsParams) {
   });
 }
 
-function useCreateCareEvent() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (data: CreateCareEventPayload) =>
-      api.post<{ data: CareEvent; routing_preview: object }>("/care-events", data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["care-events"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-    },
-    onError: () => careToast.actionFailed("Create care event"),
-  });
-}
-
-function useSubmitCareEvent() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, ...payload }: { id: string } & SubmitCareEventPayload) =>
-      api.patch<{ data: CareEvent; result: CareEventApiRoutingResult }>(`/care-events/${id}`, {
-        action: "submit",
-        ...payload,
-      }),
-    onSuccess: (response) => {
-      const text = response.result?.routing_summary_text ?? "Entry submitted.";
-      toast.success(text);
-      qc.invalidateQueries({ queryKey: ["care-events"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-      qc.invalidateQueries({ queryKey: ["reg45-evidence"] });
-      qc.invalidateQueries({ queryKey: ["annex-a-evidence"] });
-    },
-    onError: () => careToast.actionFailed("Submit care event"),
-  });
-}
-
 function useVerifyCareEvent() {
   const qc = useQueryClient();
   return useMutation({
@@ -169,7 +107,7 @@ function useVerifyCareEvent() {
       qc.invalidateQueries({ queryKey: ["reg45-evidence"] });
       qc.invalidateQueries({ queryKey: ["annex-a-evidence"] });
     },
-    onError: () => careToast.actionFailed("Verify care event"),
+    onError: (err) => careToast.actionFailed("Verify care event", err),
   });
 }
 
@@ -183,7 +121,7 @@ function useReturnCareEvent() {
       qc.invalidateQueries({ queryKey: ["care-events"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: () => careToast.actionFailed("Return care event"),
+    onError: (err) => careToast.actionFailed("Return care event", err),
   });
 }
 
@@ -196,7 +134,7 @@ function useLockCareEvent() {
       toast.success("Record locked.");
       qc.invalidateQueries({ queryKey: ["care-events"] });
     },
-    onError: () => careToast.actionFailed("Lock care event"),
+    onError: (err) => careToast.actionFailed("Lock care event", err),
   });
 }
 
@@ -209,15 +147,12 @@ function useRetryCareEventRouting() {
       }),
     onSuccess: (response) => {
       const { result } = response;
-      if (result?.routes_failed === 0) {
-        toast.success("Routing completed successfully.");
-      } else {
-        toast.warning(`Routing partially failed: ${result?.routes_failed} route(s) still failing.`);
-      }
+      if (result.routes_failed === 0) toast.success(result.routing_summary_text);
+      else toast.warning(result.routing_summary_text);
       qc.invalidateQueries({ queryKey: ["care-events"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: () => careToast.actionFailed("Retry routing"),
+    onError: (err) => careToast.actionFailed("Retry routing", err),
   });
 }
 
@@ -234,27 +169,6 @@ const STATUS_STYLE: Record<string, { bg: string; text: string; dot: string }> = 
   locked:                   { bg: "bg-purple-100", text: "text-purple-700", dot: "bg-purple-500" },
   routing_failed:           { bg: "bg-red-100", text: "text-red-700", dot: "bg-red-500" },
 };
-
-const CATEGORY_OPTIONS: { value: CareEventCategory; label: string }[] = [
-  { value: "general", label: "General" },
-  { value: "behaviour", label: "Behaviour" },
-  { value: "health", label: "Health" },
-  { value: "medication", label: "Medication" },
-  { value: "education", label: "Education" },
-  { value: "family_contact", label: "Family Contact" },
-  { value: "professional_contact", label: "Professional Contact" },
-  { value: "safeguarding", label: "Safeguarding" },
-  { value: "missing_episode", label: "Missing Episode" },
-  { value: "physical_intervention", label: "Physical Intervention" },
-  { value: "restraint", label: "Restraint" },
-  { value: "complaint", label: "Complaint / Request" },
-  { value: "activity", label: "Activity" },
-  { value: "wellbeing", label: "Wellbeing" },
-  { value: "sleep", label: "Sleep" },
-  { value: "food", label: "Food / Nutrition" },
-  { value: "finance", label: "Finance" },
-  { value: "other", label: "Other" },
-];
 
 // ── StatusBadge ───────────────────────────────────────────────────────────
 
@@ -280,7 +194,7 @@ function RoutingFlags({ event }: { event: CareEvent }) {
       )}
       {event.requires_reg40_triage && (
         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-red-50 text-red-700 rounded text-xs">
-          <Shield className="w-3 h-3" /> Reg 40 triage
+          <Shield className="w-3 h-3" /> {event.reg40_decision ? "Reg 40 decided" : "Reg 40 triage"}
         </span>
       )}
       {event.contributes_to_reg45 && (
@@ -299,432 +213,6 @@ function RoutingFlags({ event }: { event: CareEvent }) {
         </span>
       )}
     </div>
-  );
-}
-
-// ── RoutingPreviewPanel ───────────────────────────────────────────────────
-
-interface RoutingPreview {
-  routes: string[];
-  requires_manager_review: boolean;
-  requires_reg40_triage: boolean;
-  contributes_to_reg45: boolean;
-  contributes_to_annex_a: boolean;
-  evidence_prompts: EvidencePrompt[];
-  background_jobs: string[];
-}
-
-const ROUTE_LABELS: Record<string, string> = {
-  daily_log: "Daily running log",
-  child_daily_summary: "Child daily summary",
-  incident: "Incident record",
-  missing_episode: "Missing episode record",
-  physical_intervention: "Physical intervention record",
-  health_record: "Health record",
-  medication_record: "Medication record",
-  education_record: "Education record",
-  family_contact_record: "Family contact record",
-  professional_contact_record: "Professional contact record",
-  complaint_record: "Complaint record",
-  safeguarding_record: "Safeguarding record",
-  risk_assessment_task: "Risk assessment review task",
-  behaviour_plan_task: "Behaviour plan review task",
-  followup_task: "Follow-up task",
-  management_oversight: "Management oversight queue",
-  reg40_triage: "Regulation 40 triage queue",
-  reg44_evidence: "Regulation 44 evidence",
-  reg45_evidence: "Regulation 45 evidence bank",
-  annex_a_evidence: "Annex A evidence bank",
-  filing_cabinet: "Filing cabinet",
-  saved_time: "Saved-time tracker",
-};
-
-const ROUTE_ICONS: Record<string, React.ReactNode> = {
-  management_oversight: <AlertCircle className="w-3.5 h-3.5 text-amber-600" />,
-  reg40_triage: <Shield className="w-3.5 h-3.5 text-red-600" />,
-  reg45_evidence: <BookOpen className="w-3.5 h-3.5 text-indigo-600" />,
-  annex_a_evidence: <FileText className="w-3.5 h-3.5 text-purple-600" />,
-  filing_cabinet: <FolderOpen className="w-3.5 h-3.5 text-orange-600" />,
-  safeguarding_record: <Shield className="w-3.5 h-3.5 text-red-700" />,
-};
-
-function RoutingPreviewPanel({ preview }: { preview: RoutingPreview }) {
-  return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3">
-        <div className="flex items-start gap-2">
-          <Route className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-blue-800">Routing preview</p>
-            <p className="text-xs text-blue-600 mt-0.5">
-              When submitted, this event will automatically update {preview.routes.length} area{preview.routes.length !== 1 ? "s" : ""}.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="space-y-1.5">
-        {preview.routes.map((route) => (
-          <div key={route} className="flex items-center gap-2 text-sm text-slate-700 bg-slate-50 rounded px-3 py-2">
-            {ROUTE_ICONS[route] ?? <Zap className="w-3.5 h-3.5 text-slate-400" />}
-            <span>{ROUTE_LABELS[route] ?? route}</span>
-          </div>
-        ))}
-      </div>
-
-      <div className="flex flex-wrap gap-1.5">
-        {preview.requires_manager_review && (
-          <span className="inline-flex items-center gap-1 text-xs bg-amber-50 text-amber-700 border border-amber-200 rounded px-2 py-1">
-            <AlertCircle className="w-3 h-3" /> Manager review required
-          </span>
-        )}
-        {preview.requires_reg40_triage && (
-          <span className="inline-flex items-center gap-1 text-xs bg-red-50 text-red-700 border border-red-200 rounded px-2 py-1">
-            <Shield className="w-3 h-3" /> Regulation 40 triage required
-          </span>
-        )}
-        {preview.contributes_to_reg45 && (
-          <span className="inline-flex items-center gap-1 text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 rounded px-2 py-1">
-            <BookOpen className="w-3 h-3" /> Reg 45 evidence suggested
-          </span>
-        )}
-        {preview.contributes_to_annex_a && (
-          <span className="inline-flex items-center gap-1 text-xs bg-purple-50 text-purple-700 border border-purple-200 rounded px-2 py-1">
-            <FileText className="w-3 h-3" /> Annex A evidence suggested
-          </span>
-        )}
-      </div>
-
-      {preview.evidence_prompts.length > 0 && (
-        <div className="text-xs text-slate-500 flex items-center gap-1.5">
-          <ListChecks className="w-3.5 h-3.5" />
-          {preview.evidence_prompts.length} evidence question{preview.evidence_prompts.length !== 1 ? "s" : ""} required before submission.
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ── RoutingResultBanner ───────────────────────────────────────────────────
-
-interface RoutingResult {
-  text: string;
-  areas: string[];
-  records_updated?: number;
-  tasks_created?: number;
-  reg45_count?: number;
-  annex_a_count?: number;
-}
-
-function RoutingResultBanner({ result }: { result: RoutingResult }) {
-  const { text, areas, records_updated, tasks_created, reg45_count, annex_a_count } = result;
-  const stats = [
-    records_updated ? `${records_updated} record${records_updated !== 1 ? "s" : ""} updated` : null,
-    tasks_created ? `${tasks_created} task${tasks_created !== 1 ? "s" : ""} created` : null,
-    reg45_count ? `${reg45_count} Reg 45 evidence suggestion${reg45_count !== 1 ? "s" : ""}` : null,
-    annex_a_count ? `${annex_a_count} Annex A update${annex_a_count !== 1 ? "s" : ""}` : null,
-  ].filter(Boolean);
-
-  return (
-    <div className="space-y-3">
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
-        <div className="flex items-start gap-3">
-          <CheckCircle2 className="w-5 h-5 text-emerald-600 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-medium text-emerald-800">{text}</p>
-            {areas.length > 0 && (
-              <p className="text-xs text-emerald-600 mt-1">Areas updated: {areas.join(", ")}</p>
-            )}
-          </div>
-        </div>
-      </div>
-      {stats.length > 0 && (
-        <div className="grid grid-cols-2 gap-2">
-          {stats.map((s) => (
-            <div key={s} className="flex items-center gap-2 bg-slate-50 rounded px-3 py-2 text-xs text-slate-700">
-              <BarChart2 className="w-3.5 h-3.5 text-slate-400" />
-              {s}
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        {([
-          { label: "Reg 45 Evidence", href: "/regulation-45" },
-          { label: "Annex A", href: "/annex-a" },
-          { label: "Filing Cabinet", href: "/filing-cabinet" },
-          { label: "Management Oversight", href: "/management-oversight" },
-        ] as { label: string; href: string }[]).map((link) => (
-          <a
-            key={link.href}
-            href={link.href}
-            className="text-xs text-indigo-600 hover:text-indigo-800 border border-indigo-100 bg-indigo-50 rounded px-2 py-0.5 hover:bg-indigo-100 transition-colors"
-          >
-            {link.label} →
-          </a>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ── EvidencePromptsForm ───────────────────────────────────────────────────
-
-function EvidencePromptsForm({
-  prompts,
-  answers,
-  onChange,
-}: {
-  prompts: EvidencePrompt[];
-  answers: Record<string, string>;
-  onChange: (answers: Record<string, string>) => void;
-}) {
-  if (prompts.length === 0) return null;
-  return (
-    <div className="space-y-3">
-      <p className="text-sm font-medium text-slate-700">Evidence questions</p>
-      {prompts.map((p) => (
-        <div key={p.id} className="space-y-1">
-          <label className="text-xs text-slate-600">
-            {p.question}
-            {p.required && <span className="text-red-500 ml-1">*</span>}
-          </label>
-          <Textarea
-            rows={2}
-            value={answers[p.id] ?? ""}
-            onChange={(e) => onChange({ ...answers, [p.id]: e.target.value })}
-            placeholder="Your answer…"
-            className="text-sm"
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ── CreateEventDialog ─────────────────────────────────────────────────────
-
-function CreateEventDialog({
-  open, onClose,
-}: { open: boolean; onClose: () => void }) {
-  const { data: ypData } = useYoungPeople();
-  const createMutation = useCreateCareEvent();
-  const submitMutation = useSubmitCareEvent();
-
-  const [step, setStep] = useState<"form" | "routing-preview" | "prompts" | "done">("form");
-  const [form, setForm] = useState({
-    title: "",
-    content: "",
-    category: "general" as CareEventCategory,
-    child_id: "",
-    event_date: todayStr(),
-    event_time: new Date().toTimeString().slice(0, 5),
-    mood_score: "" as string | number,
-    is_significant: false,
-  });
-  const [createdEvent, setCreatedEvent] = useState<CareEvent | null>(null);
-  const [routingPreview, setRoutingPreview] = useState<RoutingPreview | null>(null);
-  const [evidenceAnswers, setEvidenceAnswers] = useState<Record<string, string>>({});
-  const [routingResult, setRoutingResult] = useState<RoutingResult | null>(null);
-
-  const yp = ypData?.data ?? [];
-
-  function resetAndClose() {
-    setStep("form");
-    setForm({ title: "", content: "", category: "general", child_id: "", event_date: todayStr(), event_time: new Date().toTimeString().slice(0, 5), mood_score: "", is_significant: false });
-    setCreatedEvent(null);
-    setRoutingPreview(null);
-    setEvidenceAnswers({});
-    setRoutingResult(null);
-    onClose();
-  }
-
-  async function handleCreate() {
-    const res = await createMutation.mutateAsync({
-      title: form.title,
-      content: form.content,
-      category: form.category,
-      child_id: form.child_id || undefined,
-      event_date: form.event_date,
-      event_time: form.event_time,
-      mood_score: form.mood_score ? Number(form.mood_score) : undefined,
-      is_significant: form.is_significant,
-    });
-    setCreatedEvent(res.data);
-    const preview = res.routing_preview as RoutingPreview;
-    setRoutingPreview(preview);
-    // Always show routing preview so staff can see where the event will route
-    setStep("routing-preview");
-  }
-
-  async function proceedFromPreview() {
-    const prompts = (createdEvent?.evidence_prompts ?? []) as EvidencePrompt[];
-    if (prompts.length > 0) {
-      setStep("prompts");
-    } else {
-      await doSubmit(createdEvent!.id, {});
-    }
-  }
-
-  async function doSubmit(eventId: string, answers: Record<string, string>) {
-    const res = await submitMutation.mutateAsync({
-      id: eventId,
-      staff_signature: true,
-      evidence_answers: answers,
-    });
-    const result = res.result;
-    setRoutingResult({
-      text: result?.routing_summary_text ?? "Entry submitted.",
-      areas: result?.routing_summary?.areas_updated ?? [],
-      records_updated: result?.routing_summary?.records_updated,
-      tasks_created: result?.routing_summary?.tasks_created,
-      reg45_count: result?.routing_summary?.reg45_count,
-      annex_a_count: result?.routing_summary?.annex_a_count,
-    });
-    setStep("done");
-  }
-
-  const prompts = (createdEvent?.evidence_prompts ?? []) as EvidencePrompt[];
-  const isLoading = createMutation.isPending || submitMutation.isPending;
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) resetAndClose(); }}>
-      <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>
-            {step === "form" && "New Care Event"}
-            {step === "routing-preview" && "Routing preview"}
-            {step === "prompts" && "Evidence questions"}
-            {step === "done" && "Submitted — routing complete"}
-          </DialogTitle>
-        </DialogHeader>
-
-        {step === "form" && (
-          <div className="space-y-4 py-2">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="95a0-category" className="text-xs font-medium text-slate-600">Category *</label>
-                <Select value={form.category} onValueChange={(v) => setForm((f) => ({ ...f, category: v as CareEventCategory }))}>
-                  <SelectTrigger id="95a0-category">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {CATEGORY_OPTIONS.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="95a0-young-person" className="text-xs font-medium text-slate-600">Young person</label>
-                <Select value={form.child_id} onValueChange={(v) => setForm((f) => ({ ...f, child_id: v }))}>
-                  <SelectTrigger id="95a0-young-person">
-                    <SelectValue placeholder="Select…" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">— Not specific to a child —</SelectItem>
-                    {yp.map((y: { id: string; first_name: string; last_name: string }) => (
-                      <SelectItem key={y.id} value={y.id}>{y.first_name} {y.last_name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="95a0-title" className="text-xs font-medium text-slate-600">Title *</label>
-              <Input id="95a0-title" value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="Brief summary" />
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="95a0-full-account" className="text-xs font-medium text-slate-600">Full account *</label>
-              <Textarea id="95a0-full-account" rows={5} value={form.content} onChange={(e) => setForm((f) => ({ ...f, content: e.target.value }))} placeholder="Describe what happened, when, who was involved, what actions were taken…" />
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="95a0-date" className="text-xs font-medium text-slate-600">Date</label>
-                <Input id="95a0-date" type="date" max={todayStr()} value={form.event_date} onChange={(e) => setForm((f) => ({ ...f, event_date: e.target.value }))} />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="95a0-time" className="text-xs font-medium text-slate-600">Time</label>
-                <Input id="95a0-time" type="time" value={form.event_time} onChange={(e) => setForm((f) => ({ ...f, event_time: e.target.value }))} />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="95a0-mood-1-10" className="text-xs font-medium text-slate-600">Mood (1–10)</label>
-                <Input id="95a0-mood-1-10" type="number" min={1} max={10} value={form.mood_score} onChange={(e) => setForm((f) => ({ ...f, mood_score: e.target.value }))} placeholder="—" />
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={form.is_significant}
-                onChange={(e) => setForm((f) => ({ ...f, is_significant: e.target.checked }))}
-                className="rounded"
-              />
-              Mark as significant event
-            </label>
-          </div>
-        )}
-
-        {step === "routing-preview" && routingPreview && (
-          <div className="py-2">
-            <RoutingPreviewPanel preview={routingPreview} />
-          </div>
-        )}
-
-        {step === "prompts" && createdEvent && (
-          <div className="space-y-4 py-2">
-            <p className="text-sm text-slate-600">Please answer the following questions before submitting. Required questions are marked <span className="text-red-500">*</span></p>
-            <EvidencePromptsForm
-              prompts={prompts}
-              answers={evidenceAnswers}
-              onChange={setEvidenceAnswers}
-            />
-          </div>
-        )}
-
-        {step === "done" && routingResult && (
-          <div className="py-2">
-            <RoutingResultBanner result={routingResult} />
-          </div>
-        )}
-
-        <DialogFooter>
-          <Button variant="outline" onClick={resetAndClose}>
-            {step === "done" ? "Close" : "Cancel"}
-          </Button>
-          {step === "form" && (
-            <Button
-              onClick={handleCreate}
-              disabled={isLoading || !form.title.trim() || !form.content.trim()}
-            >
-              {isLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Eye className="w-4 h-4 mr-2" />}
-              Preview routing
-            </Button>
-          )}
-          {step === "routing-preview" && createdEvent && (
-            <Button
-              onClick={proceedFromPreview}
-              disabled={isLoading}
-            >
-              {isLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-              {prompts.length > 0 ? "Answer evidence questions" : "Submit & route"}
-            </Button>
-          )}
-          {step === "prompts" && createdEvent && (
-            <Button
-              onClick={() => doSubmit(createdEvent.id, evidenceAnswers)}
-              disabled={isLoading}
-            >
-              {isLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-2" />}
-              Submit & route
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -764,8 +252,13 @@ function CareEventCard({ event, onAction }: {
 
           <div className="flex flex-col gap-1.5 items-end shrink-0">
             {event.status === "draft" && (
-              <Button size="sm" variant="outline" className="text-xs h-7" onClick={() => onAction("submit", event)}>
-                Submit <ChevronRight className="w-3 h-3 ml-1" />
+              <Button size="sm" variant="outline" className="text-xs h-7" onClick={() => onAction("continue", event)}>
+                Continue <ChevronRight className="w-3 h-3 ml-1" />
+              </Button>
+            )}
+            {event.status === "returned" && (
+              <Button size="sm" variant="outline" className="text-xs h-7 text-orange-600 border-orange-200" asChild>
+                <Link href={`/care-events/${event.id}`}>Correct <ChevronRight className="w-3 h-3 ml-1" /></Link>
               </Button>
             )}
             {event.status === "routing_failed" && (
@@ -836,12 +329,22 @@ function ActionDialog({
 
   async function handleConfirm() {
     if (!event) return;
+    try {
+      await runAction(event);
+    } catch {
+      return; // the message on screen says why; keep what was typed
+    }
+    setNotes("");
+    setReturnReason("");
+    onClose();
+  }
+
+  async function runAction(event: CareEvent) {
     switch (action) {
       case "verify":
         await verifyMutation.mutateAsync({ id: event.id, manager_signature: true, manager_notes: notes || undefined });
         break;
       case "return":
-        if (!returnReason.trim()) return;
         await returnMutation.mutateAsync({ id: event.id, return_reason: returnReason, manager_notes: notes || undefined });
         break;
       case "lock":
@@ -851,9 +354,6 @@ function ActionDialog({
         await retryMutation.mutateAsync(event.id);
         break;
     }
-    setNotes("");
-    setReturnReason("");
-    onClose();
   }
 
   const titles: Record<string, string> = {
@@ -917,10 +417,11 @@ type FilterStatus = "all" | "draft" | "manager_review_required" | "routing_faile
 export default function CareEventsPage() {
   const [activeFilter, setActiveFilter] = useState<FilterStatus>("all");
   const [search, setSearch] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
+  /** Open on a new entry (null) or on a draft to finish. */
+  const [entryDialog, setEntryDialog] = useState<{ draft: CareEvent | null } | null>(null);
   const [actionDialog, setActionDialog] = useState<{ action: string; event: CareEvent } | null>(null);
 
-  const { data, isLoading, refetch } = useCareEvents({ days: 30 });
+  const { data, isLoading, isError, refetch } = useCareEvents({ days: 30 });
 
   const events = useMemo(() => data?.data ?? [], [data]);
   const meta = data?.meta;
@@ -960,7 +461,7 @@ export default function CareEventsPage() {
           <Button variant="outline" size="sm" onClick={() => refetch()}>
             <RefreshCw className="w-4 h-4 mr-2" /> Refresh
           </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)}>
+          <Button size="sm" onClick={() => setEntryDialog({ draft: null })}>
             <Plus className="w-4 h-4 mr-2" /> New event
           </Button>
           <CaraStudioQuickActionButton context={{ record_type: "daily_log" }} />
@@ -973,7 +474,7 @@ export default function CareEventsPage() {
         {[
           { label: "Today's events", value: filtered.filter((e) => e.event_date === todayStr()).length, icon: Clock, color: "text-slate-700" },
           { label: "Needs manager review", value: counts.manager_review_required ?? 0, icon: AlertCircle, color: "text-amber-600" },
-          { label: "Reg 40 triage", value: filtered.filter((e) => e.requires_reg40_triage && e.status !== "verified" && e.status !== "locked").length, icon: AlertTriangle, color: "text-red-600" },
+          { label: "Reg 40 triage", value: filtered.filter((e) => e.requires_reg40_triage && !e.reg40_decision).length, icon: AlertTriangle, color: "text-red-600" },
           { label: "Verified (30 days)", value: counts.verified ?? 0, icon: CheckCircle2, color: "text-emerald-600" },
         ].map(({ label, value, icon: Icon, color }) => (
           <Card key={label}>
@@ -1022,6 +523,8 @@ export default function CareEventsPage() {
         <div className="flex items-center justify-center py-20">
           <Loader2 className="w-6 h-6 text-slate-400 animate-spin" />
         </div>
+      ) : isError ? (
+        <EmptyState error noun="care events" title="" onRetry={() => { void refetch(); }} />
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-slate-500">
           <FileText className="w-10 h-10 mx-auto mb-3 text-slate-300" />
@@ -1036,7 +539,7 @@ export default function CareEventsPage() {
             <CareEventCard
               key={event.id}
               event={event}
-              onAction={(action, ev) => setActionDialog({ action, event: ev })}
+              onAction={(action, ev) => (action === "continue" ? setEntryDialog({ draft: ev }) : setActionDialog({ action, event: ev }))}
             />
           ))}
         </div>
@@ -1065,7 +568,7 @@ export default function CareEventsPage() {
       )}
 
       {/* Dialogs */}
-      <CreateEventDialog open={createOpen} onClose={() => setCreateOpen(false)} />
+      {entryDialog && <CareEventDialog draft={entryDialog.draft} onClose={() => setEntryDialog(null)} />}
       <ActionDialog
         open={!!actionDialog}
         action={actionDialog?.action ?? ""}

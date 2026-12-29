@@ -252,7 +252,7 @@ export default function MandatoryTrainingMatrixPage() {
                         </span>
                       </div>
                       <p className="text-sm text-muted-foreground">
-                        {r.valid_count}/{r.total_courses} valid · {compliancePct}% compliance · Next refresher {r.next_refresher_due}
+                        {r.valid_count}/{r.total_courses} valid · {formatRate(compliancePct)} compliance · Next refresher {r.next_refresher_due}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">

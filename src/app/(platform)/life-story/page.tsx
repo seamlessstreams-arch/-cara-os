@@ -33,6 +33,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import { ChildSelect } from "@/components/young-people/child-select";
+import { toast } from "sonner";
 /* ── Data hooks (inlined from the former use-life-story-entries wrapper) ───── */
 
 const LIFE_STORY_ENTRIES_KEY = "life-story-entries";
@@ -167,9 +169,13 @@ export default function LifeStoryPage() {
       facilitator: currentUserId(),
       status: "completed",
       linked_to_book: false,
+    }, {
+      onSuccess: () => {
+        toast.success("Life story entry saved");
+        setShowNew(false);
+        setNChild(""); setNType(""); setNTitle(""); setNDesc(""); setNVoice("");
+      },
     });
-    setShowNew(false);
-    setNChild(""); setNType(""); setNTitle(""); setNDesc(""); setNVoice("");
   };
 
   if (isLoading) return <PageShell title="Life Story Work" subtitle="Loading…"><div className="flex items-center justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div></PageShell>;
@@ -360,12 +366,7 @@ export default function LifeStoryPage() {
           <div className="space-y-4 py-2">
             <div>
               <label htmlFor="c263-child" className="text-sm font-medium mb-1 block">Child *</label>
-              <Select value={nChild} onValueChange={setNChild}>
-                <SelectTrigger id="c263-child"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>
-                  {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ChildSelect id="c263-child" value={nChild} onChange={setNChild} />
             </div>
             <div>
               <label htmlFor="c263-type" className="text-sm font-medium mb-1 block">Type *</label>
@@ -393,7 +394,7 @@ export default function LifeStoryPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!nChild || !nType || !nTitle || !nDesc}>Save</Button>
+            <Button onClick={handleCreate} disabled={!nChild || !nType || !nTitle || !nDesc || createMut.isPending}>{createMut.isPending ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

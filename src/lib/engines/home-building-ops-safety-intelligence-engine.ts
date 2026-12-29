@@ -37,10 +37,11 @@ export interface SecureStorageInput {
 
 export interface RoomSearchInput {
   id: string; child_id: string; date: string;
-  child_informed: boolean; child_present: boolean;
+  /** null when nobody has said. */
+  child_informed: boolean | null; child_present: boolean | null;
   items_found: boolean; follow_up_required: boolean;
   follow_up_completed: boolean;
-  child_distress_level: string; // "none" | "mild" | "moderate" | "severe"
+  child_distress_level: string; // "none" | "mild" | "moderate" | "significant" | "severe" | "" when nobody has said
 }
 
 export interface FireRiskInput {
@@ -132,13 +133,14 @@ export function computeHomeBuildingOpsSafety(input: HomeBuildingOpsSafetyInput):
     overdue_checks: ssOverdue, flagged_count: ssFlagged,
   };
 
-  const rsInformed = room_searches.filter(r => r.child_informed).length;
+  const rsAnswered = room_searches.filter(r => r.child_informed !== null);
+  const rsInformed = rsAnswered.filter(r => r.child_informed).length;
   const rsNeedFollow = room_searches.filter(r => r.follow_up_required);
   const rsFollowDone = rsNeedFollow.filter(r => r.follow_up_completed).length;
-  const rsHighDistress = room_searches.filter(r => r.child_distress_level === "severe" || r.child_distress_level === "moderate").length;
+  const rsHighDistress = room_searches.filter(r => ["moderate", "significant", "severe"].includes(r.child_distress_level)).length;
   const roomSearchSummary: RoomSearchSummary = {
     total: room_searches.length,
-    child_informed_rate: rate(rsInformed, room_searches.length),
+    child_informed_rate: rate(rsInformed, rsAnswered.length),
     follow_up_completion_rate: rate(rsFollowDone, rsNeedFollow.length),
     high_distress_count: rsHighDistress,
   };

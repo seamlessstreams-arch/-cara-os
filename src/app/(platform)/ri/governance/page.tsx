@@ -328,7 +328,8 @@ function NewReportDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (report: LocalReport) => void;
+  /** `done` clears and closes the form: call it once the report is saved. */
+  onSubmit: (report: LocalReport, done: () => void) => void;
 }) {
   const { currentUser } = useAuthContext();
   const [reportType, setReportType] = useState<RiReportType>("strategic_summary");
@@ -362,15 +363,16 @@ function NewReportDialog({
       created_at: now,
       updated_at: now,
     };
-    onSubmit(report);
-    onClose();
-    setSummary("");
-    setFindings("");
-    setStrengths("");
-    setConcerns("");
-    setActions("");
-    setPeriod("");
-    setReportType("strategic_summary");
+    onSubmit(report, () => {
+      onClose();
+      setSummary("");
+      setFindings("");
+      setStrengths("");
+      setConcerns("");
+      setActions("");
+      setPeriod("");
+      setReportType("strategic_summary");
+    });
   }
 
   return (
@@ -557,9 +559,8 @@ export default function GovernanceReportsPage() {
   };
 
   // Create handler
-  const handleCreate = async (report: LocalReport) => {
-    await createMutation.mutateAsync(report as unknown as Partial<RiGovernanceReport>);
-  };
+  const handleCreate = (report: LocalReport, done: () => void) =>
+    createMutation.mutate(report as unknown as Partial<RiGovernanceReport>, { onSuccess: done });
 
   // Tab config
   const TABS: { key: typeof tab; label: string; count: number }[] = [

@@ -89,8 +89,8 @@ export default function WakeUpRoutinesPage() {
     return items;
   }, [filterYP, sortBy, data]);
 
-  const allChildAgreed = data.every((r) => r.childAgreed);
-  const avgRating = (data.reduce((sum, r) => sum + r.effectivenessRating, 0) / data.length).toFixed(1);
+  const allChildAgreed = data.length > 0 && data.every((r) => r.childAgreed);
+  const avgRating = data.length > 0 ? `${(data.reduce((sum, r) => sum + r.effectivenessRating, 0) / data.length).toFixed(1)}/5` : "—";
   const reviewedRecently = data.filter((r) => r.reviewedDate >= daysFromNow(-30)).length;
 
   return (
@@ -117,7 +117,7 @@ export default function WakeUpRoutinesPage() {
           <p className="text-xs text-muted-foreground">Child Agreed</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-blue-600">{avgRating}/5</p>
+          <p className="text-2xl font-bold text-blue-600">{avgRating}</p>
           <p className="text-xs text-muted-foreground">Avg Effectiveness</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

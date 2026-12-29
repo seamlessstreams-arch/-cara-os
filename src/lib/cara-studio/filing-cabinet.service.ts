@@ -148,7 +148,7 @@ export async function getFilingStructure(childId?: string): Promise<FilingCabine
   }
 
   const { data, error } = await query;
-  if (error || !data) return getDemoFilingStructure(childId);
+  if (error) throw error;
 
   // Build folder tree from paths
   const pathCounts: Record<string, number> = {};

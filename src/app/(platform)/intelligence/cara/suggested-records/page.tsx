@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { useHomeId } from "@/lib/auth/use-home-id";
+import { childNameOrText, staffNameOrText } from "@/lib/seed-data";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import { PageShell } from "@/components/layout/page-shell";
@@ -266,8 +267,8 @@ function PendingCard({
             <CardTitle className="text-sm">{rec.target_label}</CardTitle>
             <CardDescription className="text-xs">
               Proposed {new Date(rec.generated_at).toLocaleString()} by{" "}
-              {rec.generated_by}
-              {rec.child_id && <> · child {rec.child_id}</>}
+              {staffNameOrText(rec.generated_by)}
+              {rec.child_id && <> · child {childNameOrText(rec.child_id)}</>}
               {rec.edits_count > 0 && <> · edited {rec.edits_count}×</>}
             </CardDescription>
           </div>
@@ -415,11 +416,11 @@ function CommittedCard({
             <CardDescription className="text-xs">
               {CARA_SUGGESTED_RECORD_LABELS[rec.record_type]} · v{rec.version}
               {" · committed "}
-              {new Date(rec.committed_at).toLocaleString()} by {rec.committed_by}
+              {new Date(rec.committed_at).toLocaleString()} by {staffNameOrText(rec.committed_by)}
               {rec.amended_at && (
                 <>
                   {" · amended "}
-                  {new Date(rec.amended_at).toLocaleString()} by {rec.amended_by}
+                  {new Date(rec.amended_at).toLocaleString()} by {staffNameOrText(rec.amended_by ?? "")}
                 </>
               )}
             </CardDescription>
@@ -682,7 +683,7 @@ export default function SuggestedRecordsPage() {
                         {r.decided_at
                           ? new Date(r.decided_at).toLocaleString()
                           : "—"}{" "}
-                        by {r.decided_by}
+                        by {r.decided_by ? staffNameOrText(r.decided_by) : "—"}
                       </CardDescription>
                     </div>
                     <Badge variant="outline" className={STATUS_TONE[r.status]}>

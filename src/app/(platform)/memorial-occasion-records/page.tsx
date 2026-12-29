@@ -2,6 +2,8 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { useChildren } from "@/components/young-people/child-select";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
@@ -42,6 +44,7 @@ const occasionColour: Record<MemorialOccasionType, string> = {
 };
 
 export default function MemorialOccasionRecordsPage() {
+  const { children } = useChildren();
   const { data: res, isLoading } = useMemorialOccasionRecords();
   const data: MemorialOccasionRecord[] = useMemo(() => res?.data ?? [], [res]);
 
@@ -103,13 +106,14 @@ export default function MemorialOccasionRecordsPage() {
           <p className="text-xs text-muted-foreground">Annual Markers</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-pink-600">{childrenWithRituals}/3</p>
+          <p className="text-2xl font-bold text-pink-600">{childrenWithRituals}/{children.length}</p>
           <p className="text-xs text-muted-foreground">Children with Rituals</p>
         </div>
-        <div className="rounded-xl border bg-white p-4 text-center">
+        {/* Nothing records this, so a live home isn't shown a figure for it. */}
+        {!isLiveTenant() && <div className="rounded-xl border bg-white p-4 text-center">
           <p className="text-2xl font-bold text-purple-600">100%</p>
           <p className="text-xs text-muted-foreground">Child-Led</p>
-        </div>
+        </div>}
       </div>
 
       <div className="rounded-lg bg-purple-50 border border-purple-200 p-3 mb-6 flex items-start gap-2">

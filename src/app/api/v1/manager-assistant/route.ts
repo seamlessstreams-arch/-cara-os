@@ -18,7 +18,8 @@ import { tenantHomeId } from "@/lib/supabase/tenant";
 import { dal } from "@/lib/db";
 import { getRequestIdentity } from "@/lib/auth-guard";
 import { invokeAiGateway } from "@/lib/cara/ai-gateway";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
+import { logRecordingFailure } from "@/lib/supabase/recording";
 import {
   buildJobAdvertScaffold, buildCandidateSummaryScaffold, buildActionPlanScaffold,
   ADVERT_AI_SYSTEM_PROMPT, SUMMARY_AI_SYSTEM_PROMPT, PLAN_AI_SYSTEM_PROMPT,
@@ -27,15 +28,18 @@ import {
 import { computeValuesMatch, type EmployerValuesProfile, type CandidateValuesProfile } from "@/lib/engines/values-match-engine";
 import { readJsonBody } from "@/lib/http/read-json";
 
-function audit(user_id: string, note: string, child_id?: string) {
+async function audit(user_id: string, note: string, child_id?: string) {
   try {
-    intelligenceDb.caraAuditTrail.create({
+    await intelligenceDal.caraAuditTrail.create({
       home_id: tenantHomeId(), user_id, child_id,
       action_type: "ai_record_rewrite_generated",
       source_table: "manager_assistant",
       human_edit: note,
     });
-  } catch { /* audit must never break the flow */ }
+  } catch (err) {
+    // audit must never break the flow
+    logRecordingFailure("manager assistant audit entry", err);
+  }
 }
 
 export async function GET() {
@@ -107,7 +111,7 @@ export async function POST(req: NextRequest) {
 
   const result = await invokeAiGateway({ purpose: "manager_assistant", feature: "manager_assistant", systemPrompt, userPrompt: scaffold, temperature: 0.4, maxOutputTokens: 900 });
   const llmUsed = result.llmUsed && !!result.output?.trim();
-  audit(user_id, `${auditNote}${llmUsed ? " + Cara polish" : " (deterministic only)"}`, child_id);
+  await audit(user_id, `${auditNote}${llmUsed ? " + Cara polish" : " (deterministic only)"}`, child_id);
 
   return NextResponse.json({
     data: {

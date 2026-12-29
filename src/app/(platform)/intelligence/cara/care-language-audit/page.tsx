@@ -93,7 +93,7 @@ function CategoryBar({ cat, maxHits }: { cat: CategorySummary; maxHits: number }
       </div>
       <div className="flex-1">
         <div className="h-2 w-full rounded-full bg-slate-100">
-          <div className={`h-2 rounded-full ${cfg.dot}`} style={{ width: `${width}%` }} />
+          <div className={`h-2 rounded-full ${cfg.dot}`} style={{ width: `${width ?? 0}%` }} />
         </div>
       </div>
       <span className="w-8 text-right text-xs font-semibold tabular-nums text-slate-700">{cat.totalHits}</span>
@@ -139,7 +139,7 @@ function StaffCard({ profile, maxHits }: { profile: StaffLanguageProfile; maxHit
       </div>
       <div className="mt-2">
         <div className="h-1.5 w-full rounded-full bg-slate-100">
-          <div className="h-1.5 rounded-full bg-amber-400" style={{ width: `${barWidth}%` }} />
+          <div className="h-1.5 rounded-full bg-amber-400" style={{ width: `${barWidth ?? 0}%` }} />
         </div>
       </div>
       {expanded && (

@@ -1,68 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { buildReg40Queue } from "@/lib/care-events/compliance-queues";
+import { decideReg40, decisionReply } from "@/lib/care-events/manager-decisions";
 import { careEventsDb } from "@/lib/db";
-import { dal } from "@/lib/db/dal";
-import { buildReg40Queue, buildReg40NotifiableDraft } from "@/lib/care-events/compliance-queues";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { readChoice, requireText, textOf } from "@/lib/recording/read-input";
 import { todayStr } from "@/lib/utils";
+import type { Reg40Decision } from "@/types/care-events";
 
 export const dynamic = "force-dynamic";
 
+const DECISIONS = ["notify_ofsted", "no_notification_required"] as const satisfies readonly Reg40Decision[];
+
 // GET /api/v1/reg40-triage?status=&child_id=
-// → care events requiring Reg 40 triage, presented as triage tasks + meta
-export async function GET(req: NextRequest) {
+// → care events flagged for Reg 40, presented as triage tasks + meta.
+//   status=active is everything nobody has decided yet.
+export const GET = loading("The Regulation 40 queue", async (req: NextRequest) => {
   const sp = req.nextUrl.searchParams;
-  const today = todayStr();
   const events = await careEventsDb.careEvents.findForReg40();
-  const result = buildReg40Queue(events, events.length, today, {
-    status: sp.get("status"),
-    child_id: sp.get("child_id"),
-  });
-  return NextResponse.json(result);
-}
+  return NextResponse.json(buildReg40Queue(events, todayStr(), { status: sp.get("status"), child_id: sp.get("child_id") }));
+});
 
-// PATCH /api/v1/reg40-triage  → manager records a triage decision.
-// IMPORTANT: a "notify_ofsted" decision creates a *pending* notifiable event
-// (queued in ofsted_status:"pending") for a human to review and submit — it
-// NEVER auto-sends any Ofsted notification. Acting on it stays a human step.
-export async function PATCH(req: NextRequest) {
-  let body: {
-    task_id?: string;
-    action?: "complete" | "notify_ofsted" | "no_notification_required";
-    completed_by?: string;
-    evidence_note?: string;
-  };
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-  if (!body.task_id) return NextResponse.json({ error: "task_id is required" }, { status: 400 });
+// PATCH /api/v1/reg40-triage { task_id, action, evidence_note }
+// → records the manager's decision about telling Ofsted.
+// IMPORTANT: "notify_ofsted" creates a *pending* notifiable event for a human to
+// review and submit — it NEVER sends anything to Ofsted.
+export const PATCH = saving("This decision", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_INCIDENTS);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-  const note = [body.action ? `Reg40 triage: ${body.action}` : null, body.evidence_note]
-    .filter(Boolean)
-    .join(" — ") || null;
+  const decision = readChoice(body.action, DECISIONS, "decision");
+  // An inspector will ask why Ofsted was not told.
+  const note = decision === "no_notification_required"
+    ? requireText(body.evidence_note, "Your reason for not telling Ofsted")
+    : textOf(body.evidence_note) || null;
 
-  const updated = await careEventsDb.careEvents.patch(body.task_id, {
-    requires_reg40_triage: false,
-    manager_id: body.completed_by ?? null,
-    manager_review_at: new Date().toISOString(),
-    manager_review_note: note,
-  });
-  if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const event = await careEventsDb.careEvents.findById(requireText(body.task_id, "The entry"));
+  if (!event) return NextResponse.json({ error: "Care event not found" }, { status: 404 });
 
-  // A "notify_ofsted" triage decision queues a pending notifiable event for a
-  // human to submit. This records intent only — it does not notify Ofsted.
-  let notifiable_event_id: string | null = null;
-  if (body.action === "notify_ofsted") {
-    const draft = buildReg40NotifiableDraft(updated, {
-      reportedBy: body.completed_by ?? "",
-      note: body.evidence_note,
-      today: todayStr(),
-    });
-    notifiable_event_id = (await dal.notifiableEvents.create(draft)).id;
-  }
-
-  return NextResponse.json({ data: updated, notifiable_event_id });
-}
+  return decisionReply(await decideReg40(event, auth.userId, { decision, note }));
+});

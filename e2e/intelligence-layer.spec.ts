@@ -233,7 +233,7 @@ test.describe("Staff Competence Passport", () => {
 
   test("shows manager actions section", async ({ page }) => {
     await expect(page.getByText("Manager Actions")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Approve Competency/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Mandatory Training Complete/i })).toBeVisible();
   });
 });
 

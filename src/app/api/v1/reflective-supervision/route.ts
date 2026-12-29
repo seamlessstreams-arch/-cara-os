@@ -9,7 +9,7 @@
 
 export const dynamic = "force-dynamic";
 
-import { persistReflectiveSupervision } from "@/lib/supabase/incident-persist";
+import { saving } from "@/lib/http/storage-error";
 import type { StaffMember } from "@/types";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermissionAsync } from "@/lib/auth-guard";
@@ -45,7 +45,7 @@ export async function GET() {
   return NextResponse.json({ data: { overview, records: sortedRecords, staff } });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This supervision", async (req: NextRequest) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_SUPERVISION);
   if (auth instanceof NextResponse) return auth;
 
@@ -61,14 +61,15 @@ export async function POST(req: NextRequest) {
 
   const staffList = (((await dal.staff.findAll()) ?? []));
   const sm = staffList.find((s) => s.id === staff_id);
-  const supervisor = staffList.find((s) => s.id === String(body.supervisor_id ?? "")) ?? null;
+  const supervisorId = String(body.supervisor_id || auth.userId);
+  const supervisor = staffList.find((s) => s.id === supervisorId) ?? null;
   const clampScore = (n: unknown) => Math.max(1, Math.min(5, Math.round(Number(n) || 3)));
 
   const record: ReflectiveSupervisionRecord = {
     id: generateId("rsup"),
     staff_id,
     staff_name: sm ? staffName(sm) : staff_id,
-    supervisor_id: String(body.supervisor_id ?? auth.userId),
+    supervisor_id: supervisorId,
     supervisor_name: supervisor ? staffName(supervisor) : null,
     date: date.slice(0, 10),
     type: String(body.type ?? "1:1"),
@@ -89,6 +90,5 @@ export async function POST(req: NextRequest) {
   };
 
   await dal.reflectiveSupervisions.create(record);
-  void persistReflectiveSupervision(record as unknown as Record<string, unknown>);
   return NextResponse.json({ ok: true, data: record }, { status: 201 });
-}
+});

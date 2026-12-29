@@ -35,6 +35,7 @@ import { sbReg44Reports } from "@/lib/supabase/reg44-reports";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { db as memDb } from "./store";
 import { isSupabaseEnabled } from "@/lib/supabase/server";
+import type { CareEventStatus } from "@/types/care-events";
 export { isSupabaseEnabled };
 
 /**
@@ -59,6 +60,10 @@ export const careEventsDb = {
           memDb.careEvents.create(data),
         patch: async (id: string, data: Parameters<typeof memDb.careEvents.patch>[1]) =>
           memDb.careEvents.patch(id, data),
+        transition: async (id: string, from: CareEventStatus[], data: Parameters<typeof memDb.careEvents.patch>[1]) => {
+          const current = memDb.careEvents.findById(id);
+          return current && from.includes(current.status) ? memDb.careEvents.patch(id, data) : null;
+        },
       },
 
   careEventRoutes: isSupabaseEnabled()
@@ -89,6 +94,11 @@ export const careEventsDb = {
     ? sbCareEventAuditLog
     : {
         findAll: async () => memDb.careEventAuditLog.findAll(),
+        findCreated: async (limit: number) =>
+          memDb.careEventAuditLog.findAll()
+            .filter((entry) => entry.action === "care_event_created")
+            .sort((a, b) => b.created_at.localeCompare(a.created_at))
+            .slice(0, limit),
         findByCareEvent: async (careEventId: string) =>
           memDb.careEventAuditLog.findByCareEvent(careEventId),
         append: async (data: Parameters<typeof memDb.careEventAuditLog.append>[0]) =>

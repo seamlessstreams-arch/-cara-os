@@ -10,6 +10,7 @@
 
 import React, { useState } from "react";
 import { PageShell } from "@/components/ui/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
@@ -150,7 +151,7 @@ export default function TrainingCurriculumPage() {
             <p className="text-[10px] text-[var(--cs-text-muted)] uppercase tracking-wide mt-1">Staff</p>
           </div>
           <div className="rounded-xl border border-[var(--cs-border)] bg-white p-4">
-            <p className="text-2xl font-bold text-[var(--cs-navy)]">{avgProgress}%</p>
+            <p className="text-2xl font-bold text-[var(--cs-navy)]">{formatRate(avgProgress)}</p>
             <p className="text-[10px] text-[var(--cs-text-muted)] uppercase tracking-wide mt-1">Avg Progress</p>
           </div>
           <div className={cn("rounded-xl border p-4", totalCritical > 0 ? "border-red-200 bg-red-50" : "border-emerald-200 bg-emerald-50")}>

@@ -88,7 +88,7 @@ export default function BedroomPersonalisationPage() {
 
   const total = data.length;
   const allChildAuthored = data.every((b) => b.child_authored);
-  const avgSatisfaction = (data.reduce((sum, b) => sum + b.child_satisfaction_rating, 0) / Math.max(1, data.length)).toFixed(1);
+  const avgSatisfaction = data.length === 0 ? "—" : (data.reduce((sum, b) => sum + b.child_satisfaction_rating, 0) / data.length).toFixed(1) + "/5";
   const totalBudget = data.reduce((sum, b) => sum + b.total_budget_spent + b.budget_remaining, 0);
 
   return (
@@ -110,11 +110,11 @@ export default function BedroomPersonalisationPage() {
           <p className="text-xs text-muted-foreground">Personalised Rooms</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildAuthored ? "100%" : `${data.filter((b) => b.child_authored).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allChildAuthored ? "100%" : `${data.filter((b) => b.child_authored).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Co-Designed</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-blue-600">{avgSatisfaction}/5</p>
+          <p className="text-2xl font-bold text-blue-600">{avgSatisfaction}</p>
           <p className="text-xs text-muted-foreground">Avg Satisfaction</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

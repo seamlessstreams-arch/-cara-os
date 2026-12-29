@@ -19,7 +19,9 @@ import { PageShell }    from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
 import { cn, todayStr }           from "@/lib/utils";
-import { getStaffName, STAFF } from "@/lib/seed-data";
+import { getStaffName, STAFF, staffNameOrText } from "@/lib/seed-data";
+import { PERMISSIONS } from "@/lib/permissions";
+import { usePermissions } from "@/hooks/use-permissions";
 import { toast } from "sonner";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -43,9 +45,10 @@ import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
-function useWhistleblowingRecords() {
+function useWhistleblowingRecords(enabled: boolean) {
   return useQuery<WhistleblowingRecord[]>({
     queryKey: ["whistleblowing-records"],
+    enabled,
     queryFn: async () => {
       const res = await fetch("/api/v1/whistleblowing-records");
       if (!res.ok) throw new Error("Failed to fetch whistleblowing records");
@@ -90,7 +93,10 @@ const SEV_META: Record<WhistleblowingSeverity, { colour: string }> = {
 /* ── component ─────────────────────────────────────────────────────────── */
 
 export default function WhistleblowingPage() {
-  const { data: records = [], isLoading } = useWhistleblowingRecords();
+  // Anyone may raise a concern. Only the people who deal with them may read the list.
+  const { can } = usePermissions();
+  const mayRead = can(PERMISSIONS.VIEW_WHISTLEBLOWING);
+  const { data: records = [], isLoading } = useWhistleblowingRecords(mayRead);
   const createRecord = useCreateWhistleblowingRecord();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -107,7 +113,8 @@ export default function WhistleblowingPage() {
     summary: "",
     detail: "",
     evidence: "",
-    assigned_to: currentUserId(),
+    // Never the person typing: an anonymous concern "assigned to" them would say who raised it.
+    assigned_to: "",
   });
   const setWF = (k: keyof typeof wbForm, v: string | boolean) => setWbForm((p) => ({ ...p, [k]: v }));
 
@@ -117,7 +124,8 @@ export default function WhistleblowingPage() {
       toast.error("Category, severity, subject and summary are required.");
       return;
     }
-    const ref = `WB-${new Date().getFullYear()}-${String(records.length + 1).padStart(3, "0")}`;
+    // Not the next number in the list: most people raising a concern can't see how many there are.
+    const ref = `WB-${todayStr().slice(0, 4)}-${crypto.randomUUID().slice(0, 5).toUpperCase()}`;
     await createRecord.mutateAsync({
       reference: ref,
       date_raised: todayStr(),
@@ -134,11 +142,11 @@ export default function WhistleblowingPage() {
       external_referral: null,
       outcome: "",
       lessons_learned: "",
-      timeline: [{ date: todayStr(), action: "Concern raised", by: wbForm.anonymous ? "Anonymous" : getStaffName(wbForm.assigned_to) }],
+      timeline: [{ date: todayStr(), action: "Concern raised", by: wbForm.anonymous ? "Anonymous" : getStaffName(currentUserId()) }],
       protection_measures: [],
     });
-    toast.success("Concern submitted.");
-    setWbForm({ anonymous: false, category: "", severity: "", subject_of_concern: "", summary: "", detail: "", evidence: "", assigned_to: currentUserId() });
+    toast.success(`Concern submitted. Your reference is ${ref}.`);
+    setWbForm({ anonymous: false, category: "", severity: "", subject_of_concern: "", summary: "", detail: "", evidence: "", assigned_to: "" });
     setShowDialog(false);
   };
 
@@ -178,7 +186,7 @@ export default function WhistleblowingPage() {
     status: WHISTLEBLOWING_STATUS_LABEL[c.status],
     subject: c.subject_of_concern,
     summary: c.summary,
-    assignedTo: getStaffName(c.assigned_to),
+    assignedTo: c.assigned_to ? getStaffName(c.assigned_to) : "Nobody yet",
     externalReferral: c.external_referral || "None",
     outcome: c.outcome || "Pending",
     lessonsLearned: c.lessons_learned || "Pending",
@@ -216,8 +224,8 @@ export default function WhistleblowingPage() {
       caraContext={{ pageTitle: "Whistleblowing Log", sourceType: "general" }}
       actions={
         <div className="flex items-center gap-2">
-          <ExportButton data={exportData} columns={exportCols} filename="whistleblowing" />
-          <PrintButton title="Whistleblowing Log" />
+          {mayRead && <ExportButton data={exportData} columns={exportCols} filename="whistleblowing" />}
+          {mayRead && <PrintButton title="Whistleblowing Log" />}
           <button onClick={() => setShowDialog(true)} className="inline-flex items-center gap-1 rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-brand/90">
             <Plus className="h-4 w-4" /> Raise Concern
           </button>
@@ -226,6 +234,12 @@ export default function WhistleblowingPage() {
       }
     >
       <div id="print-area" className="space-y-6">
+        {!mayRead && (
+          <p className="rounded-lg border bg-white p-4 text-sm">
+            You can raise a concern here. Concerns are confidential: only the people who deal with them can read them.
+          </p>
+        )}
+        {mayRead && <>
         {/* stats */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {[
@@ -304,7 +318,7 @@ export default function WhistleblowingPage() {
               <div className="border-t p-4 space-y-4">
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                   <div><span className="text-muted-foreground">Raised By:</span> {concern.anonymous ? "Anonymous" : getStaffName(concern.raised_by)}</div>
-                  <div><span className="text-muted-foreground">Assigned To:</span> {getStaffName(concern.assigned_to)}</div>
+                  <div><span className="text-muted-foreground">Assigned To:</span> {concern.assigned_to ? getStaffName(concern.assigned_to) : "Nobody yet"}</div>
                   <div><span className="text-muted-foreground">Subject:</span> {concern.subject_of_concern}</div>
                   {concern.external_referral && <div><span className="text-muted-foreground">External:</span> {concern.external_referral}</div>}
                 </div>
@@ -328,7 +342,7 @@ export default function WhistleblowingPage() {
                     {concern.timeline.map((t, i) => (
                       <div key={i} className="relative">
                         <div className="absolute -left-[21px] top-1 h-3 w-3 rounded-full border-2 border-brand bg-white" />
-                        <p className="text-xs text-muted-foreground">{t.date} · {getStaffName(t.by)}</p>
+                        <p className="text-xs text-muted-foreground">{t.date} · {staffNameOrText(t.by)}</p>
                         <p className="text-sm">{t.action}</p>
                       </div>
                     ))}
@@ -358,6 +372,7 @@ export default function WhistleblowingPage() {
             )}
           </div>
         ))}
+        </>}
 
         <div className="rounded-lg border-l-4 border-blue-400 bg-blue-50 p-4 text-sm text-blue-900">
           <strong>Public Interest Disclosure Act 1998 / Reg 34</strong> — Staff must be able to raise concerns without fear of reprisal. The registered person must have procedures for receiving and acting on representations and complaints, including from staff. Whistleblowers are protected by law from detrimental treatment.
@@ -372,6 +387,7 @@ export default function WhistleblowingPage() {
               <input type="checkbox" id="anonymous" className="rounded border" checked={wbForm.anonymous} onChange={(e) => setWF("anonymous", e.target.checked)} />
               <label htmlFor="anonymous" className="text-sm">Raise anonymously</label>
             </div>
+            {wbForm.anonymous && <p className="text-xs text-muted-foreground">Cara won&apos;t store your name. Nobody will be able to come back to you, so give as much detail as you can.</p>}
             <Select value={wbForm.category} onValueChange={(v) => setWF("category", v)}>
               <SelectTrigger className="text-sm"><SelectValue placeholder="Category…" /></SelectTrigger>
               <SelectContent>{(Object.keys(WHISTLEBLOWING_CATEGORY_LABEL) as WhistleblowingCategory[]).map((k) => <SelectItem key={k} value={k}>{WHISTLEBLOWING_CATEGORY_LABEL[k]}</SelectItem>)}</SelectContent>
@@ -383,7 +399,7 @@ export default function WhistleblowingPage() {
             <div>
               <label htmlFor="0997-assigned-to" className="text-xs font-medium text-slate-600 mb-1 block">Assigned To</label>
               <Select value={wbForm.assigned_to} onValueChange={(v) => setWF("assigned_to", v)}>
-                <SelectTrigger id="0997-assigned-to" className="text-sm"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="0997-assigned-to" className="text-sm"><SelectValue placeholder="Nobody yet" /></SelectTrigger>
                 <SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => (<SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>))}</SelectContent>
               </Select>
             </div>

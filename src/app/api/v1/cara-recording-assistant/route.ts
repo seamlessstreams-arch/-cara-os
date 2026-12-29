@@ -15,40 +15,44 @@
 
 export const dynamic = "force-dynamic";
 
-import { persistRecordingReview } from "@/lib/supabase/incident-persist";
 import { tenantHomeId } from "@/lib/supabase/tenant";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { dal } from "@/lib/db";
 import { generateId } from "@/lib/utils";
 import { invokeAiGateway } from "@/lib/cara/ai-gateway";
 import { analyseRecordingQuality, RECORD_TYPES, RECORDING_DISCLAIMER } from "@/lib/cara-incident/recording-assistant-engine";
 import { CARA_INCIDENT_SYSTEM_PROMPT, type CaraRecordingReview } from "@/lib/cara-incident/cara-incident-engine";
-import { currentUserId, logIncidentAudit, childName, staffNameOf } from "@/lib/cara-incident/incident-service";
+import { logIncidentAudit, peopleNames } from "@/lib/cara-incident/incident-service";
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 
 const SENSITIVE_TYPES = new Set(["incident_report", "physical_intervention", "missing_from_home", "safeguarding_update", "risk_assessment_update"]);
 
 export async function GET() {
-  const [caraRecordingReviewsList, youngPeopleList] = await Promise.all([
+  const [caraRecordingReviewsList, youngPeopleList, names] = await Promise.all([
     dal.caraRecordingReviews.findAll(),
     dal.youngPeople.findAll(),
+    peopleNames(),
   ]);
   const recent = ((caraRecordingReviewsList ?? []) as CaraRecordingReview[])
     .slice()
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
     .slice(0, 10)
-    .map((r) => ({ ...r, child_name: childName(r.child_id), staff_name: staffNameOf(r.user_id) }));
+    .map((r) => ({ ...r, child_name: names.child(r.child_id), staff_name: names.staff(r.user_id) }));
   const children = (((youngPeopleList ?? [])))
     .filter((c) => c.status === "current")
     .map((c) => ({ id: c.id, name: c.preferred_name || [c.first_name, c.last_name].filter(Boolean).join(" ") }));
   return NextResponse.json({ data: { record_types: RECORD_TYPES, children, recent, disclaimer: RECORDING_DISCLAIMER } });
 }
 
-export async function POST(req: Request) {
+export const POST = saving("This record", async (req: NextRequest) => {
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = (__parsed.data);
-  const user_id = currentUserId(req);
+  const user_id = auth.userId;
   const raw_text = String(body.raw_text ?? "").trim();
   const record_type = RECORD_TYPES.some((t) => t.key === body.record_type) ? String(body.record_type) : "other";
   const child_id = String(body.child_id ?? "").trim();
@@ -60,7 +64,7 @@ export async function POST(req: Request) {
   // ── Accept flow ───────────────────────────────────────────────────────────────
   if (body.accept === true) {
     if (body.confirm !== true) return NextResponse.json({ ok: false, error: "Please confirm the record is accurate before accepting." }, { status: 400 });
-    if (!child_id) return NextResponse.json({ ok: false, error: "Select the child this record is about." }, { status: 400 });
+    if (!child_id || !(await dal.youngPeople.findById(child_id))) return NextResponse.json({ ok: false, error: "Select the child this record is about." }, { status: 400 });
     const final_text = String(body.final_text ?? "").trim();
     if (!final_text) return NextResponse.json({ ok: false, error: "The final record text is empty." }, { status: 400 });
 
@@ -85,8 +89,7 @@ export async function POST(req: Request) {
       updated_at: now,
     };
     await dal.caraRecordingReviews.create(review);
-    void persistRecordingReview(review as unknown as Record<string, unknown>);
-    logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id, source_id: review.id, note: `recording-assistant type=${record_type}`, approval_status: manager_review_required ? "pending_manager_review" : "recorded" });
+    await logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id, source_id: review.id, note: `recording-assistant type=${record_type}`, approval_status: manager_review_required ? "pending_manager_review" : "recorded" });
     return NextResponse.json({ ok: true, data: { review_id: review.id, manager_review_required } }, { status: 201 });
   }
 
@@ -98,7 +101,7 @@ export async function POST(req: Request) {
     maxOutputTokens: 700,
   });
   const llmUsed = result.llmUsed && !!result.output?.trim();
-  if (llmUsed) logIncidentAudit({ action_type: "ai_record_rewrite_generated", user_id, child_id: child_id || undefined, note: `recording-assistant type=${record_type}` });
+  if (llmUsed) await logIncidentAudit({ action_type: "ai_record_rewrite_generated", user_id, child_id: child_id || undefined, note: `recording-assistant type=${record_type}` });
 
   return NextResponse.json({
     data: {
@@ -110,4 +113,4 @@ export async function POST(req: Request) {
       disclaimer: RECORDING_DISCLAIMER,
     },
   });
-}
+});

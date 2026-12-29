@@ -132,7 +132,7 @@ export default function ChildFeedbackOnStaffPage() {
           <p className="text-xs text-muted-foreground">Constructive</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-blue-600">{allInformed ? "100%" : `${items.filter((r) => r.staff_member_informed).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-blue-600">{items.length === 0 ? "—" : allInformed ? "100%" : `${items.filter((r) => r.staff_member_informed).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Staff Informed</p>
         </div>
       </div>

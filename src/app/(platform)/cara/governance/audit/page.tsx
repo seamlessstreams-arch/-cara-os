@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { CaraAuditViewer } from "@/components/cara/CaraAuditViewer";
+import { formatRate, rate } from "@/lib/metrics/rate";
 import { demoSeed } from "@/lib/demo/demo-seed";
 
 // Demo data — in production this fetches from /api/cara/audit
@@ -114,7 +115,7 @@ export default function CaraAuditPage() {
         <div className="rounded-lg border border-border bg-card p-3">
           <p className="text-xs text-muted-foreground">Success Rate</p>
           <p className="text-xl font-bold">
-            {Math.round((entries.filter(e => e.success).length / entries.length) * 100)}%
+            {formatRate(rate(entries.filter(e => e.success).length, entries.length))}
           </p>
         </div>
         <div className="rounded-lg border border-border bg-card p-3">

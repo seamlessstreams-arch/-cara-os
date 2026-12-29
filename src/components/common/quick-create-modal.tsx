@@ -72,7 +72,6 @@ function useYoungPeople(status = "current") {
 import { api } from "@/hooks/use-api";
 import { careToast } from "@/lib/toast";
 import { useAuthContext } from "@/contexts/auth-context";
-import { currentUserId } from "@/lib/auth/current-user";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import {
@@ -92,7 +91,7 @@ function useCreateTask() {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: () => careToast.actionFailed("Create task"),
+    onError: (err) => careToast.actionFailed("Create task", err),
   });
 }
 
@@ -190,10 +189,6 @@ const FORM_KEYS = {
   detail: (id: string) => ["forms", "detail", id] as const,
 };
 
-function authHeaders() {
-  return { "Content-Type": "application/json", "X-User-Id": currentUserId() };
-}
-
 interface QuickCreateModalProps {
   open: boolean;
   onClose: () => void;
@@ -215,14 +210,7 @@ export function QuickCreateModal({
   const createTask = useCreateTask();
   const createForm = useMutation<CareForm, Error, Partial<CareForm>>({
     mutationFn: async (data) => {
-      const res = await fetch("/api/v1/forms", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create form");
-      const json: FormResponse = await res.json();
-      return json.data;
+      return (await api.post<FormResponse>("/forms", data)).data;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: FORM_KEYS.all }),
   });
@@ -305,9 +293,6 @@ export function QuickCreateModal({
         linked_child_id: careForm.linked_child_id || undefined,
         linked_staff_id: careForm.linked_staff_id || undefined,
         linked_incident_id: careForm.linked_incident_id || undefined,
-        home_id: (currentUser?.home_id ?? ""),
-        created_by: currentUser?.id ?? "",
-        status: "draft",
       },
       {
         onSuccess: () => {

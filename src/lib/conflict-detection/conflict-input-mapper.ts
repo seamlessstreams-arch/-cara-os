@@ -18,6 +18,7 @@ import type {
   SubjectRef,
   ConflictSeverity,
 } from "./conflict-detection-engine";
+import { missingRiskLabel } from "@/lib/missing/risk-level";
 
 function toIso(date: unknown, time?: unknown): string {
   const d = (date == null ? "" : date.toString()).slice(0, 10) || "1970-01-01";
@@ -59,7 +60,7 @@ export function mapStoreToConflictInput(store: ConflictStoreShape): ConflictMapp
       subject_id: m.child_id,
       start: toIso(m.date_missing, m.time_missing),
       end: m.date_returned ? toIso(m.date_returned, m.time_returned) : null,
-      label: `${m.risk_level ?? "high"}-risk missing episode${m.reference ? ` ${m.reference}` : ""}`,
+      label: `Missing episode${m.reference ? ` ${m.reference}` : ""} (${missingRiskLabel(m.risk_level).toLowerCase()})`,
       source_event_id: `evt_mis_${m.id}`,
       risk_level: risk,
     });

@@ -65,9 +65,7 @@ export function AddOversightDialog({
         </div>
 
         {error && (
-          <p className="text-sm text-red-600">
-            Your oversight was <strong>not</strong> saved — {error}. The note is still here; try again.
-          </p>
+          <p className="text-sm text-red-600">{error} What you typed is still here.</p>
         )}
 
         <DialogFooter>

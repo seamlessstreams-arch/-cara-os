@@ -94,14 +94,20 @@ describe("analyseMessageLanguage", () => {
 });
 
 describe("ACTION_EVENT_MAP", () => {
-  it("maps a task to no spine event (eventType null) and links as a task", () => {
-    expect(ACTION_EVENT_MAP.task.eventType).toBeNull();
+  it("a task is a task, not a record", () => {
+    expect(ACTION_EVENT_MAP.task.recordType).toBeNull();
     expect(ACTION_EVENT_MAP.task.linkedRecordType).toBe("task");
   });
 
-  it("maps a safeguarding concern to the safeguarding event type", () => {
-    expect(ACTION_EVENT_MAP.safeguarding_concern.eventType).toBe("safeguarding");
-    expect(ACTION_EVENT_MAP.safeguarding_concern.riskLevel).toBe("high");
+  it("a safeguarding concern becomes a real safeguarding record", () => {
+    expect(ACTION_EVENT_MAP.safeguarding_concern.recordType).toBe("safeguarding_concern");
+    expect(ACTION_EVENT_MAP.safeguarding_concern.linkedRecordType).toBe("incident");
+  });
+
+  it("only what became a record says it did; the rest say they are tasks", () => {
+    for (const [action, m] of Object.entries(ACTION_EVENT_MAP)) {
+      if (!m.recordType) expect(m.linkedRecordType, action).toBe("task");
+    }
   });
 
   it("covers every conversion action exactly once", () => {
@@ -117,17 +123,9 @@ describe("ACTION_EVENT_MAP", () => {
     expect(ACTION_EVENT_MAP.management_oversight.requiresChild).toBe(false);
   });
 
-  it("every CHILD_EVENT-typed action requires a child (matches the spine's validateDraft)", () => {
-    // Mirror of CHILD_EVENTS in event-capture-engine.ts — these reject a draft
-    // with no childId, so converting to them MUST require a child up-front.
-    const CHILD_EVENTS = new Set([
-      "daily_log", "incident", "safeguarding", "medication", "missing",
-      "physical_intervention", "keywork", "education", "health", "family_contact", "complaint",
-    ]);
+  it("everything saved as a record about a child asks which child first", () => {
     for (const [action, m] of Object.entries(ACTION_EVENT_MAP)) {
-      if (m.eventType && CHILD_EVENTS.has(m.eventType)) {
-        expect(m.requiresChild, `${action} → ${m.eventType} must requireChild`).toBe(true);
-      }
+      if (m.recordType) expect(m.requiresChild, `${action} must requireChild`).toBe(true);
     }
   });
 });

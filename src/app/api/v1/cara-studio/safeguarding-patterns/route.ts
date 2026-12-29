@@ -7,7 +7,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import {
   runSafeguardingScan,
   listSafeguardingPatterns,
@@ -17,8 +17,6 @@ import {
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import type { CaraSafeguardingPattern } from "@/types/cara-studio";
 import { readJsonBody } from "@/lib/http/read-json";
-
-const DEFAULT_HOME_ID = tenantHomeId();
 
 const SEVERITY_RANK: Record<string, number> = {
   critical: 0,
@@ -44,7 +42,7 @@ function storageUnavailable(where: string, err: unknown): NextResponse {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+    const homeId = homeFor(searchParams.get("home_id"));
     const status = searchParams.get("status");
     const severity = searchParams.get("severity");
     const childId = searchParams.get("child_id");
@@ -86,7 +84,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const homeId =
-      typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+      homeFor(body.home_id);
     const lookbackDays =
       typeof body.lookback_days === "number" ? body.lookback_days : undefined;
     const asOf = typeof body.as_of === "string" ? body.as_of : undefined;

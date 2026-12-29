@@ -87,7 +87,7 @@ function columnOrigins(files) {
     const lower = sql.toLowerCase();
 
     // create table <t> ( ... )
-    const createRe = /create\s+table\s+(?:if\s+not\s+exists\s+)?["']?([a-z_][a-z0-9_]*)["']?\s*\(/g;
+    const createRe = /create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?["']?([a-z_][a-z0-9_]*)["']?\s*\(/g;
     let m;
     while ((m = createRe.exec(lower))) {
       for (const col of columnsInCreateBody(lower, m.index + m[0].length - 1)) {
@@ -98,7 +98,7 @@ function columnOrigins(files) {
     // alter table <t> ... add column <c>, add column <c2> ...
     // Statement-scoped so a later `alter table other_table` cannot steal them.
     for (const stmt of lower.split(";")) {
-      const at = stmt.match(/alter\s+table\s+(?:if\s+exists\s+)?["']?([a-z_][a-z0-9_]*)["']?/);
+      const at = stmt.match(/alter\s+table\s+(?:if\s+exists\s+)?(?:public\.)?["']?([a-z_][a-z0-9_]*)["']?/);
       if (!at) continue;
       for (const c of stmt.matchAll(/add\s+column\s+(?:if\s+not\s+exists\s+)?["']?([a-z_][a-z0-9_]*)["']?/g)) {
         put(at[1], c[1], file);
@@ -140,7 +140,7 @@ function collect() {
 
   const createdIn = new Map();
   for (const { file, sql } of files) {
-    for (const m of sql.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?["']?([a-z_][a-z0-9_]*)["']?/gi)) {
+    for (const m of sql.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:public\.)?["']?([a-z_][a-z0-9_]*)["']?/gi)) {
       const t = m[1].toLowerCase();
       if (!createdIn.has(t)) createdIn.set(t, file);
     }

@@ -105,7 +105,7 @@ export function ChildRestrictivePracticeIntelligenceCard({ childId }: { childId:
               {ratingStyle.label}
             </span>
             {d.restrictive_practice_rating !== "no_restraints" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.restrictive_practice_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.restrictive_practice_score)}</span>
             )}
           </CardTitle>
         </div>

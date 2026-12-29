@@ -4,6 +4,7 @@
 // rots in a folder and the panel/inspection view shows how we're doing.
 import { NextResponse } from "next/server";
 import { dal } from "@/lib/db";
+import { listUploadedDocuments } from "@/lib/compliance/uploaded-documents";
 import { analyseComplianceOversight, COMPLIANCE_CATEGORIES, type OversightDoc, type OversightTask } from "@/lib/compliance/compliance-oversight-engine";
 import { DOCUMENT_CATEGORY_LABELS, type UploadedDocument } from "@/types/documents";
 import { todayStr } from "@/lib/utils";
@@ -16,7 +17,7 @@ function dateByLabel(doc: UploadedDocument, label: string): string | null {
 
 export async function GET() {
   const [uploadedDocumentsList, tasksList] = await Promise.all([
-    dal.uploadedDocuments.findAll(),
+    listUploadedDocuments(),
     dal.tasks.findAll(),
   ]);
   const today = todayStr();
@@ -39,9 +40,12 @@ export async function GET() {
     uploaded_at: d.uploaded_at,
   }));
 
+  // The document's own list of tasks counts too: a task can only name a document
+  // that is in the documents table, which one pasted in as text is not.
+  const madeFrom = new Map(complianceDocs.flatMap((d) => d.tasks_created.map((taskId) => [taskId, d.id] as const)));
   const tasks: OversightTask[] = (tasksList ?? [])
-    .filter((t) => t.linked_document_id && docIds.has(t.linked_document_id))
-    .map((t) => ({ id: t.id, linked_document_id: t.linked_document_id, status: t.status, due_date: t.due_date ?? null }));
+    .map((t) => ({ id: t.id, linked_document_id: madeFrom.get(t.id) ?? t.linked_document_id, status: t.status, due_date: t.due_date ?? null }))
+    .filter((t) => t.linked_document_id && docIds.has(t.linked_document_id));
 
   const result = analyseComplianceOversight({ today, documents, tasks });
   return NextResponse.json({ data: result });

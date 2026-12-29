@@ -1,6 +1,7 @@
 import type {
   CandidateProfile,
   CandidateCheck,
+  CheckType,
   CandidateReference,
   GapExplanation,
   ConditionalOffer,
@@ -208,7 +209,7 @@ export const CHECK_TYPE_LABELS: Record<string, string> = {
 };
 
 // Default required checks for a residential care worker role
-export const DEFAULT_REQUIRED_CHECKS = [
+export const DEFAULT_REQUIRED_CHECKS: readonly CheckType[] = [
   "enhanced_dbs",
   "barred_list",
   "right_to_work",
@@ -217,3 +218,12 @@ export const DEFAULT_REQUIRED_CHECKS = [
   "employment_history",
   "medical_fitness",
 ];
+
+/** A check nobody has started yet. */
+export function newCheck(candidate_id: string, check_type: CheckType): Partial<CandidateCheck> {
+  return {
+    candidate_id, check_type, status: "not_started",
+    required: DEFAULT_REQUIRED_CHECKS.includes(check_type),
+    concern_flag: false, override_used: false, metadata: {},
+  };
+}

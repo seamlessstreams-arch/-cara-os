@@ -45,8 +45,14 @@ import {
   TrendingUp,
   ArrowRight,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import type { Reg45Review, Reg45Status } from "@/types/intelligence.layer";
+import { api } from "@/hooks/use-api";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { staffNameOrText } from "@/lib/seed-data";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 
 /* ── inlined intelligence layer hooks ──────────────────────────────────────── */
 
@@ -64,8 +70,7 @@ function useReg45Reviews(params?: { homeId?: string; status?: string }) {
 function useUpdateReg45Review() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Record<string, unknown>) =>
-      ilFetch("/reg45", { method: "PATCH", body: JSON.stringify(data) }),
+    mutationFn: (data: Record<string, unknown>) => api.patch("/api/intelligence/reg45", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["il", "reg45"] });
     },
@@ -83,11 +88,6 @@ function useReg45Evidence(params?: { homeId?: string }) {
 }
 
 /* ── helpers ───────────────────────────────────────────────────────────────── */
-
-const fmt = (iso: string) => {
-  const dt = new Date(iso + "T00:00:00");
-  return dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-};
 
 const periodLabel = (start: string, end: string) => {
   const s = new Date(start + "T00:00:00");
@@ -120,6 +120,17 @@ const SECTION_STATUS_CLR: Record<SectionStatus, string> = {
   in_progress: "bg-amber-100 text-amber-700",
   complete: "bg-green-100 text-green-700",
 };
+
+const SECTION_STATUS_LABEL: Record<SectionStatus, string> = {
+  not_started: "Not Started",
+  in_progress: "In Progress",
+  complete: "Complete",
+};
+
+function sectionStatus(text: string | null | undefined): SectionStatus {
+  if (!text?.trim()) return "not_started";
+  return text.length < 100 ? "in_progress" : "complete";
+}
 
 const SECTION_STATUS_ICON: Record<SectionStatus, typeof Circle> = {
   not_started: Circle,
@@ -154,6 +165,121 @@ const STAKEHOLDER_SECTIONS: ReviewSection[] = [
   { key: "staffViews", label: "Staff Views", icon: Users, description: "Views and feedback from the staff team" },
 ];
 
+/* ── one section of the review ─────────────────────────────────────────────── */
+
+/** What the registered person has written for a section, and a box to write in.
+ *  Cara's evidence goes into the box, never straight into the review: nothing is
+ *  kept until a person has read it and pressed Save. */
+function SectionCard({ section, content, emptyText, open, onToggle, canWrite, evidenceText, saving, onSave }: {
+  section: ReviewSection;
+  content?: string;
+  emptyText: string;
+  open: boolean;
+  onToggle: () => void;
+  canWrite: boolean;
+  evidenceText: () => string;
+  saving: boolean;
+  onSave: (text: string, done: () => void) => void;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const status = sectionStatus(content);
+  const StatusIcon = SECTION_STATUS_ICON[status];
+
+  return (
+    <Card className="overflow-hidden">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex w-full items-center justify-between px-4 py-3 text-left hover:bg-[var(--cs-surface)] transition-colors"
+        onClick={onToggle}
+      >
+        <span className="flex items-center gap-3">
+          <section.icon className="h-4 w-4 text-[var(--cs-text-muted)]" />
+          <span>
+            <span className="block text-sm font-medium text-[var(--cs-navy)]">{section.label}</span>
+            <span className="block text-xs text-muted-foreground">{section.description}</span>
+          </span>
+        </span>
+        <span className="flex items-center gap-2">
+          <Badge variant="outline" className={cn("text-[10px]", SECTION_STATUS_CLR[status])}>
+            <StatusIcon className="h-3 w-3 mr-1" />
+            {SECTION_STATUS_LABEL[status]}
+          </Badge>
+          {open ? <ChevronUp className="h-4 w-4 text-[var(--cs-text-muted)]" /> : <ChevronDown className="h-4 w-4 text-[var(--cs-text-muted)]" />}
+        </span>
+      </button>
+
+      {open && (
+        <CardContent className="space-y-3 pt-3 pb-4 border-t border-[var(--cs-border-subtle)]">
+          {typed !== null ? (
+            <>
+              <Textarea aria-label={section.label} rows={12} value={typed} onChange={(e) => setTyped(e.target.value)} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" disabled={saving || !typed.trim()} onClick={() => onSave(typed, () => setTyped(null))}>
+                  {saving ? "Saving…" : "Save section"}
+                </Button>
+                <Button size="sm" variant="outline" disabled={saving} onClick={() => setTyped(null)}>Cancel</Button>
+              </div>
+            </>
+          ) : content ? (
+            <p className="bg-slate-50 rounded-lg p-3 text-xs text-[var(--cs-text-secondary)] leading-relaxed whitespace-pre-wrap">{content}</p>
+          ) : (
+            <p className="py-4 text-center text-xs text-muted-foreground">{emptyText}</p>
+          )}
+          {canWrite && (
+            <div className="flex flex-wrap items-center gap-2">
+              {typed === null && (
+                <Button variant="outline" size="sm" className="text-xs" onClick={() => setTyped(content ?? "")}>
+                  {content ? "Edit" : "Write this section"}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                onClick={() => setTyped([typed ?? content, evidenceText()].filter(Boolean).join("\n\n"))}
+              >
+                <Sparkles className="h-3 w-3" />
+                Request Cara Draft
+              </Button>
+            </div>
+          )}
+        </CardContent>
+      )}
+    </Card>
+  );
+}
+
+/** Starting a review: the six months it covers. */
+function StartReview() {
+  const qc = useQueryClient();
+  const [period, setPeriod] = useState({ periodStart: "", periodEnd: "" });
+  const start = useMutation({
+    mutationFn: () => api.post("/api/intelligence/reg45", period),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["il", "reg45"] }),
+  });
+  return (
+    <Card>
+      <CardContent className="space-y-3 pt-4 pb-4">
+        <p className="text-sm font-medium text-[var(--cs-navy)]">Start a review</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-xs">
+            First day of the period
+            <Input type="date" value={period.periodStart} onChange={(e) => setPeriod((p) => ({ ...p, periodStart: e.target.value }))} />
+          </label>
+          <label className="text-xs">
+            Last day of the period
+            <Input type="date" value={period.periodEnd} onChange={(e) => setPeriod((p) => ({ ...p, periodEnd: e.target.value }))} />
+          </label>
+          <Button size="sm" disabled={!period.periodStart || !period.periodEnd || start.isPending} onClick={() => start.mutate()}>
+            {start.isPending ? "Starting…" : "Start review"}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 /* ── demo data (now served by /api/intelligence/reg45 fallback store) ──────── */
 
 
@@ -169,13 +295,20 @@ interface EvidenceItem {
 /* ── page ──────────────────────────────────────────────────────────────────── */
 
 export default function Reg45Page() {
-    const [selectedReviewId, setSelectedReviewId] = useState<string>("r1");
-  
+  const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
+  const { can } = usePermissions();
+  const canManage = can(PERMISSIONS.MANAGE_INSPECTION);
+  const canApprove = can(PERMISSIONS.APPROVE_RI_CONTENT);
+
   /* ── API hooks ─────────────────────────────────────────────────────────── */
-  const { data: apiData } = useReg45Reviews();
+  const { data: apiData, isLoading, isError: reviewsFailed, refetch: refetchReviews } = useReg45Reviews();
+  const homeQ = useQuery({
+    queryKey: ["home-profile"],
+    queryFn: () => api.get<{ data: { home: { name: string } | null } }>("/home-profile").then((r) => r.data),
+  });
+  const homeName = homeQ.data?.home?.name ?? "This home";
   const { data: evidenceData, isError, refetch } = useReg45Evidence({ homeId: useHomeId() });
   const updateReview = useUpdateReg45Review();
-  const [draftingSection, setDraftingSection] = useState<string | null>(null);
   const [showLinkMap, setShowLinkMap] = useState(false);
 
   const reviews = useMemo<Reg45Review[]>(
@@ -231,20 +364,12 @@ export default function Reg45Page() {
    * no AI, which matters because this tenant has none. The draft stops at the
    * evidence: the OPINION is the registered person's under Reg 45(4), and one
    * Cara wrote would not be theirs. See src/lib/reg45/section-draft.ts. */
-  function requestDraft(sectionKey: string) {
-    if (!selectedReview) return;
-    setDraftingSection(sectionKey);
-    const draft = buildReg45SectionDraft(sectionKey as Reg45SectionKey, {
-      homeName: "Oak House",
-      periodStart: selectedReview.periodStart,
-      periodEnd: selectedReview.periodEnd,
-      evidence,
-    });
-    updateReview.mutate(
-      { id: selectedReview.id, homeId: selectedReview.homeId, [sectionKey]: draft.text },
-      { onSettled: () => setDraftingSection(null) },
-    );
-  }
+  const evidenceFor = (key: string) => buildReg45SectionDraft(key as Reg45SectionKey, {
+    homeName,
+    periodStart: selectedReview?.periodStart ?? "",
+    periodEnd: selectedReview?.periodEnd ?? "",
+    evidence,
+  });
 
   if (!selectedReview) {
     return (
@@ -253,24 +378,17 @@ export default function Reg45Page() {
         subtitle="Six-Monthly Quality Review  ·  Responsible Individual Oversight"
         caraContext={{ pageTitle: "Regulation 45 Reports", sourceType: "reg45" }}
       >
-        <EmptyState error={isError} onRetry={() => { void refetch(); }} noun="Reg 45 reviews"
+        <EmptyState error={reviewsFailed} onRetry={() => { void refetchReviews(); }} noun="Reg 45 reviews"
           icon={FileText}
-          title="Loading reviews…"
-          description="Fetching Reg 45 reviews from the intelligence layer."
+          title={isLoading ? "Loading reviews…" : "No Reg 45 reviews yet"}
+          description={isLoading ? "Fetching this home's reviews." : "A review of the quality of care is needed at least every six months."}
         />
+        {canManage && !isLoading && !reviewsFailed && <StartReview />}
       </PageShell>
     );
   }
 
   const isDraft = selectedReview.status === "draft" || selectedReview.status === "in_progress";
-
-  /* calculate section statuses */
-  function getSectionStatus(key: keyof Reg45Review): SectionStatus {
-    const val = selectedReview[key];
-    if (!val || (typeof val === "string" && val.trim() === "")) return "not_started";
-    if (typeof val === "string" && val.length < 100) return "in_progress";
-    return "complete";
-  }
 
   function getOverallProgress(): { complete: number; inProgress: number; notStarted: number; total: number } {
     const allSections = [...REVIEW_SECTIONS, ...STAKEHOLDER_SECTIONS];
@@ -278,7 +396,7 @@ export default function Reg45Page() {
     let inProgress = 0;
     let notStarted = 0;
     for (const s of allSections) {
-      const status = getSectionStatus(s.key);
+      const status = sectionStatus(selectedReview[s.key]);
       if (status === "complete") complete++;
       else if (status === "in_progress") inProgress++;
       else notStarted++;
@@ -304,36 +422,36 @@ export default function Reg45Page() {
       caraContext={{ pageTitle: "Regulation 45 Reports", sourceType: "reg45" }}
       actions={
         <div className="flex items-center gap-2">
-          {isDraft && selectedReview.status === "draft" && (
+          {isDraft && canManage && (
             <Button
               size="sm"
               variant="outline"
               className="gap-1.5"
               disabled={updateReview.isPending}
-              onClick={() => updateReview.mutate({ id: selectedReview.id, homeId: "oak-house", status: "submitted" })}
+              onClick={() => updateReview.mutate({ id: selectedReview.id, status: "submitted" })}
             >
               <Send className="h-3.5 w-3.5" />
               {updateReview.isPending ? "Submitting..." : "Submit for Approval"}
             </Button>
           )}
-          {selectedReview.status === "submitted" && (
+          {selectedReview.status === "submitted" && canApprove && (
             <Button
               size="sm"
               className="gap-1.5 bg-green-600 hover:bg-green-700"
               disabled={updateReview.isPending}
-              onClick={() => updateReview.mutate({ id: selectedReview.id, homeId: "oak-house", status: "approved", approvedBy: "RI" })}
+              onClick={() => updateReview.mutate({ id: selectedReview.id, status: "approved" })}
             >
               <ThumbsUp className="h-3.5 w-3.5" />
-              {updateReview.isPending ? "Approving..." : "Approve (RI)"}
+              {updateReview.isPending ? "Approving..." : "Approve"}
             </Button>
           )}
-          {selectedReview.status === "approved" && (
+          {selectedReview.status === "approved" && canApprove && (
             <Button
               size="sm"
               variant="outline"
               className="gap-1.5"
               disabled={updateReview.isPending}
-              onClick={() => updateReview.mutate({ id: selectedReview.id, homeId: "oak-house", status: "published" })}
+              onClick={() => updateReview.mutate({ id: selectedReview.id, status: "published" })}
             >
               <Globe className="h-3.5 w-3.5" />
               {updateReview.isPending ? "Publishing..." : "Publish"}
@@ -345,7 +463,7 @@ export default function Reg45Page() {
     >
       {/* ── period selector ────────────────────────────────────────────── */}
       <div className="flex items-center gap-4 mb-6">
-        <Select value={selectedReviewId} onValueChange={setSelectedReviewId}>
+        <Select value={selectedReview.id} onValueChange={setSelectedReviewId}>
           <SelectTrigger className="w-80">
             <SelectValue placeholder="Select review period" />
           </SelectTrigger>
@@ -362,7 +480,8 @@ export default function Reg45Page() {
         </Badge>
         {selectedReview.approvedBy && (
           <p className="text-xs text-muted-foreground">
-            Approved by {selectedReview.approvedBy} on {fmt(selectedReview.approvedAt!)}
+            Approved by {staffNameOrText(selectedReview.approvedBy)}
+            {selectedReview.approvedAt && ` on ${formatDate(selectedReview.approvedAt)}`}
           </p>
         )}
       </div>
@@ -422,83 +541,20 @@ export default function Reg45Page() {
                 Review Sections
               </h3>
               <div className="space-y-3">
-                {REVIEW_SECTIONS.map((section) => {
-                  const status = getSectionStatus(section.key);
-                  const StatusIcon = SECTION_STATUS_ICON[status];
-                  const isExpanded = expandedSections.has(section.key);
-                  const content = selectedReview[section.key] as string | null | undefined;
-
-                  return (
-                    <Card key={section.key} className="overflow-hidden">
-                      <div
-                        className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-[var(--cs-surface)] transition-colors"
-                        onClick={() => toggleSection(section.key)}
-                      >
-                        <div className="flex items-center gap-3">
-                          <section.icon className="h-4 w-4 text-[var(--cs-text-muted)]" />
-                          <div>
-                            <p className="text-sm font-medium text-[var(--cs-navy)]">{section.label}</p>
-                            <p className="text-xs text-muted-foreground">{section.description}</p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Badge variant="outline" className={cn("text-[10px]", SECTION_STATUS_CLR[status])}>
-                            <StatusIcon className="h-3 w-3 mr-1" />
-                            {status === "not_started" ? "Not Started" : status === "in_progress" ? "In Progress" : "Complete"}
-                          </Badge>
-                          {isExpanded ? (
-                            <ChevronUp className="h-4 w-4 text-[var(--cs-text-muted)]" />
-                          ) : (
-                            <ChevronDown className="h-4 w-4 text-[var(--cs-text-muted)]" />
-                          )}
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <CardContent className="pt-0 pb-4 border-t border-[var(--cs-border-subtle)]">
-                          {content ? (
-                            <div className="mt-3">
-                              <div className="bg-slate-50 rounded-lg p-3 text-xs text-[var(--cs-text-secondary)] leading-relaxed whitespace-pre-wrap">
-                                {content}
-                              </div>
-                              <div className="flex items-center gap-2 mt-3">
-                                {isDraft && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="text-xs gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                                    disabled={draftingSection === section.key}
-                                    onClick={() => requestDraft(section.key)}
-                                  >
-                                    <Sparkles className="h-3 w-3" />
-                                    {draftingSection === section.key ? "Assembling…" : "Request Cara Draft"}
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="mt-3 flex flex-col items-center py-6">
-                              <Circle className="h-8 w-8 text-slate-200 mb-2" />
-                              <p className="text-xs text-muted-foreground mb-3">This section has not been started yet.</p>
-                              {isDraft && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="text-xs gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                                  disabled={draftingSection === section.key}
-                                  onClick={() => requestDraft(section.key)}
-                                >
-                                  <Sparkles className="h-3 w-3" />
-                                  {draftingSection === section.key ? "Assembling…" : "Request Cara Draft"}
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                        </CardContent>
-                      )}
-                    </Card>
-                  );
-                })}
+                {REVIEW_SECTIONS.map((section) => (
+                  <SectionCard
+                    key={`${selectedReview.id}-${section.key}`}
+                    section={section}
+                    content={selectedReview[section.key]}
+                    emptyText="This section has not been started yet."
+                    open={expandedSections.has(section.key)}
+                    onToggle={() => toggleSection(section.key)}
+                    canWrite={isDraft && canManage}
+                    evidenceText={() => evidenceFor(section.key).text}
+                    saving={updateReview.isPending}
+                    onSave={(text, done) => updateReview.mutate({ id: selectedReview.id, [section.key]: text }, { onSuccess: done })}
+                  />
+                ))}
               </div>
             </div>
 
@@ -509,85 +565,24 @@ export default function Reg45Page() {
                 Stakeholder Views
               </h3>
               <div className="space-y-3">
-                {STAKEHOLDER_SECTIONS.map((section) => {
-                  const status = getSectionStatus(section.key);
-                  const StatusIcon = SECTION_STATUS_ICON[status];
-                  const isExpanded = expandedSections.has(section.key);
-                  const content = selectedReview[section.key] as string | null | undefined;
-
-                  return (
-                    <Card key={section.key} className="overflow-hidden">
-                      <div
-                        className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-[var(--cs-surface)] transition-colors"
-                        onClick={() => toggleSection(section.key)}
-                      >
-                        <div className="flex items-center gap-3">
-                          <section.icon className="h-4 w-4 text-[var(--cs-text-muted)]" />
-                          <div>
-                            <p className="text-sm font-medium text-[var(--cs-navy)]">{section.label}</p>
-                            <p className="text-xs text-muted-foreground">{section.description}</p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Badge variant="outline" className={cn("text-[10px]", SECTION_STATUS_CLR[status])}>
-                            <StatusIcon className="h-3 w-3 mr-1" />
-                            {status === "not_started" ? "Not Started" : status === "in_progress" ? "In Progress" : "Complete"}
-                          </Badge>
-                          {isExpanded ? (
-                            <ChevronUp className="h-4 w-4 text-[var(--cs-text-muted)]" />
-                          ) : (
-                            <ChevronDown className="h-4 w-4 text-[var(--cs-text-muted)]" />
-                          )}
-                        </div>
-                      </div>
-
-                      {isExpanded && (
-                        <CardContent className="pt-0 pb-4 border-t border-[var(--cs-border-subtle)]">
-                          {content ? (
-                            <div className="mt-3">
-                              <div className="bg-slate-50 rounded-lg p-3 text-xs text-[var(--cs-text-secondary)] leading-relaxed whitespace-pre-wrap">
-                                {content}
-                              </div>
-                              <div className="flex items-center gap-2 mt-3">
-                                {isDraft && (
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    className="text-xs gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                                    disabled={draftingSection === section.key}
-                                    onClick={() => requestDraft(section.key)}
-                                  >
-                                    <Sparkles className="h-3 w-3" />
-                                    {draftingSection === section.key ? "Assembling…" : "Request Cara Draft"}
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="mt-3 flex flex-col items-center py-6">
-                              <Circle className="h-8 w-8 text-slate-200 mb-2" />
-                              <p className="text-xs text-muted-foreground mb-3">No stakeholder views captured yet.</p>
-                              {isDraft && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="text-xs gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                                  disabled={draftingSection === section.key}
-                                  onClick={() => requestDraft(section.key)}
-                                >
-                                  <Sparkles className="h-3 w-3" />
-                                  {draftingSection === section.key ? "Assembling…" : "Request Cara Draft"}
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                        </CardContent>
-                      )}
-                    </Card>
-                  );
-                })}
+                {STAKEHOLDER_SECTIONS.map((section) => (
+                  <SectionCard
+                    key={`${selectedReview.id}-${section.key}`}
+                    section={section}
+                    content={selectedReview[section.key]}
+                    emptyText="No stakeholder views captured yet."
+                    open={expandedSections.has(section.key)}
+                    onToggle={() => toggleSection(section.key)}
+                    canWrite={isDraft && canManage}
+                    evidenceText={() => evidenceFor(section.key).text}
+                    saving={updateReview.isPending}
+                    onSave={(text, done) => updateReview.mutate({ id: selectedReview.id, [section.key]: text }, { onSuccess: done })}
+                  />
+                ))}
               </div>
             </div>
+
+            {canManage && !isDraft && <StartReview />}
 
             {/* status workflow info */}
             <Card>
@@ -619,8 +614,8 @@ export default function Reg45Page() {
                   <p><span className="font-medium">Draft:</span> Manager is building the review, adding content and evidence links.</p>
                   <p><span className="font-medium">In Progress:</span> Actively being written with Cara assistance and stakeholder input.</p>
                   <p><span className="font-medium">Submitted:</span> Manager has completed the review and submitted for RI approval.</p>
-                  <p><span className="font-medium">Approved:</span> Responsible Individual has reviewed and approved the document.</p>
-                  <p><span className="font-medium">Published:</span> Made available to Ofsted, placing authorities, and stakeholders.</p>
+                  <p><span className="font-medium">Approved:</span> Responsible Individual or Registered Manager has reviewed and approved the document.</p>
+                  <p><span className="font-medium">Published:</span> Final. Cara does not send it to anyone: Ofsted and placing authorities need to be given a copy.</p>
                 </div>
               </CardContent>
             </Card>
@@ -701,12 +696,7 @@ export default function Reg45Page() {
                         <div className="mt-3 space-y-1.5 rounded-lg border border-indigo-200 bg-white p-3">
                           {[...REVIEW_SECTIONS, ...STAKEHOLDER_SECTIONS].map((s) => {
                             const backed = reg45SectionHasEvidence(s.key as Reg45SectionKey, evidence);
-                            const { missing } = buildReg45SectionDraft(s.key as Reg45SectionKey, {
-                              homeName: "Oak House",
-                              periodStart: selectedReview?.periodStart ?? "",
-                              periodEnd: selectedReview?.periodEnd ?? "",
-                              evidence,
-                            });
+                            const { missing } = evidenceFor(s.key);
                             return (
                               <div key={s.key} className="flex items-start justify-between gap-3 text-xs">
                                 <span className="font-medium text-[var(--cs-navy)]">{s.label}</span>
@@ -732,11 +722,11 @@ export default function Reg45Page() {
       </Tabs>
 
       {/* ── previous reviews summary ───────────────────────────────────── */}
-      {selectedReviewId === "r1" && reviews.length > 1 && (
+      {selectedReview.id === reviews[0].id && reviews.length > 1 && (
         <div className="mt-6">
           <h3 className="text-sm font-semibold text-[var(--cs-text-secondary)] mb-3">Previous Reviews</h3>
           <div className="space-y-2">
-            {reviews.filter((r) => r.id !== "r1").map((r) => (
+            {reviews.slice(1).map((r) => (
               <Card
                 key={r.id}
                 className="cursor-pointer hover:bg-[var(--cs-surface)] transition-colors"
@@ -751,8 +741,8 @@ export default function Reg45Page() {
                           {periodLabel(r.periodStart, r.periodEnd)}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {r.approvedBy ? `Approved by ${r.approvedBy}` : "Pending approval"}
-                          {r.approvedAt && ` on ${fmt(r.approvedAt)}`}
+                          {r.approvedBy ? `Approved by ${staffNameOrText(r.approvedBy)}` : "Not approved yet"}
+                          {r.approvedAt && ` on ${formatDate(r.approvedAt)}`}
                         </p>
                       </div>
                     </div>

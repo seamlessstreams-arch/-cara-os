@@ -2,14 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
 import { resolveCommsUser, auditComms } from "@/lib/comms/comms-service";
 import { canViewChannel } from "@/lib/comms/comms-access";
-import { persistCommsReceipt } from "@/lib/supabase/comms";
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 
 export const dynamic = "force-dynamic";
 
 // POST /api/v1/comms/messages/[id]/receipt  { acknowledge?: boolean }
 // Marks a message read; if acknowledge=true also records acknowledgement.
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const POST = saving("This", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
   const user = await resolveCommsUser(req);
   const msg = await dal.commsMessages.findById(id);
@@ -28,6 +28,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const receipt = await dal.commsMessageReceipts.mark(id, msg.channel_id, user.id, { read: true, acknowledge });
   auditComms(acknowledge ? "message_acknowledged" : "message_read", user, id, {});
-  void persistCommsReceipt(receipt);
   return NextResponse.json({ data: receipt });
-}
+});

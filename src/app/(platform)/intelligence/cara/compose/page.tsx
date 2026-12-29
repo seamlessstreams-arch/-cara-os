@@ -12,41 +12,20 @@
 //   POST /api/cara/generate        (server-side auth + permission + audit)
 //   /api/cara/transcribe           (voice dictation, audio discarded after)
 //   PATCH /api/cara/generate       (manager decision: approve / reject / edit)
-//
-// The actor user id and role on this page are inputs so a manager can run
-// through the flows during onboarding. In real adoption these come from the
-// auth context.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { useState } from "react";
 import { PageShell } from "@/components/ui/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Sparkles, BookOpen, AlertTriangle, ClipboardCheck } from "lucide-react";
+import { Sparkles, BookOpen, AlertTriangle } from "lucide-react";
 import { CaraCompose } from "@/components/cara/cara-compose";
-import type { CaraRole } from "@/lib/cara/cara-permissions";
-
-const ROLES: { value: CaraRole; label: string }[] = [
-  { value: "registered_manager", label: "Registered Manager" },
-  { value: "responsible_individual", label: "Responsible Individual" },
-  { value: "deputy_manager", label: "Deputy Manager" },
-  { value: "team_leader", label: "Team Leader" },
-  { value: "residential_support_worker", label: "Residential Support Worker" },
-  { value: "hr_admin", label: "HR / Admin" },
-  { value: "auditor", label: "Auditor" },
-];
+import { useAuthContext } from "@/contexts/auth-context";
+import { useHomeId } from "@/lib/auth/use-home-id";
+import { appRoleToCaraRole } from "@/lib/cara/cara-permissions";
 
 export default function CaraComposePage() {
-  const [actorUserId, setActorUserId] = useState("manager_demo_user");
-  const [actorRole, setActorRole] = useState<CaraRole>("registered_manager");
-  const [homeId, setHomeId] = useState("home_oak_house");
+  const { currentUser, currentRole } = useAuthContext();
+  const who = { actorUserId: currentUser?.id ?? "", actorRole: appRoleToCaraRole(currentRole), homeId: useHomeId() };
 
   const [dailyLog, setDailyLog] = useState("");
   const [incidentNotes, setIncidentNotes] = useState("");
@@ -68,43 +47,6 @@ export default function CaraComposePage() {
         </div>
       </div>
 
-      {/* Actor context */}
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <ClipboardCheck className="h-4 w-4 text-[var(--cs-cara-gold)]" /> Acting as
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="cccb-user-id-audit-log" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">User id (audit log)</label>
-              <Input id="cccb-user-id-audit-log" value={actorUserId} onChange={(e) => setActorUserId(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="cccb-role" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Role</label>
-              <Select value={actorRole} onValueChange={(v) => setActorRole(v as CaraRole)}>
-                <SelectTrigger id="cccb-role"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {ROLES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <label htmlFor="cccb-home-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Home id</label>
-              <Input id="cccb-home-id" value={homeId} onChange={(e) => setHomeId(e.target.value)} />
-            </div>
-          </div>
-          <p className="text-xs text-[var(--cs-text-muted)] mt-3">
-            Cara respects roles. Mic button, Ask-Cara picker, and HR-permissioned
-            commands all hide for roles that don&apos;t hold the relevant Cara
-            permission. The server enforces every check independently.
-          </p>
-        </CardContent>
-      </Card>
-
       {/* Daily log */}
       <Card className="mb-6">
         <CardHeader>
@@ -116,9 +58,7 @@ export default function CaraComposePage() {
           <CaraCompose
             value={dailyLog}
             onChange={setDailyLog}
-            actorUserId={actorUserId}
-            actorRole={actorRole}
-            homeId={homeId}
+            {...who}
             sourceModule="daily_log"
             sourceField="narrative"
             defaultCommand="professionalise_record"
@@ -139,9 +79,7 @@ export default function CaraComposePage() {
           <CaraCompose
             value={incidentNotes}
             onChange={setIncidentNotes}
-            actorUserId={actorUserId}
-            actorRole={actorRole}
-            homeId={homeId}
+            {...who}
             sourceModule="incident"
             sourceField="narrative"
             defaultCommand="draft_incident_record"
@@ -171,9 +109,7 @@ export default function CaraComposePage() {
           <CaraCompose
             value={oversight}
             onChange={setOversight}
-            actorUserId={actorUserId}
-            actorRole={actorRole}
-            homeId={homeId}
+            {...who}
             sourceModule="management_oversight"
             sourceField="comment"
             defaultCommand="draft_management_oversight"

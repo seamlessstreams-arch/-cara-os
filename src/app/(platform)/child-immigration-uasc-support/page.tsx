@@ -337,7 +337,7 @@ export default function ChildImmigrationUascSupportPage() {
                               <li key={i} className="text-xs"><span className="text-[var(--cs-text-secondary)]">{h.type}:</span> <strong className="font-mono">{h.reference}</strong></li>
                             ))}
                           </ul>
-                        ) : <p className="text-sm text-[var(--cs-navy)]">No Home Office references — not applicable.</p>}
+                        ) : <p className="text-sm text-[var(--cs-navy)]">None recorded.</p>}
                       </div>
                     </div>
 

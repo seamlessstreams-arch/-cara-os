@@ -8,6 +8,9 @@
 // Guarded by ADD_OVERSIGHT. Deterministic; no model calls.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { staffName } from "@/lib/staffing/staff-name";
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists } from "@/lib/db/saved-lists";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { requirePermissionAsync } from "@/lib/auth-guard";
@@ -76,24 +79,25 @@ export async function POST(req: NextRequest) {
     // 14-point record was computed and discarded — untraceable). Refused unless
     // it cites source records; the decision maker must be a named human.
     let persisted: { eventId: string; decisionId: string } | { refused: string } | null = null;
-    const persistTo = (body as { persistTo?: { eventId?: string; decisionMaker?: string; decisionMakerRole?: string; sourceRecords?: EthicalSourceRef[] } }).persistTo;
-    if (persistTo?.eventId) {
-      const result = recordDecision(persistTo.eventId, {
+    const persistTo = (body as { persistTo?: { eventId?: string; sourceRecords?: EthicalSourceRef[] } }).persistTo;
+    const eventId = persistTo?.eventId;
+    if (eventId) {
+      const decisionMaker = await staffName(auth.userId);
+      const result = await withSavedLists(["ethicalIntelligenceEvents"], () => recordDecision(eventId, {
         decisionSummary: body.decisionSummary!,
-        decisionMaker: persistTo.decisionMaker ?? "",
-        decisionMakerRole: persistTo.decisionMakerRole,
+        decisionMaker,
+        decisionMakerRole: auth.role,
         evidence: (body.informationConsidered ?? []).filter((s) => typeof s === "string" && s.trim().length > 0),
         defensibleDecision: decision,
-        sourceRecords: persistTo.sourceRecords ?? [],
-      });
+        sourceRecords: persistTo?.sourceRecords ?? [],
+      }));
       persisted = result.ok
-        ? { eventId: persistTo.eventId, decisionId: result.value.id }
+        ? { eventId, decisionId: result.value.id }
         : { refused: result.reason };
     }
 
     return NextResponse.json({ data: { decision, persisted } });
   } catch (error) {
-    console.error("[api] server error:", error);
-    return NextResponse.json({ error: "Failed to build defensible decision" }, { status: 500 });
+    return saveFailure("This decision", error);
   }
 }

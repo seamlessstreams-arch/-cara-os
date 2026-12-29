@@ -196,7 +196,7 @@ export default function AdoptionSupportRecordsPage() {
           <Heart className="h-5 w-5 text-pink-600 mt-0.5" />
           <div>
             <p className="font-semibold">A positive permanence outcome</p>
-            <p className="text-xs mt-1">{`Adoption is one of several routes to permanence and, when it is the right plan, can offer a child a lifelong family. ${homeName}&apos;s role is to prepare each child carefully — emotionally, practically and through life story work — so they arrive at their adoptive family with their history understood, their attachments honoured, and their voice heard. We hold transitions with care and continue to support the child where adopters welcome our involvement.`}</p>
+            <p className="text-xs mt-1">{`Adoption is one of several routes to permanence and, when it is the right plan, can offer a child a lifelong family. ${homeName}'s role is to prepare each child carefully — emotionally, practically and through life story work — so they arrive at their adoptive family with their history understood, their attachments honoured, and their voice heard. We hold transitions with care and continue to support the child where adopters welcome our involvement.`}</p>
           </div>
         </div>
 

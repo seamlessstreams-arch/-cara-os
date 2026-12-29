@@ -7,6 +7,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { useState, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/ui/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,7 +21,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { SavedForPerson, savedKey, SignedInAs, useHrActor } from "@/components/hr/hr-work";
+import { StaffSelect } from "@/components/staff/staff-select";
+import { api } from "@/hooks/use-api";
+import { errorMessage } from "@/lib/http/error-message";
+import { staffNameOrText } from "@/lib/seed-data";
+import { cn, formatDate } from "@/lib/utils";
 import {
   Sparkles,
   Loader2,
@@ -54,15 +60,6 @@ const ACTION_TYPES = [
   { value: "no_further_action", label: "No further action" },
   { value: "safeguarding_allegation_response", label: "Safeguarding allegation response" },
   { value: "generic_hr_action", label: "Other HR action" },
-];
-
-const HR_ROLES = [
-  { value: "rm", label: "Registered Manager" },
-  { value: "ri", label: "Responsible Individual" },
-  { value: "deputy", label: "Deputy Manager" },
-  { value: "hr_admin", label: "HR Admin" },
-  { value: "hr_caseworker", label: "HR Caseworker" },
-  { value: "safeguarding", label: "Designated Safeguarding Lead" },
 ];
 
 interface GuardianFlag {
@@ -106,11 +103,38 @@ interface GuardianReview {
   engineVersion: string;
 }
 
+/** The check as it is kept, once it is. */
+interface Kept {
+  status: string;
+  suggested_safer_wording?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  rejected_by?: string | null;
+  rejected_at?: string | null;
+  rejection_reason?: string | null;
+  rewrite_instructions?: string | null;
+}
+
 interface AnalysisResult {
   reviewId?: string;
   review: GuardianReview;
+  draft?: Kept;
   persisted: boolean;
 }
+
+const CHECKS = "/api/hr/process-guardian";
+
+/** Where a check has got to. */
+function progress(kept?: Kept): string {
+  switch (kept?.status) {
+    case "approved": return `Approved by ${staffNameOrText(kept.approved_by ?? "")} on ${formatDate(kept.approved_at)}.`;
+    case "rejected": return `Rejected by ${staffNameOrText(kept.rejected_by ?? "")} on ${formatDate(kept.rejected_at)}: ${kept.rejection_reason}`;
+    case "rewrite_requested": return `A rewrite has been asked for: ${kept.rewrite_instructions}`;
+    default: return "This check is waiting for a decision.";
+  }
+}
+
+const DONE = { approve: "Approved.", edit: "The new wording is saved.", reject: "Rejected.", request_rewrite: "Rewrite requested." };
 
 const JUDGEMENT_COLOUR: Record<GuardianReview["fairnessJudgement"], string> = {
   safe_to_approve: "bg-emerald-100 text-emerald-800 border-emerald-200",
@@ -139,8 +163,8 @@ export default function HrProcessGuardianPage() {
   const [draftBody, setDraftBody] = useState("");
   const [staffId, setStaffId] = useState("");
   const [caseId, setCaseId] = useState("");
-  const [actorUserId, setActorUserId] = useState("manager_demo_user");
-  const [actorRole, setActorRole] = useState<string>("rm");
+  const actor = useHrActor();
+  const queryClient = useQueryClient();
 
   // Optional context flags — manager-supplied
   const [investigationCompleted, setInvestigationCompleted] = useState(false);
@@ -166,8 +190,8 @@ export default function HrProcessGuardianPage() {
   const [decisionMessage, setDecisionMessage] = useState<string | null>(null);
 
   const canSubmit = useMemo(
-    () => draftSubject.trim().length > 0 && draftBody.trim().length > 30,
-    [draftSubject, draftBody],
+    () => staffId.length > 0 && draftSubject.trim().length > 0 && draftBody.trim().length > 30,
+    [staffId, draftSubject, draftBody],
   );
 
   async function handleAnalyse() {
@@ -180,83 +204,77 @@ export default function HrProcessGuardianPage() {
         .split(/\n+/)
         .map((s) => s.trim())
         .filter(Boolean);
-      const res = await fetch("/api/hr/process-guardian", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          draftSubject: draftSubject.trim(),
-          draftActionType,
-          draftBody,
-          staffId: staffId.trim() || undefined,
-          caseId: caseId.trim() || undefined,
-          caseContext: {
-            investigationCompleted,
-            evidenceShared,
-            representationOffered,
-            appealRightsCommunicated,
-            mitigationConsidered,
-            priorWarnings,
-            safeguardingStatus,
-            childImpactStatus,
-          },
-          actorUserId,
-          actorRole,
-        }),
+      const { data, not_updated = [] } = await api.post<{ data: AnalysisResult; not_updated?: string[] }>(CHECKS, {
+        draftSubject: draftSubject.trim(),
+        draftActionType,
+        draftBody,
+        staffId,
+        caseId: caseId.trim() || undefined,
+        caseContext: {
+          investigationCompleted,
+          evidenceShared,
+          representationOffered,
+          appealRightsCommunicated,
+          mitigationConsidered,
+          priorWarnings,
+          safeguardingStatus,
+          childImpactStatus,
+        },
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Engine error");
-      } else {
-        setResult(data.data);
-        setEditedSafer(data.data.review.suggestedSaferWording ?? "");
-      }
+      show(data, not_updated.join(" "));
+      queryClient.invalidateQueries({ queryKey: savedKey(CHECKS, staffId) });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setAnalysing(false);
     }
   }
 
-  async function decide(decision: "approve" | "edit" | "reject" | "request_rewrite") {
-    if (!result?.reviewId) {
-      setDecisionMessage(
-        "Persistence is not active in this environment. Decisions cannot be audit-logged. Configure Supabase to enable.",
-      );
-      return;
+  function show(next: AnalysisResult, message = "") {
+    setResult(next);
+    setEditedSafer(next.review.suggestedSaferWording ?? "");
+    setEditing(false);
+    setRejectionReason("");
+    setRewriteInstructions("");
+    setDecisionMessage(message || null);
+  }
+
+  async function openSaved(id: string) {
+    setError(null);
+    try {
+      show((await api.get<{ data: AnalysisResult }>(`${CHECKS}?id=${encodeURIComponent(id)}`)).data);
+    } catch (e) {
+      setError(errorMessage(e));
     }
+  }
+
+  async function decide(decision: keyof typeof DONE) {
+    if (!result) return;
     setDecisionPending(decision);
     setDecisionMessage(null);
     try {
-      const body: Record<string, unknown> = {
+      const { data, not_updated = [] } = await api.patch<{ data: { draft: Kept }; not_updated?: string[] }>(CHECKS, {
         reviewId: result.reviewId,
         decision,
-        actorUserId,
-        actorRole,
-      };
-      if ((decision === "approve" || decision === "edit") && editing) {
-        body.editedSaferWording = editedSafer;
-      }
-      if (decision === "reject") body.rejectionReason = rejectionReason.trim();
-      if (decision === "request_rewrite") body.rewriteInstructions = rewriteInstructions.trim();
-      const res = await fetch("/api/hr/process-guardian", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        editedSaferWording: reworded ? editedSafer : undefined,
+        rejectionReason,
+        rewriteInstructions,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setDecisionMessage(data.error ?? "Decision failed");
-      } else {
-        setDecisionMessage(`Recorded: ${decision.replace(/_/g, " ")}.`);
-      }
+      const review = { ...result.review, suggestedSaferWording: data.draft.suggested_safer_wording ?? undefined };
+      show({ ...result, review, draft: data.draft }, [DONE[decision], ...not_updated].join(" "));
+      queryClient.invalidateQueries({ queryKey: savedKey(CHECKS, staffId) });
     } catch (e) {
-      setDecisionMessage(e instanceof Error ? e.message : String(e));
+      setDecisionMessage(errorMessage(e));
     } finally {
       setDecisionPending(null);
     }
   }
 
   const review = result?.review;
+  const reworded = editedSafer !== (review?.suggestedSaferWording ?? "");
+  const open = !["approved", "rejected"].includes(result?.draft?.status ?? "");
+  // The demo shows a check but doesn't keep it, so there is nothing to decide on.
+  const busy = decisionPending !== null || !result?.reviewId;
 
   return (
     <PageShell title="Cara — HR Process Guardian">
@@ -286,6 +304,7 @@ export default function HrProcessGuardianPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <SignedInAs needs="guardian.run" />
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <div>
               <label htmlFor="a08d-action-type" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Action type</label>
@@ -299,35 +318,23 @@ export default function HrProcessGuardianPage() {
               </Select>
             </div>
             <div className="lg:col-span-2">
-              <label htmlFor="a08d-subject-line" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Subject line</label>
+              <label htmlFor="a08d-subject-line" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Subject line *</label>
               <Input id="a08d-subject-line" value={draftSubject} onChange={(e) => setDraftSubject(e.target.value)} placeholder="e.g. Invitation to disciplinary meeting" />
             </div>
             <div>
-              <label htmlFor="a08d-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Staff ID</label>
-              <Input id="a08d-staff-id" value={staffId} onChange={(e) => setStaffId(e.target.value)} placeholder="e.g. staff_123" />
+              <label htmlFor="a08d-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Member of staff *</label>
+              <StaffSelect id="a08d-staff-id" value={staffId} onChange={setStaffId} includeFormer />
             </div>
             <div>
-              <label htmlFor="a08d-case-id-optional" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Case ID (optional)</label>
-              <Input id="a08d-case-id-optional" value={caseId} onChange={(e) => setCaseId(e.target.value)} placeholder="e.g. hrc_2026_0007" />
-            </div>
-            <div>
-              <label htmlFor="a08d-acting-as" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Acting as</label>
-              <Select value={actorRole} onValueChange={setActorRole}>
-                <SelectTrigger id="a08d-acting-as"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {HR_ROLES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="sm:col-span-2 lg:col-span-3">
-              <label htmlFor="a08d-actor-user-id-audit-log" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Actor user ID (audit log)</label>
-              <Input id="a08d-actor-user-id-audit-log" value={actorUserId} onChange={(e) => setActorUserId(e.target.value)} />
+              <label htmlFor="a08d-case-id-optional" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Case reference (optional)</label>
+              <Input id="a08d-case-id-optional" value={caseId} onChange={(e) => setCaseId(e.target.value)} />
             </div>
           </div>
+          {actor.can("guardian.read") ? (
+            <SavedForPerson path={CHECKS} staffId={staffId} what="checks" label={(item) => item.draft_subject || "Check"} onOpen={openSaved} />
+          ) : null}
           <div>
-            <label htmlFor="a08d-draft-body" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Draft body</label>
+            <label htmlFor="a08d-draft-body" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Draft wording *</label>
             <Textarea id="a08d-draft-body"
               value={draftBody}
               onChange={(e) => setDraftBody(e.target.value)}
@@ -388,7 +395,7 @@ export default function HrProcessGuardianPage() {
           </div>
 
           <div className="flex items-center justify-end gap-2">
-            <Button onClick={handleAnalyse} disabled={!canSubmit || analysing} className="gap-2">
+            <Button onClick={handleAnalyse} disabled={!canSubmit || analysing || !actor.can("guardian.run")} className="gap-2">
               {analysing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
               {analysing ? "Reviewing..." : "Run Process Guardian"}
             </Button>
@@ -506,9 +513,11 @@ export default function HrProcessGuardianPage() {
                     <span className="flex items-center gap-2">
                       <Sparkles className="h-4 w-4 text-[var(--cs-cara-gold)]" /> Suggested safer wording
                     </span>
-                    <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)} className="gap-1.5">
-                      <Pencil className="h-3.5 w-3.5" /> {editing ? "Stop editing" : "Edit"}
-                    </Button>
+                    {open ? (
+                      <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)} className="gap-1.5">
+                        <Pencil className="h-3.5 w-3.5" /> {editing ? "Stop editing" : "Edit"}
+                      </Button>
+                    ) : null}
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
@@ -577,43 +586,52 @@ export default function HrProcessGuardianPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="text-xs text-[var(--cs-text-muted)]">
-                Acting as <span className="font-medium text-[var(--cs-text-secondary)]">{actorUserId}</span> ({actorRole}).
-                {result?.reviewId ? ` Review ${result.reviewId}` : " Persistence not active in this environment."}
-              </div>
+              <p className="text-sm text-[var(--cs-text-secondary)]">
+                {result?.persisted ? progress(result.draft) : "The demo doesn't keep checks, so there is nothing to decide on here."}
+              </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="a08d-rejection-reason-required-for-reje" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Rejection reason (required for Reject)</label>
-                  <Textarea id="a08d-rejection-reason-required-for-reje" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} className="min-h-[60px] text-sm" />
-                </div>
-                <div>
-                  <label htmlFor="a08d-rewrite-instructions-required-for-" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Rewrite instructions (required for Request rewrite)</label>
-                  <Textarea id="a08d-rewrite-instructions-required-for-" value={rewriteInstructions} onChange={(e) => setRewriteInstructions(e.target.value)} className="min-h-[60px] text-sm" />
-                </div>
-              </div>
+              {open ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {actor.can("guardian.reject") ? (
+                      <div>
+                        <label htmlFor="a08d-rejection-reason-required-for-reje" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Rejection reason (required for Reject)</label>
+                        <Textarea id="a08d-rejection-reason-required-for-reje" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} className="min-h-[60px] text-sm" />
+                      </div>
+                    ) : null}
+                    <div>
+                      <label htmlFor="a08d-rewrite-instructions-required-for-" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Rewrite instructions (required for Request rewrite)</label>
+                      <Textarea id="a08d-rewrite-instructions-required-for-" value={rewriteInstructions} onChange={(e) => setRewriteInstructions(e.target.value)} className="min-h-[60px] text-sm" />
+                    </div>
+                  </div>
 
-              <div className="flex flex-wrap gap-2">
-                <Button onClick={() => decide("approve")} disabled={decisionPending !== null} className="gap-1.5 bg-emerald-600 hover:bg-emerald-700">
-                  {decisionPending === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                  Approve{editing ? " with edits" : ""}
-                </Button>
-                <Button variant="outline" onClick={() => decide("edit")} disabled={decisionPending !== null || !editing} className="gap-1.5">
-                  {decisionPending === "edit" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-                  Save edit (still draft)
-                </Button>
-                <Button variant="outline" onClick={() => decide("request_rewrite")} disabled={decisionPending !== null || rewriteInstructions.trim().length === 0} className="gap-1.5">
-                  {decisionPending === "request_rewrite" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
-                  Request rewrite
-                </Button>
-                <Button variant="outline" onClick={() => decide("reject")} disabled={decisionPending !== null || rejectionReason.trim().length === 0} className="gap-1.5 border-red-200 text-red-700 hover:bg-red-50">
-                  {decisionPending === "reject" ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
-                  Reject
-                </Button>
-              </div>
+                  <div className="flex flex-wrap gap-2">
+                    {actor.can("guardian.approve") ? (
+                      <Button onClick={() => decide("approve")} disabled={busy} className="gap-1.5 bg-emerald-600 hover:bg-emerald-700">
+                        {decisionPending === "approve" ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                        Approve{reworded ? " with edits" : ""}
+                      </Button>
+                    ) : null}
+                    <Button variant="outline" onClick={() => decide("edit")} disabled={busy || !reworded || !actor.can("guardian.run")} className="gap-1.5">
+                      {decisionPending === "edit" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                      Save edit (still draft)
+                    </Button>
+                    <Button variant="outline" onClick={() => decide("request_rewrite")} disabled={busy || rewriteInstructions.trim().length === 0 || !actor.can("guardian.run")} className="gap-1.5">
+                      {decisionPending === "request_rewrite" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
+                      Request rewrite
+                    </Button>
+                    {actor.can("guardian.reject") ? (
+                      <Button variant="outline" onClick={() => decide("reject")} disabled={busy || rejectionReason.trim().length === 0} className="gap-1.5 border-red-200 text-red-700 hover:bg-red-50">
+                        {decisionPending === "reject" ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
+                        Reject
+                      </Button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
 
               {decisionMessage ? (
-                <div className="text-sm text-[var(--cs-text-secondary)] bg-slate-50 border border-[var(--cs-border)] rounded-md px-3 py-2">{decisionMessage}</div>
+                <div role="status" className="text-sm text-[var(--cs-text-secondary)] bg-slate-50 border border-[var(--cs-border)] rounded-md px-3 py-2">{decisionMessage}</div>
               ) : null}
             </CardContent>
           </Card>
@@ -621,7 +639,7 @@ export default function HrProcessGuardianPage() {
       ) : (
         <Card>
           <CardContent className="p-6 text-sm text-[var(--cs-text-secondary)]">
-            <p className="font-medium text-[var(--cs-navy)] mb-1">Empty state</p>
+            <p className="font-medium text-[var(--cs-navy)] mb-1">No check open</p>
             <p>
               Paste a draft HR letter or decision wording above and run the
               Process Guardian. The Guardian will check fairness, ACAS

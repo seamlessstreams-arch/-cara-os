@@ -5,7 +5,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import {
   loadAnnexASnapshots,
   runAnnexASnapshot,
@@ -18,11 +18,9 @@ import { isSupabaseEnabled } from "@/lib/supabase/server";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   // Live: snapshots persist in cara_studio_annex_a_snapshots (the store is
   // emptied on a live tenant). A read failure is surfaced, never shown as empty.
   if (isSupabaseEnabled()) {
@@ -46,7 +44,7 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const homeId = typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+  const homeId = homeFor(body.home_id);
   const periodStart = typeof body.period_start === "string" ? body.period_start : undefined;
   const periodEnd = typeof body.period_end === "string" ? body.period_end : undefined;
 

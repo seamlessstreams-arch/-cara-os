@@ -122,7 +122,7 @@ export default function HairdressingRecordsPage() {
           <p className="text-xs text-muted-foreground">Sensory Adjustments</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildChose ? "100%" : `${data.filter((a) => a.child_chose).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allChildChose ? "100%" : `${data.filter((a) => a.child_chose).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Child-Chosen Style</p>
         </div>
       </div>
@@ -130,9 +130,9 @@ export default function HairdressingRecordsPage() {
       <div className="rounded-lg bg-pink-50 border border-pink-200 p-3 mb-6 flex items-start gap-2">
         <Scissors className="h-4 w-4 text-pink-600 mt-0.5 shrink-0" />
         <p className="text-sm text-pink-800">
-          Hair is identity. Children choose their own style. Cultural matching matters — Jordan goes to a
-          Black-led barbershop. Sensory needs matter — Casey&apos;s mobile hairdresser visits home with
-          adaptations. Every appointment is an act of dignity.
+          Hair is identity. Children choose their own style. Cultural matching matters,
+          such as a barber who knows the child&apos;s hair. Sensory needs matter, such as a hairdresser who
+          visits the home. Every appointment is an act of dignity.
         </p>
       </div>
 

@@ -8,14 +8,19 @@
 // evidence. Fetches live data from the dashboard and reports list APIs.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import React, { useState, useEffect } from "react";
+import React from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { DashboardSummary, ChildReport } from "@/types/cara-reports";
+import { FeedError } from "@/components/audit/feed-error";
+import { reportStatusVariant, useReportChildName, useReports } from "@/components/cara/report-parts";
+import { api } from "@/hooks/use-api";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import type { DashboardSummary } from "@/types/cara-reports";
 import {
   REPORT_TYPE_LABELS,
   REPORT_STATUS_LABELS,
@@ -50,78 +55,15 @@ import {
   Loader2,
 } from "lucide-react";
 
-// ── Constants ───────────────────────────────────────────────────────────────
-
-const DEFAULT_HOME_ID = "demo-home";
-
-// ── Child name lookup (demo) ────────────────────────────────────────────────
-
-const CHILD_NAMES: Record<string, string> = {
-  "demo-child-1": "Jayden Mitchell",
-  "demo-child-2": "Amara Osei",
-  "demo-child-3": "Reuben Walsh",
-  "demo-child": "Jayden Mitchell",
-};
-
-// ── Status badge variant mapping ────────────────────────────────────────────
-
-function statusBadgeVariant(status: string) {
-  switch (status) {
-    case "draft":
-      return "warning" as const;
-    case "pending_review":
-      return "info" as const;
-    case "approved":
-      return "success" as const;
-    case "rejected":
-      return "destructive" as const;
-    case "locked":
-      return "purple" as const;
-    case "archived":
-      return "secondary" as const;
-    default:
-      return "outline" as const;
-  }
-}
-
 // ── Component ───────────────────────────────────────────────────────────────
 
 export default function CaraDashboardPage() {
-  const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
-  const [reports, setReports] = useState<ChildReport[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function fetchDashboard() {
-      try {
-        const res = await fetch(
-          `/api/cara/dashboard?homeId=${DEFAULT_HOME_ID}`,
-        );
-        const json = await res.json();
-        if (json.ok) setDashboard(json.data);
-      } catch (err) {
-        console.error("[cara/dashboard] Failed to fetch dashboard:", err);
-      }
-    }
-    fetchDashboard();
-  }, []);
-
-  useEffect(() => {
-    async function fetchReports() {
-      try {
-        const res = await fetch(
-          `/api/cara/reports/list?homeId=${DEFAULT_HOME_ID}&limit=5`,
-        );
-        const json = await res.json();
-        if (json.ok) setReports(json.data);
-      } catch (err) {
-        console.error("[cara/dashboard] Failed to fetch reports:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchReports();
-  }, []);
+  const { data: dashboard, error: figuresError } = useQuery({
+    queryKey: ["cara-reports", "figures"],
+    queryFn: async () => (await api.get<{ data: DashboardSummary }>("/api/cara/dashboard")).data,
+  });
+  const { data: reports = [], isLoading: loading, error: reportsError } = useReports({ limit: 5 });
+  const childName = useReportChildName();
 
   return (
     <PageShell
@@ -153,15 +95,12 @@ export default function CaraDashboardPage() {
       <CaraOnboardingCard className="mb-6" />
 
       {/* ── Pending outputs banner ─────────────────────────────────────── */}
-      <CaraPendingBanner
-        actorUserId="staff_darren"
-        actorRole="registered_manager"
-        homeId={DEFAULT_HOME_ID}
-        className="mb-6"
-      />
+      <CaraPendingBanner className="mb-6" />
 
       {/* ── Stats grid ───────────────────────────────────────────────────── */}
-      {dashboard ? (
+      {figuresError ? (
+        <Card className="mb-8"><FeedError error={figuresError} /></Card>
+      ) : dashboard ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
           <StatCard
             label="Reports This Week"
@@ -260,7 +199,7 @@ export default function CaraDashboardPage() {
         <h2 className="text-base font-semibold text-[var(--cs-navy)] mb-4">
           Command Activity
         </h2>
-        <CaraActivityCard homeId={DEFAULT_HOME_ID} days={30} />
+        <CaraActivityCard days={30} />
       </div>
 
       {/* ── Cara Proactive Insights ──────────────────────────────────────── */}
@@ -268,13 +207,13 @@ export default function CaraDashboardPage() {
         <h2 className="text-base font-semibold text-[var(--cs-navy)] mb-4">
           Proactive Insights
         </h2>
-        <CaraInsightCard homeId={DEFAULT_HOME_ID} limit={5} />
+        <CaraInsightCard limit={5} />
       </div>
 
       {/* ── Confidence & Module Coverage ─────────────────────────────────── */}
       <div className="grid gap-6 lg:grid-cols-2 mb-8">
-        <CaraConfidenceBreakdown homeId={DEFAULT_HOME_ID} days={30} />
-        <CaraModuleCoverage homeId={DEFAULT_HOME_ID} days={30} />
+        <CaraConfidenceBreakdown days={30} />
+        <CaraModuleCoverage days={30} />
       </div>
 
       {/* ── My Cara History ──────────────────────────────────────────────── */}
@@ -282,7 +221,7 @@ export default function CaraDashboardPage() {
         <h2 className="text-base font-semibold text-[var(--cs-navy)] mb-4">
           My Recent History
         </h2>
-        <CaraHistoryTimeline userId="staff_darren" days={30} limit={8} />
+        <CaraHistoryTimeline days={30} limit={8} />
       </div>
 
       {/* ── Recent Reports ───────────────────────────────────────────────── */}
@@ -308,6 +247,8 @@ export default function CaraDashboardPage() {
               </p>
             </CardContent>
           </Card>
+        ) : reportsError ? (
+          <Card><FeedError error={reportsError} /></Card>
         ) : reports.length === 0 ? (
           <Card>
             <CardContent className="py-12 text-center">
@@ -336,14 +277,14 @@ export default function CaraDashboardPage() {
                           {REPORT_TYPE_LABELS[report.report_type]}
                         </Badge>
                         <Badge
-                          variant={statusBadgeVariant(report.status)}
+                          variant={reportStatusVariant(report.status)}
                           className="text-[10px]"
                         >
                           {REPORT_STATUS_LABELS[report.status]}
                         </Badge>
                         {report.child_id && (
                           <span className="text-xs text-[var(--cs-text-muted)]">
-                            {CHILD_NAMES[report.child_id] ?? report.child_id}
+                            {childName(report.child_id)}
                           </span>
                         )}
                       </div>
@@ -365,13 +306,16 @@ export default function CaraDashboardPage() {
 
       {/* ── Reg 45 Evidence ────────────────────────────────────────────── */}
       <div className="mb-8">
-        <CaraReg45Evidence homeId={DEFAULT_HOME_ID} />
+        <CaraReg45Evidence />
       </div>
 
       {/* ── Pattern Intelligence ─────────────────────────────────────────── */}
-      <div className="mb-8">
-        <CaraPatternAlert homeId="home_oak" />
-      </div>
+      {/* Looks at one child at a time, so a live home opens it from the child. */}
+      {!isLiveTenant() && (
+        <div className="mb-8">
+          <CaraPatternAlert homeId="home_oak" />
+        </div>
+      )}
 
       {/* ── Risk Matrix ──────────────────────────────────────────────────── */}
       <div className="mb-8">
@@ -389,9 +333,12 @@ export default function CaraDashboardPage() {
       </div>
 
       {/* ── Document Intelligence ──────────────────────────────────────────── */}
-      <div className="mb-8">
-        <CaraDocumentIntelligence />
-      </div>
+      {/* Sample documents only, so a live home isn't shown it. */}
+      {!isLiveTenant() && (
+        <div className="mb-8">
+          <CaraDocumentIntelligence />
+        </div>
+      )}
 
       {/* ── Quick Actions ────────────────────────────────────────────────── */}
       <div>

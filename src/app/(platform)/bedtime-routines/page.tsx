@@ -102,7 +102,7 @@ export default function BedtimeRoutinesPage() {
 
   const totalPlans = data.length;
   const allChildAgreed = data.every((r) => r.child_agreed);
-  const avgRating = (data.reduce((sum, r) => sum + r.effectiveness_rating, 0) / Math.max(1, data.length)).toFixed(1);
+  const avgRating = data.length === 0 ? "—" : (data.reduce((sum, r) => sum + r.effectiveness_rating, 0) / data.length).toFixed(1) + "/5";
   const thirtyDaysAgo = (() => { const dt = new Date(); dt.setDate(dt.getDate() - 30); return dt.toISOString().slice(0, 10); })();
   const reviewedRecently = data.filter((r) => r.reviewed_date >= thirtyDaysAgo).length;
 
@@ -125,11 +125,11 @@ export default function BedtimeRoutinesPage() {
           <p className="text-xs text-muted-foreground">Active Plans</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildAgreed ? "100%" : `${data.filter((r) => r.child_agreed).length}/${totalPlans}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allChildAgreed ? "100%" : `${data.filter((r) => r.child_agreed).length}/${totalPlans}`}</p>
           <p className="text-xs text-muted-foreground">Child Agreed</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-blue-600">{avgRating}/5</p>
+          <p className="text-2xl font-bold text-blue-600">{avgRating}</p>
           <p className="text-xs text-muted-foreground">Avg Effectiveness</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

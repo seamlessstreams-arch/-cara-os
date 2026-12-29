@@ -98,7 +98,7 @@ async function fetchData(sb: NonNullable<ReturnType<typeof createServerClient>>,
   const { count: missingCount } = await sb.from("missing_episodes")
     .select("id", { count: "exact" })
     .eq("child_id", childId)
-    .gte("date", cutoff30);
+    .gte("date_missing", cutoff30);
 
   return {
     childId,

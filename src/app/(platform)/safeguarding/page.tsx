@@ -57,8 +57,9 @@ function useYoungPeople(status = "current") {
 import { getStaffName, getYPName, getYPById } from "@/lib/seed-data";
 import { LogConcernDialog } from "@/components/safeguarding/log-concern-dialog";
 import { INCIDENT_TYPE_LABELS } from "@/lib/constants";
-import { todayStr, cn, formatDate } from "@/lib/utils";
-import { careToast } from "@/lib/toast";
+import { todayStr, cn, formatDate, formatDateAndTime } from "@/lib/utils";
+import { errorMessage } from "@/lib/http/error-message";
+import { careToast, toastSuccess } from "@/lib/toast";
 import type { Incident, YoungPerson, StaffMember } from "@/types";
 import type { MissingEpisode, ChronologyEntry, ChronologyCategory, TrainingNeed } from "@/types/extended";
 import { useAuthContext } from "@/contexts/auth-context";
@@ -70,6 +71,8 @@ import NextLink from "next/link";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
 import { seedDay } from "@/lib/seed-date";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
+import { isLiveTenant } from "@/lib/db/live-mode";
 type SingleResponse<T> = { data: T };
 
 function useCreateTrainingNeed() {
@@ -148,7 +151,7 @@ function useAddOversight() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Add oversight"),
+    onError: (err) => careToast.actionFailed("Add oversight", err),
   });
 }
 
@@ -161,6 +164,7 @@ const RISK_CONFIG = {
   medium: { badge: "bg-[--cs-warning-bg] text-[--cs-warning]", dot: "bg-[--cs-warning]", label: "Medium" },
   high: { badge: "bg-orange-100 text-orange-800", dot: "bg-orange-500", label: "High" },
   critical: { badge: "bg-[--cs-risk-bg] text-[--cs-risk]", dot: "bg-[--cs-risk]", label: "Critical" },
+  not_assessed: { badge: "bg-orange-100 text-orange-800", dot: "bg-orange-500", label: "Not assessed" },
 } as const;
 
 const SEV_CONFIG = {
@@ -197,6 +201,17 @@ const TABS = [
   { id: "manager", label: "Manager Actions", icon: UserCheck },
 ] as const;
 type TabId = typeof TABS[number]["id"];
+
+/** Never let a list that failed to load look like an empty one. */
+function NotLoaded({ what }: { what: string }) {
+  return (
+    <div className="rounded-2xl border border-[--cs-warning-soft] bg-[--cs-warning-bg] p-8 text-center">
+      <AlertTriangle className="h-6 w-6 text-[--cs-warning] mx-auto mb-2" />
+      <div className="text-sm font-semibold text-[--cs-warning]">{what} couldn&apos;t be loaded</div>
+      <div className="mt-1 text-xs text-slate-600">That doesn&apos;t mean there are none. Please refresh the page.</div>
+    </div>
+  );
+}
 
 // ── YP Avatar ─────────────────────────────────────────────────────────────────
 
@@ -278,7 +293,7 @@ function ConcernCard({
           <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
             <span className="font-semibold text-violet-700">{getYPName(inc.child_id)}</span>
             <span>·</span>
-            <span>{formatDate(inc.date)} at {inc.time}</span>
+            <span>{formatDateAndTime(inc.date, inc.time)}</span>
             {inc.location && <><span>·</span><span>{inc.location}</span></>}
           </div>
         </div>
@@ -483,6 +498,7 @@ function SafeguardingConcernsTab() {
   if (query.isPending) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div>;
   }
+  if (query.isError && !query.data) return <NotLoaded what="Safeguarding concerns" />;
 
   return (
     <div className="space-y-5">
@@ -775,7 +791,7 @@ function SafeguardingConcernsTab() {
 // ── Tab 2: Missing from Care ──────────────────────────────────────────────────
 
 function MFCEpisodeCard({ ep }: { ep: MissingEpisode }) {
-  const risk = RISK_CONFIG[ep.risk_level] ?? RISK_CONFIG.low;
+  const risk = RISK_CONFIG[ep.risk_level] ?? RISK_CONFIG.not_assessed;
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -791,8 +807,8 @@ function MFCEpisodeCard({ ep }: { ep: MissingEpisode }) {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm font-bold text-slate-900">{ep.reference}</span>
-                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize", risk.badge)}>
-                  {ep.risk_level} risk
+                <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-semibold", risk.badge)}>
+                  {missingRiskLabel(ep.risk_level)}
                 </span>
                 {ep.contextual_safeguarding_risk && (
                   <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
@@ -806,7 +822,7 @@ function MFCEpisodeCard({ ep }: { ep: MissingEpisode }) {
                 )}
               </div>
               <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500 flex-wrap">
-                <span>{formatDate(ep.date_missing)} at {ep.time_missing}</span>
+                <span>{formatDateAndTime(ep.date_missing, ep.time_missing)}</span>
                 {ep.duration_hours && (
                   <span className="font-medium text-slate-700">{ep.duration_hours}h absent</span>
                 )}
@@ -826,7 +842,7 @@ function MFCEpisodeCard({ ep }: { ep: MissingEpisode }) {
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div className="rounded-xl bg-slate-50 px-3 py-2">
             <div className="text-[10px] font-medium text-slate-400 mb-0.5">Last seen</div>
-            <div className="text-xs text-slate-700 leading-snug">{ep.location_last_seen}</div>
+            <div className="text-xs text-slate-700 leading-snug">{ep.location_last_seen || "Not recorded"}</div>
           </div>
           {ep.return_location && (
             <div className="rounded-xl bg-slate-50 px-3 py-2">
@@ -902,14 +918,15 @@ function MFCTab() {
   const [logForm, setLogForm] = useState(EMPTY_LOG_FORM);
   const [logError, setLogError] = useState("");
   const [logPending, setLogPending] = useState(false);
+  const mfcQc = useQueryClient();
   const mfcYpQuery = useYoungPeople();
   const mfcAllYP = mfcYpQuery.data?.data ?? [];
-  const { data: mfcResult } = useMissingEpisodes({ homeId: useHomeId() });
-  const MFC_EPISODES = mfcResult?.data ?? [];
+  const mfcQuery = useMissingEpisodes({ homeId: useHomeId() });
+  const MFC_EPISODES = mfcQuery.data?.data ?? [];
 
   const alexEpisodes = MFC_EPISODES.filter((e) => e.child_id === "yp_alex");  // seed-actor-ok: demo MFC/notifications fixture (static display), empty on live
   const csEpisodes = MFC_EPISODES.filter((e) => e.contextual_safeguarding_risk);
-  const highRisk = MFC_EPISODES.filter((e) => ["high", "critical"].includes(e.risk_level));
+  const highRisk = MFC_EPISODES.filter((e) => ["high", "critical"].includes(missingRiskForScoring(e.risk_level)));
 
   const filtered = filterChild === "all"
     ? MFC_EPISODES
@@ -923,7 +940,7 @@ function MFCTab() {
     setLogError("");
     setLogPending(true);
     try {
-      await api.post("/missing-episodes", {
+      const { not_updated } = await api.post<{ not_updated: string[] }>("/missing-episodes", {
         child_id: logForm.yp_id,
         date_missing: logForm.date,
         time_missing: logForm.time || null,
@@ -932,8 +949,11 @@ function MFCTab() {
       });
       setLogOpen(false);
       setLogForm(EMPTY_LOG_FORM);
-    } catch {
-      setLogError("Failed to log episode. Please try again.");
+      mfcQc.invalidateQueries({ queryKey: ["missing-episodes"] });
+      mfcQc.invalidateQueries({ queryKey: ["dashboard"] });
+      if (not_updated.length > 0) careToast.followUpIncomplete("The missing episode", not_updated);
+    } catch (err) {
+      setLogError(errorMessage(err, "The episode has not been saved. Please try again."));
     } finally {
       setLogPending(false);
     }
@@ -978,7 +998,7 @@ function MFCTab() {
       )}
 
       {/* MFC stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {mfcQuery.data && <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
           { label: "Total Episodes", value: MFC_EPISODES.length, color: "text-slate-900" },
           { label: "Active", value: MFC_EPISODES.filter((e) => e.status === "active").length, color: "text-[--cs-risk]" },
@@ -990,7 +1010,7 @@ function MFCTab() {
             <div className="text-xs text-slate-500 mt-0.5">{s.label}</div>
           </div>
         ))}
-      </div>
+      </div>}
 
       {/* Controls */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -1011,10 +1031,16 @@ function MFCTab() {
       </div>
 
       {/* Episode cards */}
-      {filtered.length === 0 ? (
+      {!mfcQuery.data ? (
+        mfcQuery.isError
+          ? <NotLoaded what="Missing episodes" />
+          : <div className="flex justify-center py-12"><Loader2 className="h-5 w-5 animate-spin text-slate-400" /></div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-2xl border bg-white p-12 text-center">
           <CheckCircle2 className="h-8 w-8 text-emerald-400 mx-auto mb-3" />
-          <div className="text-sm font-semibold text-slate-900">No missing episodes for this young person</div>
+          <div className="text-sm font-semibold text-slate-900">
+            {filterChild === "all" ? "No missing episodes recorded" : "No missing episodes recorded for this young person"}
+          </div>
         </div>
       ) : (
         <div className="space-y-3">
@@ -1113,21 +1139,22 @@ function MFCTab() {
 
 // ── Tab 3: Chronology ─────────────────────────────────────────────────────────
 
-const EMPTY_ENTRY_FORM = { category: "meeting" as string, significance: "routine" as string, title: "", description: "" };
+const emptyEntryForm = () => ({ date: todayStr(), time: "", category: "", significance: "routine", title: "", description: "" });
 
 function ChronologyTab() {
   const [selectedChild, setSelectedChild] = useState("");
   const [filterCategory, setFilterCategory] = useState("all");
   const [addEntryOpen, setAddEntryOpen] = useState(false);
-  const [entryForm, setEntryForm] = useState(EMPTY_ENTRY_FORM);
+  const [entryForm, setEntryForm] = useState(emptyEntryForm);
   const [entryError, setEntryError] = useState("");
   const [entryPending, setEntryPending] = useState(false);
+  const qc = useQueryClient();
   const chronYpQuery = useYoungPeople();
   const chronAllYP = chronYpQuery.data?.data ?? [];
   const params = new URLSearchParams();
   if (selectedChild) params.set("child_id", selectedChild);
   const qs = params.toString();
-  const { data: chronResult } = useQuery({
+  const { data: chronResult, isError: chronFailed } = useQuery({
     queryKey: ["chronology-entries", selectedChild],
     queryFn: () =>
       api.get<{ data: ChronologyEntry[] }>(`/chronology-entries${qs ? `?${qs}` : ""}`),
@@ -1150,21 +1177,27 @@ function ChronologyTab() {
   const categories = [...new Set(CHRONOLOGY_ENTRIES.filter((e) => e.child_id === selectedChild).map((e) => e.category))];
 
   async function handleAddEntrySubmit() {
+    if (!entryForm.date) { setEntryError("Please say which day this happened."); return; }
+    if (!entryForm.category) { setEntryError("Please choose the category."); return; }
     if (!entryForm.title.trim()) { setEntryError("Title is required"); return; }
     setEntryError("");
     setEntryPending(true);
     try {
-      await api.post("/safeguarding", {
+      await api.post("/chronology-entries", {
         child_id: selectedChild,
+        date: entryForm.date,
+        time: entryForm.time || null,
         category: entryForm.category,
         significance: entryForm.significance,
         title: entryForm.title.trim(),
-        description: entryForm.description.trim() || null,
+        description: entryForm.description.trim(),
       });
       setAddEntryOpen(false);
-      setEntryForm(EMPTY_ENTRY_FORM);
-    } catch {
-      setEntryError("Failed to add entry. Please try again.");
+      setEntryForm(emptyEntryForm());
+      qc.invalidateQueries({ queryKey: ["chronology-entries"] });
+      toastSuccess("Chronology entry recorded");
+    } catch (err) {
+      setEntryError(errorMessage(err, "The entry has not been saved. Please try again."));
     } finally {
       setEntryPending(false);
     }
@@ -1196,7 +1229,13 @@ function ChronologyTab() {
             ))}
           </select>
         </div>
-        <Button size="sm" variant="outline" onClick={() => setAddEntryOpen(true)}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!selectedChild}
+          title={selectedChild ? undefined : "Choose a child first"}
+          onClick={() => setAddEntryOpen(true)}
+        >
           <Plus className="h-3.5 w-3.5" />
           Add Entry
         </Button>
@@ -1230,7 +1269,7 @@ function ChronologyTab() {
         <div className="space-y-4">
           {entries.map((entry) => {
             const cat = CHRONO_CATEGORY_CONFIG[entry.category] ?? CHRONO_CATEGORY_CONFIG.other;
-            const sig = SIGNIFICANCE_CONFIG[entry.significance];
+            const sig = SIGNIFICANCE_CONFIG[entry.significance] ?? SIGNIFICANCE_CONFIG.routine;
 
             return (
               <div key={entry.id} className="relative pl-12">
@@ -1286,10 +1325,14 @@ function ChronologyTab() {
         </div>
       </div>
 
-      {entries.length === 0 && (
+      {chronFailed && !chronResult ? <NotLoaded what="The chronology" /> : entries.length === 0 && (
         <div className="rounded-2xl border bg-white p-12 text-center">
           <BookOpen className="h-8 w-8 text-slate-300 mx-auto mb-3" />
-          <div className="text-sm font-semibold text-slate-900">No chronology entries found</div>
+          <div className="text-sm font-semibold text-slate-900">
+            {!selectedChild ? "Choose a child to see their chronology"
+              : !chronResult ? "Loading…"
+                : filterCategory === "all" ? "Nothing recorded in this child's chronology yet" : "Nothing recorded in this category"}
+          </div>
         </div>
       )}
 
@@ -1298,18 +1341,41 @@ function ChronologyTab() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-sm" onClick={() => setAddEntryOpen(false)}>
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 overflow-y-auto overflow-x-hidden max-h-[calc(100dvh-2rem)]" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
-              <span className="text-sm font-bold text-slate-900">Add Chronology Entry</span>
+              <span className="text-sm font-bold text-slate-900">
+                Add Chronology Entry{yp && ` — ${yp.preferred_name || yp.first_name}`}
+              </span>
               <button onClick={() => setAddEntryOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="c7c6-category" className="text-xs font-semibold text-slate-600 block mb-1.5">Category</label>
+                  <label htmlFor="c7c6-entry-date" className="text-xs font-semibold text-slate-600 block mb-1.5">Date it happened <span className="text-[--cs-risk]">*</span></label>
+                  <Input id="c7c6-entry-date"
+                    type="date" max={todayStr()}
+                    value={entryForm.date}
+                    onChange={(e) => setEntryForm((f) => ({ ...f, date: e.target.value }))}
+                    className="text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="c7c6-entry-time" className="text-xs font-semibold text-slate-600 block mb-1.5">Time</label>
+                  <Input id="c7c6-entry-time"
+                    type="time"
+                    value={entryForm.time}
+                    onChange={(e) => setEntryForm((f) => ({ ...f, time: e.target.value }))}
+                    className="text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="c7c6-category" className="text-xs font-semibold text-slate-600 block mb-1.5">Category <span className="text-[--cs-risk]">*</span></label>
                   <select id="c7c6-category"
                     value={entryForm.category}
                     onChange={(e) => setEntryForm((f) => ({ ...f, category: e.target.value }))}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-violet-400"
                   >
+                    <option value="">Choose a category</option>
                     {Object.entries(CHRONO_CATEGORY_CONFIG).map(([k, v]) => (
                       <option key={k} value={k}>{v.label}</option>
                     ))}
@@ -1378,14 +1444,13 @@ function ManagerActionsTab() {
       return (w[a.severity] ?? 2) - (w[b.severity] ?? 2);
     });
 
-  // Strategy discussion tracker (static display)
-  const STRATEGY_DISCUSSIONS = [
+  // Samples for the demo. Nothing in Cara records these yet, so a real home is told so.
+  const STRATEGY_DISCUSSIONS = isLiveTenant() ? [] : [
     { ref: "STR-001", subject: "Alex — Contextual Safeguarding / MFC Pattern", date: seedDay(-33), status: "completed", attendees: ["Olivia Hayes", "Karen Holding", "DC Smith (Police)"], outcome: "MASH referral made. Risk assessment updated. Monitoring plan agreed." },
     { ref: "STR-002", subject: "Alex — Exploitation Disclosure (INC-2026-0043)", date: seedDay(-19), status: "scheduled", attendees: ["Olivia Hayes", "Karen Holding", "IRO", "MASH"], outcome: null },
   ];
 
-  // Professional notifications log (static display)
-  const NOTIF_LOG = [
+  const NOTIF_LOG = isLiveTenant() ? [] : [
     { date: seedDay(-20), time: "19:25", role: "Social Worker", contact: "Karen Holding", incident: "INC-2026-0043", method: "Phone", by: "staff_edward", acknowledged: true },  // seed-actor-ok: demo MFC/notifications fixture (static display), empty on live
     { date: seedDay(-20), time: "19:20", role: "Registered Manager", contact: "Olivia Hayes", incident: "INC-2026-0043", method: "Phone", by: "staff_edward", acknowledged: true },
     { date: seedDay(-20), time: "20:00", role: "Police / MASH", contact: "MASH referral", incident: "INC-2026-0043", method: "Phone", by: currentUserId(), acknowledged: false },
@@ -1415,6 +1480,8 @@ function ManagerActionsTab() {
 
         {query.isPending ? (
           <div className="flex items-center gap-2 py-6 text-slate-400"><Loader2 className="h-4 w-4 animate-spin" /><span className="text-xs">Loading…</span></div>
+        ) : query.isError && !query.data ? (
+          <NotLoaded what="The oversight queue" />
         ) : oversightQueue.length === 0 ? (
           <div className="rounded-2xl border border-[--cs-success-soft] bg-[--cs-success-bg] p-6 text-center">
             <CheckCircle2 className="h-6 w-6 text-[--cs-success] mx-auto mb-2" />
@@ -1496,6 +1563,12 @@ function ManagerActionsTab() {
           </Button>
         </div>
         <div className="space-y-3">
+          {STRATEGY_DISCUSSIONS.length === 0 && (
+            <p className="rounded-2xl border bg-white p-4 text-xs text-slate-500">
+              Strategy discussions are prepared and decided on the{" "}
+              <NextLink href="/child-protection-conferences" className="font-medium text-[--cs-info] underline">Child Protection Conferences</NextLink> page.
+            </p>
+          )}
           {STRATEGY_DISCUSSIONS.map((sd) => (
             <div key={sd.ref} className={cn(
               "rounded-2xl border bg-white p-4",
@@ -1532,7 +1605,12 @@ function ManagerActionsTab() {
           <Bell className="h-4 w-4 text-slate-600" />
           <span className="text-sm font-bold text-slate-900">Professional Notifications Log</span>
         </div>
-        <div className="rounded-2xl border bg-white overflow-hidden">
+        {NOTIF_LOG.length === 0 && (
+          <p className="rounded-2xl border bg-white p-4 text-xs text-slate-500">
+            Calls to social workers, police and other professionals can&apos;t be listed here yet. Please record them on the incident or the child&apos;s chronology.
+          </p>
+        )}
+        {NOTIF_LOG.length > 0 && <div className="rounded-2xl border bg-white overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
@@ -1569,7 +1647,7 @@ function ManagerActionsTab() {
               </tbody>
             </table>
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Cara panel */}
@@ -1628,7 +1706,11 @@ export default function SafeguardingPage() {
       darkBody
       sensitive
       title="Safeguarding"
-      subtitle={`${openSafeguarding.length} open concern${openSafeguarding.length !== 1 ? "s" : ""} · ${awaitingOversight.length} awaiting oversight · MASH referral active`}
+      subtitle={
+        query.data
+          ? `${openSafeguarding.length} open concern${openSafeguarding.length !== 1 ? "s" : ""} · ${awaitingOversight.length} awaiting oversight${isLiveTenant() ? "" : " · MASH referral active"}`
+          : query.isError ? "Concerns couldn't be loaded. Please refresh the page." : "Loading…"
+      }
       caraContext={{ pageTitle: "Safeguarding", sourceType: "general" }}
       quickCreateContext={{
         module: "safeguarding",

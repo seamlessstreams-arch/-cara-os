@@ -316,7 +316,7 @@ export default function FireRiskAssessmentPage() {
                     </p>
                     {item.additional_controls_required.length === 0 ? (
                       <p className="text-sm italic text-muted-foreground">
-                        No further controls identified — risk reduced to acceptable level.
+                        None recorded.
                       </p>
                     ) : (
                       <ul className="text-sm list-disc pl-5 space-y-0.5">

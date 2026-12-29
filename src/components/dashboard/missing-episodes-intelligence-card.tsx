@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import type { MissingIntelligenceResult } from "@/lib/engines/missing-from-care-engine";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
 
 interface MissingIntelligenceResponse {
   data: MissingIntelligenceResult;
@@ -124,8 +125,8 @@ export function MissingEpisodesIntelligenceCard() {
                 <div className="flex items-center justify-between">
                   <span className="font-medium">{ep.child_name}</span>
                   <div className="flex items-center gap-1.5">
-                    <Badge variant="outline" className={cn("text-[10px]", RISK_STYLES[ep.risk_level] ?? RISK_STYLES.medium)}>
-                      {ep.risk_level}
+                    <Badge variant="outline" className={cn("text-[10px]", RISK_STYLES[missingRiskForScoring(ep.risk_level)] ?? RISK_STYLES.high)}>
+                      {missingRiskLabel(ep.risk_level)}
                     </Badge>
                     <Badge variant="outline" className="text-[10px]">{ep.type}</Badge>
                   </div>

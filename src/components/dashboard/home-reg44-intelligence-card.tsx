@@ -108,7 +108,7 @@ export function HomeReg44IntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.reg44_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.reg44_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.reg44_score)}</span>
             )}
           </CardTitle>
         </div>

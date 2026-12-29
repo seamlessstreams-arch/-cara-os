@@ -19,7 +19,8 @@ import { toast }        from "sonner";
 import { PageShell }    from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
-import { cn }           from "@/lib/utils";
+import { cn, todayStr } from "@/lib/utils";
+import { currentUserId } from "@/lib/auth/current-user";
 import { getStaffName } from "@/lib/seed-data";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -43,6 +44,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 /* ── inlined from @/hooks/use-environmental-risks ──────────────────────── */
 
 const ENVIRONMENTAL_RISKS_KEY = "environmental-risks";
@@ -58,7 +60,7 @@ function useEnvironmentalRisks() {
 function useCreateEnvironmentalRisk() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<EnvironmentalRisk>) =>
+    mutationFn: (data: NewRecord<EnvironmentalRisk>) =>
       api.post(ENVIRONMENTAL_RISKS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [ENVIRONMENTAL_RISKS_KEY] }),
   });
@@ -124,6 +126,7 @@ export default function EnvironmentalRiskPage() {
   const [formLocation, setFormLocation] = useState("");
   const [formHazard, setFormHazard] = useState("");
   const [formWhoAtRisk, setFormWhoAtRisk] = useState("");
+  const [formReview, setFormReview] = useState("");
 
   const resetForm = () => {
     setFormCategory("");
@@ -131,10 +134,11 @@ export default function EnvironmentalRiskPage() {
     setFormLocation("");
     setFormHazard("");
     setFormWhoAtRisk("");
+    setFormReview("");
   };
 
   const handleCreate = () => {
-    if (!formCategory || !formRiskLevel || !formLocation || !formHazard) {
+    if (!formCategory || !formRiskLevel || !formLocation || !formHazard || !formReview) {
       toast.error("Please fill in all required fields");
       return;
     }
@@ -145,6 +149,16 @@ export default function EnvironmentalRiskPage() {
         location: formLocation,
         hazard: formHazard,
         who_at_risk: formWhoAtRisk.split(",").map((s) => s.trim()).filter(Boolean),
+        // No controls are recorded yet, so nothing has brought the risk down.
+        residual_risk: formRiskLevel as EnvRiskLevel,
+        controls: [],
+        status: "current",
+        assessed_by: currentUserId(),
+        assessment_date: todayStr(),
+        review_date: formReview,
+        additional_actions: [],
+        incident_history: "",
+        notes: "",
       },
       {
         onSuccess: () => {
@@ -152,7 +166,6 @@ export default function EnvironmentalRiskPage() {
           setDialogOpen(false);
           resetForm();
         },
-        onError: () => toast.error("Failed to create assessment"),
       },
     );
   };
@@ -330,7 +343,7 @@ export default function EnvironmentalRiskPage() {
 
                   <div className="rounded-md bg-gray-50 p-3">
                     <h4 className="text-xs font-semibold text-gray-500 mb-1">Incident History</h4>
-                    <p className="text-sm">{r.incident_history}</p>
+                    <p className="text-sm">{r.incident_history || "None recorded"}</p>
                   </div>
 
                   {r.notes && <div><h4 className="text-xs font-semibold text-gray-500 mb-1">Notes</h4><p className="text-sm text-gray-700">{r.notes}</p></div>}
@@ -364,6 +377,7 @@ export default function EnvironmentalRiskPage() {
             <div><label htmlFor="0d9e-location" className="text-sm font-medium">Location</label><input id="0d9e-location" value={formLocation} onChange={(e) => setFormLocation(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" placeholder="e.g. Main kitchen" /></div>
             <div><label htmlFor="0d9e-hazard-description" className="text-sm font-medium">Hazard Description</label><textarea id="0d9e-hazard-description" rows={2} value={formHazard} onChange={(e) => setFormHazard(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" placeholder="Describe the hazard…" /></div>
             <div><label htmlFor="0d9e-who-is-at-risk" className="text-sm font-medium">Who is at Risk?</label><input id="0d9e-who-is-at-risk" value={formWhoAtRisk} onChange={(e) => setFormWhoAtRisk(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" placeholder="e.g. Young people, Staff, Visitors" /></div>
+            <div><label htmlFor="0d9e-review" className="text-sm font-medium">Review by</label><input id="0d9e-review" type="date" min={todayStr()} value={formReview} onChange={(e) => setFormReview(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" /></div>
           </div>
           <DialogFooter>
             <button onClick={() => { setDialogOpen(false); resetForm(); }} className="rounded-md border px-3 py-1.5 text-sm">Cancel</button>

@@ -53,6 +53,9 @@ import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { WritingAssistantInline } from "@/components/writing-assistant/writing-assistant-inline";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { StaffTicks } from "@/components/forms/questions";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 // ── Types ────────────────────────────────────────────────────────────────────
 
 interface ShiftSummaryEvent {
@@ -106,22 +109,10 @@ interface HandoverResponse {
   };
 }
 
-interface CreateHandoverPayload {
-  home_id?: string;
-  shift_date?: string;
-  shift_from: HandoverEntry["shift_from"];
-  shift_to: HandoverEntry["shift_to"];
-  handover_time?: string;
-  completed_at?: string | null;
-  outgoing_staff?: string[];
-  incoming_staff?: string[];
-  created_by?: string;
-  signed_off_by?: string | null;
-  child_updates?: HandoverChildUpdate[];
-  general_notes?: string;
-  flags?: string[];
-  linked_incident_ids?: string[];
-}
+type CreateHandoverPayload = Pick<
+  HandoverEntry,
+  "shift_from" | "shift_to" | "outgoing_staff" | "incoming_staff" | "child_updates" | "general_notes" | "flags"
+>;
 
 const HANDOVER_EXPORT_COLS: ExportColumn<HandoverEntry>[] = [
   { header: "Shift Date", accessor: (h) => h.shift_date },
@@ -132,7 +123,7 @@ const HANDOVER_EXPORT_COLS: ExportColumn<HandoverEntry>[] = [
   { header: "Incoming Staff", accessor: (h) => h.incoming_staff.map(getStaffName).join(", ") },
   { header: "General Notes", accessor: (h) => h.general_notes },
   { header: "Flags", accessor: (h) => (h.flags ?? []).join(", ") },
-  { header: "Signed Off", accessor: (h) => h.signed_off_by ? getStaffName(h.signed_off_by) : "No" },
+  { header: "Acknowledged By", accessor: (h) => h.sign_offs.map((s) => getStaffName(s.staff_id)).join(", ") || "Nobody yet" },
   { header: "Created By", accessor: (h) => getStaffName(h.created_by) },
 ];
 
@@ -257,11 +248,6 @@ function LatestHandoverCard({ handover }: { handover: HandoverEntry }) {
                 {SHIFT_LABELS[handover.shift_to] ?? handover.shift_to}
               </span>
               {isToday && <Badge className="text-[9px] rounded-full bg-[--cs-info-bg] text-[--cs-info]">Today</Badge>}
-              {handover.signed_off_by && (
-                <Badge className="text-[9px] rounded-full bg-[--cs-success-bg] text-[--cs-success]">
-                  <CheckCircle2 className="h-2.5 w-2.5 mr-0.5" />Signed off
-                </Badge>
-              )}
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
               {formatDate(handover.shift_date)} · {handover.handover_time}
@@ -273,6 +259,7 @@ function LatestHandoverCard({ handover }: { handover: HandoverEntry }) {
         <div className="flex gap-4 mb-4 text-xs text-slate-600">
           <div>
             <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block mb-1">Outgoing</span>
+            {handover.outgoing_staff.length === 0 && <span className="text-slate-400">Not recorded</span>}
             {handover.outgoing_staff.map((id) => (
               <div key={id} className="flex items-center gap-1.5 mb-0.5">
                 <Avatar name={getStaffName(id)} size="xs" />
@@ -282,6 +269,7 @@ function LatestHandoverCard({ handover }: { handover: HandoverEntry }) {
           </div>
           <div>
             <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block mb-1">Incoming</span>
+            {handover.incoming_staff.length === 0 && <span className="text-slate-400">Not recorded</span>}
             {ctxFailed && (
               <span className="mb-1 block text-[10px] text-amber-700">
                 Time-away context could not be loaded — no badge does not mean nobody has been away.
@@ -350,34 +338,36 @@ function LatestHandoverCard({ handover }: { handover: HandoverEntry }) {
 
 function HandoverSignOffSection({ handover }: { handover: HandoverEntry }) {
   const { currentUser } = useAuthContext();
+  const { can } = usePermissions();
   const qc = useQueryClient();
+  const [signOffNotes, setSignOffNotes] = useState("");
+  const [showNotes, setShowNotes] = useState(false);
   const signOff = useMutation({
-    mutationFn: (data: { handover_id: string; staff_id: string; notes?: string }) =>
+    mutationFn: (data: { handover_id: string; notes?: string }) =>
       api.patch<{ data: HandoverEntry }>("/handover", data),
     onSuccess: () => {
       toastSuccess("Handover acknowledged", "Your sign-off has been recorded.");
+      setShowNotes(false);
+      setSignOffNotes("");
       qc.invalidateQueries({ queryKey: ["handover"] });
     },
-    onError: () => careToast.actionFailed("Sign off handover"),
+    onError: (err) => careToast.actionFailed("Acknowledging the handover", err),
   });
-  const [signOffNotes, setSignOffNotes] = useState("");
-  const [showNotes, setShowNotes] = useState(false);
 
   const myId = currentUser?.id ?? currentUserId();
-  const isIncoming = handover.incoming_staff.includes(myId);
-  const alreadySigned = handover.sign_offs?.some((s) => s.staff_id === myId);
   const signOffs = handover.sign_offs ?? [];
-  const totalExpected = handover.incoming_staff.length;
-  const totalSigned = signOffs.length;
+  const hasSigned = (id: string) => signOffs.some((s) => s.staff_id === id);
+  const expected = handover.incoming_staff;
+  const outstanding = expected.filter((id) => !hasSigned(id));
+  // Somebody who wasn't named can have picked the shift up, so they are listed too.
+  const people = [...new Set([...expected, ...signOffs.map((s) => s.staff_id)])];
+  // With nobody named as taking over, anyone on the team but the author can say they have read it.
+  const canAcknowledge = !hasSigned(myId) && (expected.length > 0
+    ? expected.includes(myId)
+    : handover.created_by !== myId && can(PERMISSIONS.CREATE_HANDOVER));
 
   function handleSignOff() {
-    signOff.mutate({
-      handover_id: handover.id,
-      staff_id: myId,
-      notes: signOffNotes.trim() || undefined,
-    });
-    setShowNotes(false);
-    setSignOffNotes("");
+    signOff.mutate({ handover_id: handover.id, notes: signOffNotes.trim() || undefined });
   }
 
   return (
@@ -386,17 +376,20 @@ function HandoverSignOffSection({ handover }: { handover: HandoverEntry }) {
         <div className="flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 text-[--cs-success]" />
           <span className="text-xs font-semibold text-slate-700">
-            Acknowledgements ({totalSigned}/{totalExpected})
+            Acknowledgements ({expected.length > 0 ? `${expected.length - outstanding.length}/${expected.length}` : signOffs.length})
           </span>
         </div>
-        {totalSigned === totalExpected && (
+        {expected.length > 0 && outstanding.length === 0 && (
           <Badge className="text-[9px] rounded-full bg-[--cs-success-bg] text-[--cs-success]">All acknowledged</Badge>
         )}
       </div>
 
       {/* Existing sign-offs */}
       <div className="space-y-1.5 mb-3">
-        {handover.incoming_staff.map((id) => {
+        {expected.length === 0 && (
+          <p className="text-xs text-slate-500">Nobody was named as taking over this shift.</p>
+        )}
+        {people.map((id) => {
           const so = signOffs.find((s) => s.staff_id === id);
           return (
             <div key={id} className="flex items-center gap-2 text-xs">
@@ -433,7 +426,7 @@ function HandoverSignOffSection({ handover }: { handover: HandoverEntry }) {
       )}
 
       {/* My sign-off button */}
-      {isIncoming && !alreadySigned && (
+      {canAcknowledge && (
         <div className="space-y-2">
           {showNotes && (
             <input
@@ -498,9 +491,9 @@ function HistoryCard({ handover }: { handover: HandoverEntry }) {
               {formatDate(handover.shift_date)} · {handover.handover_time}
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              {handover.outgoing_staff.map((id) => getStaffName(id).split(" ")[0]).join(", ")}
+              {handover.outgoing_staff.map((id) => getStaffName(id).split(" ")[0]).join(", ") || "Not recorded"}
               {" → "}
-              {handover.incoming_staff.map((id) => getStaffName(id).split(" ")[0]).join(", ")}
+              {handover.incoming_staff.map((id) => getStaffName(id).split(" ")[0]).join(", ") || "Not recorded"}
             </div>
           </div>
           {expanded
@@ -538,6 +531,8 @@ function HistoryCard({ handover }: { handover: HandoverEntry }) {
 
 interface WriteFormProps {
   youngPeople: YoungPerson[];
+  generalNotes: string;
+  setGeneralNotes: (notes: string) => void;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -545,23 +540,25 @@ interface WriteFormProps {
 type ShiftFrom = HandoverEntry["shift_from"];
 type ShiftTo = HandoverEntry["shift_to"];
 
-function WriteHandoverForm({ youngPeople, onClose, onSuccess }: WriteFormProps) {
+function WriteHandoverForm({ youngPeople, generalNotes, setGeneralNotes, onClose, onSuccess }: WriteFormProps) {
   const { currentUser } = useAuthContext();
   const qc = useQueryClient();
   const createMutation = useMutation({
     mutationFn: (data: CreateHandoverPayload) =>
-      api.post<{ data: HandoverEntry }>("/handover", data),
-    onSuccess: () => {
-      careToast.handoverCreated();
+      api.post<{ data: HandoverEntry; not_updated: string[] }>("/handover", data),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("The handover", not_updated);
+      else careToast.handoverCreated();
       qc.invalidateQueries({ queryKey: ["handover"] });
     },
-    onError: () => careToast.actionFailed("Create handover"),
+    onError: (err) => careToast.actionFailed("Saving the handover", err),
   });
   const currentYP = youngPeople.filter((y) => y.status === "current");
 
   const [shiftFrom, setShiftFrom] = useState<ShiftFrom>("day");
   const [shiftTo, setShiftTo] = useState<ShiftTo>("morning");
-  const [generalNotes, setGeneralNotes] = useState("");
+  const [outgoing, setOutgoing] = useState<string[]>(currentUser ? [currentUser.id] : []);
+  const [incoming, setIncoming] = useState<string[]>([]);
   const [flagInput, setFlagInput] = useState("");
   const [flags, setFlags] = useState<string[]>([]);
   const [childUpdates, setChildUpdates] = useState<HandoverChildUpdate[]>(
@@ -639,17 +636,17 @@ function WriteHandoverForm({ youngPeople, onClose, onSuccess }: WriteFormProps) 
     setFlagInput("");
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    await createMutation.mutateAsync({
+    createMutation.mutate({
       shift_from: shiftFrom,
       shift_to: shiftTo,
+      outgoing_staff: outgoing,
+      incoming_staff: incoming,
       child_updates: childUpdates,
       general_notes: generalNotes,
       flags,
-      created_by: currentUser?.id ?? "",
-    });
-    onSuccess();
+    }, { onSuccess });
   }
 
   return (
@@ -707,6 +704,14 @@ function WriteHandoverForm({ youngPeople, onClose, onSuccess }: WriteFormProps) 
                 <option value="morning">Morning</option>
               </select>
             </div>
+          </div>
+
+          <StaffTicks label="Handing over" ticked={outgoing} onChange={setOutgoing} />
+          <div>
+            <StaffTicks label="Taking over" ticked={incoming} onChange={setIncoming} />
+            <p className="mt-1 text-[11px] text-slate-500">
+              They get an alert and are asked to acknowledge that they have read this.
+            </p>
           </div>
 
           {/* Per-YP sections */}
@@ -896,7 +901,10 @@ type ShiftFilter = "all" | "day" | "night" | "waking_night" | "sleep_in";
 type SortKey = "newest" | "oldest";
 
 export default function HandoverPage() {
+  const { can } = usePermissions();
+  const mayWrite = can(PERMISSIONS.CREATE_HANDOVER);
   const [showForm, setShowForm] = useState(false);
+  const [generalNotes, setGeneralNotes] = useState("");
   const [search, setSearch] = useState("");
   const [shiftFilter, setShiftFilter] = useState<ShiftFilter>("all");
   const [sortKey, setSortKey] = useState<SortKey>("newest");
@@ -911,6 +919,9 @@ export default function HandoverPage() {
   const pendingTasks = data?.data.pending_tasks ?? [];
   const openIncidents = data?.data.open_incidents ?? [];
   const youngPeople = data?.data.young_people ?? [];
+  // Nothing on this page may read as "none" when the truth is that it wasn't loaded.
+  const failed = isError && !data;
+  const waiting = isLoading ? "Loading..." : failed ? "Couldn't be loaded. Please refresh the page." : null;
 
   // All handovers = latest + history
   const allHandovers = useMemo(() => {
@@ -921,7 +932,7 @@ export default function HandoverPage() {
   // Stats
   const stats = useMemo(() => {
     const total = allHandovers.length;
-    const signedOff = allHandovers.filter((h) => h.signed_off_by).length;
+    const acknowledged = allHandovers.filter((h) => h.completed_at).length;
     const withFlags = allHandovers.filter((h) => (h.flags?.length ?? 0) > 0).length;
     const totalAlerts = allHandovers.reduce(
       (sum, h) => sum + h.child_updates.reduce((s, cu) => s + (cu.alerts?.length ?? 0), 0), 0
@@ -934,7 +945,7 @@ export default function HandoverPage() {
       : null;
     const lowMoodCount = moodScores.filter((m) => m <= 4).length;
 
-    return { total, signedOff, withFlags, totalAlerts, avgMood, lowMoodCount };
+    return { total, acknowledged, withFlags, totalAlerts, avgMood, lowMoodCount };
   }, [allHandovers]);
 
   // Filtered + sorted history
@@ -987,10 +998,12 @@ export default function HandoverPage() {
           <ExportButton data={filteredHistory} columns={HANDOVER_EXPORT_COLS} filename="handover" />
           <PrintButton title="Shift Handover" subtitle="Handover Records" targetId="handover-content" />
           <SmartUploadButton variant="inline" label="Upload" uploadContext="Handover — supporting document upload" />
-          <Button size="sm" onClick={() => setShowForm((v) => !v)}>
-            <Plus className="h-3.5 w-3.5 mr-1" />
-            {showForm ? "Cancel" : "Write Handover"}
-          </Button>
+          {mayWrite && (
+            <Button size="sm" onClick={() => setShowForm((v) => !v)}>
+              <Plus className="h-3.5 w-3.5 mr-1" />
+              {showForm ? "Cancel" : "Write Handover"}
+            </Button>
+          )}
           <CaraStudioQuickActionButton context={{ record_type: "handover" }} />
         </div>
       }
@@ -1004,20 +1017,20 @@ export default function HandoverPage() {
       )}
 
       {/* ── Stats Row ── */}
-      {!isLoading && (
+      {!waiting && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
           <Card className="rounded-2xl">
             <CardContent className="pt-4 pb-3 text-center">
               <ArrowRightLeft className="h-4 w-4 text-blue-500 mx-auto mb-1" />
               <div className="text-lg font-bold text-slate-900 tabular-nums">{stats.total}</div>
-              <div className="text-[10px] text-slate-500">Total Handovers</div>
+              <div className="text-[10px] text-slate-500">Recent Handovers</div>
             </CardContent>
           </Card>
           <Card className="rounded-2xl">
             <CardContent className="pt-4 pb-3 text-center">
               <FileCheck className="h-4 w-4 text-[--cs-success] mx-auto mb-1" />
-              <div className="text-lg font-bold text-[--cs-success] tabular-nums">{stats.signedOff}</div>
-              <div className="text-[10px] text-slate-500">Signed Off</div>
+              <div className="text-lg font-bold text-[--cs-success] tabular-nums">{stats.acknowledged}</div>
+              <div className="text-[10px] text-slate-500">Acknowledged by Everyone</div>
             </CardContent>
           </Card>
           <Card className="rounded-2xl">
@@ -1055,18 +1068,15 @@ export default function HandoverPage() {
       <div className="mb-6">
         <ShiftSummaryCard
           shiftType="day"
-          onUseNotes={(notes) => {
+          onUseNotes={mayWrite ? (notes) => {
             setShowForm(true);
-            // Store notes in a data attribute for the form to pick up
-            const el = document.getElementById("handover-auto-notes");
-            if (el) el.dataset.notes = notes;
-          }}
+            setGeneralNotes((typed) => typed.includes(notes) ? typed : [typed.trim(), notes].filter(Boolean).join("\n\n"));
+          } : undefined}
         />
       </div>
-      <div id="handover-auto-notes" className="hidden" />
 
       {/* Cara Handover Builder — personalised context per incoming staff */}
-      {!isLoading && (
+      {!waiting && (
         <div className="mb-6">
           <CaraHandoverBuilder
             incomingStaffIds={
@@ -1139,14 +1149,22 @@ export default function HandoverPage() {
               <Loader2 className="h-8 w-8 animate-spin mr-2" />
               <span className="text-sm">Loading handovers...</span>
             </div>
+          ) : failed ? (
+            <EmptyState
+              icon={AlertCircle}
+              title="Handovers couldn't be loaded"
+              description="That doesn't mean there are none. Please refresh the page, and speak to the last shift if it keeps happening."
+            />
           ) : (
             <>
               {/* Write form */}
               {showForm && (
                 <WriteHandoverForm
                   youngPeople={youngPeople}
+                  generalNotes={generalNotes}
+                  setGeneralNotes={setGeneralNotes}
                   onClose={() => setShowForm(false)}
-                  onSuccess={() => setShowForm(false)}
+                  onSuccess={() => { setShowForm(false); setGeneralNotes(""); }}
                 />
               )}
 
@@ -1158,7 +1176,7 @@ export default function HandoverPage() {
                   icon={ArrowRightLeft}
                   title="No handovers yet"
                   description="Write the first handover for today — the incoming shift reads this before anything else."
-                  actions={[{ label: "Write Handover", icon: Plus, onClick: () => setShowForm(true) }]}
+                  actions={mayWrite ? [{ label: "Write Handover", icon: Plus, onClick: () => setShowForm(true) }] : []}
                 />
               )}
 
@@ -1193,8 +1211,8 @@ export default function HandoverPage() {
           <Card>
             <CardContent className="pt-5">
               <SectionHeader icon={Users}>On Shift Today</SectionHeader>
-              {isLoading ? (
-                <div className="text-xs text-slate-400 py-2">Loading...</div>
+              {waiting ? (
+                <div className="text-xs text-slate-400 py-2">{waiting}</div>
               ) : todayShifts.length === 0 ? (
                 <div className="text-xs text-slate-400 py-2">No shifts recorded</div>
               ) : (
@@ -1218,8 +1236,8 @@ export default function HandoverPage() {
           <Card>
             <CardContent className="pt-5">
               <SectionHeader icon={ClipboardList}>Pending Tasks</SectionHeader>
-              {isLoading ? (
-                <div className="text-xs text-slate-400 py-2">Loading...</div>
+              {waiting ? (
+                <div className="text-xs text-slate-400 py-2">{waiting}</div>
               ) : pendingTasks.length === 0 ? (
                 <div className="text-xs text-slate-400 py-2 flex items-center gap-1.5">
                   <CheckCircle2 className="h-3.5 w-3.5 text-[--cs-success]" />
@@ -1253,8 +1271,8 @@ export default function HandoverPage() {
           <Card>
             <CardContent className="pt-5">
               <SectionHeader icon={AlertTriangle}>Open Incidents</SectionHeader>
-              {isLoading ? (
-                <div className="text-xs text-slate-400 py-2">Loading...</div>
+              {waiting ? (
+                <div className="text-xs text-slate-400 py-2">{waiting}</div>
               ) : openIncidents.length === 0 ? (
                 <div className="text-xs text-slate-400 py-2 flex items-center gap-1.5">
                   <CheckCircle2 className="h-3.5 w-3.5 text-[--cs-success]" />
@@ -1285,8 +1303,8 @@ export default function HandoverPage() {
           <Card>
             <CardContent className="pt-5">
               <SectionHeader icon={Pill}>Medication Today</SectionHeader>
-              {youngPeople.length === 0 ? (
-                <div className="text-xs text-slate-400 py-2">Loading...</div>
+              {waiting || youngPeople.length === 0 ? (
+                <div className="text-xs text-slate-400 py-2">{waiting ?? "No young people recorded"}</div>
               ) : (
                 <div className="space-y-2">
                   {youngPeople.map((yp) => (

@@ -29,6 +29,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -260,8 +262,8 @@ export default function OfstedActionPlanPage() {
       }
     >
       <div id="print-area" className="space-y-6">
-        {/* ── inspection summary banner ─────────────────────────────── */}
-        <Card className="border-blue-200 bg-blue-50/50">
+        {/* ── inspection summary banner (the demo's inspection, so never on a live home) ── */}
+        {!isLiveTenant() && <Card className="border-blue-200 bg-blue-50/50">
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-blue-600" />
@@ -321,7 +323,7 @@ export default function OfstedActionPlanPage() {
               </div>
             </div>
           </CardContent>
-        </Card>
+        </Card>}
 
         {/* ── progress stats ─────────────────────────────────────────── */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -329,7 +331,7 @@ export default function OfstedActionPlanPage() {
             { label: "Requirements Met", value: `${requirementsMet}/${requirementsTotal}`, icon: Flag, colour: requirementsMet === requirementsTotal ? "text-emerald-600" : "text-red-600" },
             { label: "Recommendations Addressed", value: `${recommendationsAddressed}/${recommendationsTotal}`, icon: ClipboardCheck, colour: recommendationsAddressed === recommendationsTotal ? "text-emerald-600" : "text-amber-600" },
             { label: "In Progress", value: inProgressCount, icon: TrendingUp, colour: "text-amber-600" },
-            { label: "Overall Completion", value: `${totalActionable > 0 ? Math.round((completedCount / totalActionable) * 100) : null}%`, icon: CheckCircle2, colour: completedCount === totalActionable ? "text-emerald-600" : "text-blue-600" },
+            { label: "Overall Completion", value: `${formatRate(totalActionable > 0 ? Math.round((completedCount / totalActionable) * 100) : null)}`, icon: CheckCircle2, colour: completedCount === totalActionable ? "text-emerald-600" : "text-blue-600" },
           ].map((s) => (
             <div key={s.label} className="rounded-xl border bg-white p-4 flex items-center gap-3">
               <s.icon className={cn("h-5 w-5", s.colour)} />

@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useHomeId } from "@/lib/auth/use-home-id";
+import { staffNameOrText } from "@/lib/seed-data";
 import { api } from "@/hooks/use-api";
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -227,7 +228,7 @@ export default function Reg45ReportPage() {
                         {current.locked_at && (
                           <>
                             {" "}· locked {new Date(current.locked_at).toLocaleString()}{" "}
-                            by {current.locked_by}
+                            by {current.locked_by ? staffNameOrText(current.locked_by) : "—"}
                           </>
                         )}
                       </CardDescription>

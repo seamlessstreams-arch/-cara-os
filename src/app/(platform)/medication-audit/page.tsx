@@ -34,6 +34,7 @@ import { MED_AUDIT_TYPE_LABEL, MED_AUDIT_RESULT_LABEL, MED_AUDIT_MEDICATION_TYPE
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 const MEDICATION_AUDITS_KEY = "medication-audits";
 const MEDICATION_AUDITS_API = "/api/v1/medication-audits";
 
@@ -48,7 +49,7 @@ function useMedicationAudits(childId?: string) {
 function useCreateMedicationAudit() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<MedicationAuditRecord>) =>
+    mutationFn: (data: NewRecord<MedicationAuditRecord>) =>
       api.post(MEDICATION_AUDITS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [MEDICATION_AUDITS_KEY] }),
   });
@@ -73,65 +74,91 @@ const RESULT_TEXT: Record<MedAuditResult, string> = {
   satisfactory: "text-[--cs-success]", discrepancy_found: "text-[--cs-risk]", action_required: "text-[--cs-warning]", completed: "text-[var(--cs-navy)]",
 };
 
+/** What was picked for one of the yes/no checks; null when nobody checked it. */
+const answer = (picked: string) => (picked === "yes" ? true : picked === "no" ? false : null);
+
 const d = (n: number) => { const dt = new Date(); dt.setDate(dt.getDate() + n); return dt.toISOString().slice(0, 10); };
+
+const blankAudit = () => ({
+  date: todayStr(),
+  time: new Date().toTimeString().slice(0, 5),
+  child_id: "",
+  audit_type: "" as MedAuditType | "",
+  medication_name: "",
+  medication_type: "" as MedAuditMedicationType | "",
+  strength: "",
+  expected_count: "",
+  actual_count: "",
+  storage_correct: "",
+  temperature_ok: "",
+  labelling_correct: "",
+  batch_number: "",
+  expiry_date: "",
+  audited_by: currentUserId(),
+  witnessed_by: "",
+  notes: "",
+});
 
 export default function MedicationAuditPage() {
   const { data: res, isLoading } = useMedicationAudits();
   const createAudit = useCreateMedicationAudit();
   const data: MedicationAuditRecord[] = useMemo(() => res?.data ?? [], [res]);
 
-  const [maForm, setMaForm] = useState({
-    date: todayStr(),
-    time: new Date().toTimeString().slice(0, 5),
-    child_id: "",
-    audit_type: "" as MedAuditType | "",
-    medication_name: "",
-    strength: "",
-    expected_count: "",
-    actual_count: "",
-    batch_number: "",
-    expiry_date: "",
-    audited_by: currentUserId(),
-    witnessed_by: "",
-    notes: "",
-  });
+  const [maForm, setMaForm] = useState(blankAudit);
   const setMA = (k: keyof typeof maForm, v: string) => setMaForm((p) => ({ ...p, [k]: v }));
 
   const handleCreateAudit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!maForm.child_id || !maForm.audit_type || !maForm.medication_name.trim()) {
-      toast.error("Young person, audit type and medication name are required.");
+    if (!maForm.child_id || !maForm.audit_type || !maForm.medication_name.trim() || !maForm.medication_type) {
+      toast.error("Young person, audit type, medication name and medication type are required.");
       return;
     }
-    const expected = maForm.expected_count !== "" ? parseInt(maForm.expected_count) : null;
-    const actual = maForm.actual_count !== "" ? parseInt(maForm.actual_count) : null;
+    const expected = maForm.expected_count !== "" ? Number(maForm.expected_count) : null;
+    const actual = maForm.actual_count !== "" ? Number(maForm.actual_count) : null;
+    if ((expected === null) !== (actual === null)) {
+      toast.error("Please fill in both counts, or leave both blank.");
+      return;
+    }
     const discrepancy = (expected !== null && actual !== null) ? actual - expected : 0;
+    const checks = {
+      storage_correct: answer(maForm.storage_correct),
+      temperature_ok: answer(maForm.temperature_ok),
+      labelling_correct: answer(maForm.labelling_correct),
+    };
+    const answers = Object.values(checks);
+    const result: MedAuditResult =
+      discrepancy !== 0 ? "discrepancy_found"
+      : answers.includes(false) ? "action_required"
+      : expected !== null || answers.includes(true) ? "satisfactory"
+      : "completed";
     await createAudit.mutateAsync({
       date: maForm.date,
       time: maForm.time,
       audited_by: maForm.audited_by,
-      witnessed_by: maForm.witnessed_by || maForm.audited_by,
-      audit_type: maForm.audit_type as MedAuditType,
-      result: discrepancy !== 0 ? "discrepancy" as MedAuditResult : "pass" as MedAuditResult,
+      witnessed_by: maForm.witnessed_by,
+      audit_type: maForm.audit_type,
+      result,
       child_id: maForm.child_id,
       medication_name: maForm.medication_name.trim(),
-      medication_type: "tablet" as MedAuditMedicationType,
+      medication_type: maForm.medication_type,
       strength: maForm.strength,
       expected_count: expected,
       actual_count: actual,
       discrepancy,
       expiry_date: maForm.expiry_date || null,
       batch_number: maForm.batch_number,
-      storage_correct: true,
-      temperature_ok: true,
-      labelling_correct: true,
+      ...checks,
       destruction_method: "",
       destruction_witness: "",
       pharmacy_name: "",
       notes: maForm.notes,
+      action_taken: "",
+      follow_up_required: false,
+      follow_up_date: null,
+      signed_off_by: "",
     });
     toast.success("Medication audit recorded.");
-    setMaForm({ date: todayStr(), time: new Date().toTimeString().slice(0, 5), child_id: "", audit_type: "", medication_name: "", strength: "", expected_count: "", actual_count: "", batch_number: "", expiry_date: "", audited_by: currentUserId(), witnessed_by: "", notes: "" });
+    setMaForm(blankAudit());
     setShowNew(false);
   };
 
@@ -189,7 +216,7 @@ export default function MedicationAuditPage() {
     { header: "Discrepancy", accessor: (r) => String(r.discrepancy) },
     { header: "Expiry", accessor: (r) => r.expiry_date || "N/A" },
     { header: "Batch", accessor: (r) => r.batch_number },
-    { header: "Storage OK", accessor: (r) => r.storage_correct ? "Yes" : "No" },
+    { header: "Storage OK", accessor: (r) => r.storage_correct == null ? "Not checked" : r.storage_correct ? "Yes" : "No" },
     { header: "Notes", accessor: (r) => r.notes },
     { header: "Action", accessor: (r) => r.action_taken },
     { header: "Audited By", accessor: (r) => getStaffName(r.audited_by) },
@@ -275,14 +302,14 @@ export default function MedicationAuditPage() {
                         <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Expected</p><p className="text-lg font-bold">{r.expected_count ?? "—"}</p></div>
                         <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Actual</p><p className="text-lg font-bold">{r.actual_count ?? "—"}</p></div>
                         <div className={cn("rounded p-2 text-center", r.discrepancy !== 0 ? "bg-[--cs-risk-bg]" : "bg-[--cs-success-bg]")}><p className="font-medium text-xs">Discrepancy</p><p className="text-lg font-bold">{r.discrepancy}</p></div>
-                        <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Batch</p><p className="text-xs font-mono">{r.batch_number}</p></div>
+                        <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Batch</p><p className="text-xs font-mono">{r.batch_number || "—"}</p></div>
                       </div>
                     )}
 
                     <div className="grid grid-cols-3 gap-2">
-                      <div className={cn("rounded p-2 text-center text-xs", r.storage_correct ? "bg-[--cs-success-bg]" : "bg-[--cs-risk-bg]")}><p className="font-medium">Storage</p><p>{r.storage_correct ? "✓ Correct" : "✗ Issue"}</p></div>
-                      <div className={cn("rounded p-2 text-center text-xs", r.temperature_ok ? "bg-[--cs-success-bg]" : "bg-[--cs-risk-bg]")}><p className="font-medium">Temperature</p><p>{r.temperature_ok ? "✓ OK" : "✗ Issue"}</p></div>
-                      <div className={cn("rounded p-2 text-center text-xs", r.labelling_correct ? "bg-[--cs-success-bg]" : "bg-[--cs-risk-bg]")}><p className="font-medium">Labelling</p><p>{r.labelling_correct ? "✓ Correct" : "✗ Issue"}</p></div>
+                      <div className={cn("rounded p-2 text-center text-xs", r.storage_correct == null ? "bg-muted/40" : r.storage_correct ? "bg-[--cs-success-bg]" : "bg-[--cs-risk-bg]")}><p className="font-medium">Storage</p><p>{r.storage_correct == null ? "Not checked" : r.storage_correct ? "✓ Correct" : "✗ Issue"}</p></div>
+                      <div className={cn("rounded p-2 text-center text-xs", r.temperature_ok == null ? "bg-muted/40" : r.temperature_ok ? "bg-[--cs-success-bg]" : "bg-[--cs-risk-bg]")}><p className="font-medium">Temperature</p><p>{r.temperature_ok == null ? "Not checked" : r.temperature_ok ? "✓ OK" : "✗ Issue"}</p></div>
+                      <div className={cn("rounded p-2 text-center text-xs", r.labelling_correct == null ? "bg-muted/40" : r.labelling_correct ? "bg-[--cs-success-bg]" : "bg-[--cs-risk-bg]")}><p className="font-medium">Labelling</p><p>{r.labelling_correct == null ? "Not checked" : r.labelling_correct ? "✓ Correct" : "✗ Issue"}</p></div>
                     </div>
 
                     {r.expiry_date && (
@@ -300,14 +327,14 @@ export default function MedicationAuditPage() {
                       </div>
                     )}
 
-                    <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground">{r.notes}</p></div>
+                    {r.notes && <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground">{r.notes}</p></div>}
 
                     {r.action_taken && (
                       <div className="bg-amber-50 rounded-lg p-3"><p className="font-medium text-amber-800 mb-1">Action Taken</p><p className="text-amber-700 text-xs">{r.action_taken}</p></div>
                     )}
 
                     <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground">
-                      <span>Audited by: {getStaffName(r.audited_by)}{r.witnessed_by ? ` · Witnessed: ${getStaffName(r.witnessed_by)}` : ""}</span>
+                      <span>Audited by: {getStaffName(r.audited_by)}{r.witnessed_by ? ` · Witnessed: ${getStaffName(r.witnessed_by)}` : " · No witness recorded"}</span>
                       {r.follow_up_required && r.follow_up_date && <span>Follow-up: {r.follow_up_date}</span>}
                       <span>{r.signed_off_by ? `Signed off: ${getStaffName(r.signed_off_by)}` : "⚠ Awaiting sign-off"}</span>
                     </div>
@@ -338,8 +365,14 @@ export default function MedicationAuditPage() {
             <div><Label htmlFor="8932-witnessed-by">Witnessed By</Label><Select value={maForm.witnessed_by} onValueChange={(v) => setMA("witnessed_by", v)}><SelectTrigger id="8932-witnessed-by"><SelectValue placeholder="Select witness…" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => <SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>)}</SelectContent></Select></div>
             <div><Label htmlFor="8932-medication-name">Medication Name *</Label><Input id="8932-medication-name" required placeholder="e.g. Melatonin" value={maForm.medication_name} onChange={(e) => setMA("medication_name", e.target.value)} /></div>
             <div><Label htmlFor="8932-strength">Strength</Label><Input id="8932-strength" placeholder="e.g. 3mg" value={maForm.strength} onChange={(e) => setMA("strength", e.target.value)} /></div>
+            <div className="col-span-2"><Label htmlFor="8932-medication-type">Medication Type *</Label><Select value={maForm.medication_type} onValueChange={(v) => setMA("medication_type", v)}><SelectTrigger id="8932-medication-type"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{(Object.keys(MED_AUDIT_MEDICATION_TYPE_LABEL) as MedAuditMedicationType[]).map((k) => (<SelectItem key={k} value={k}>{MED_AUDIT_MEDICATION_TYPE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
             <div><Label htmlFor="8932-expected-count">Expected Count</Label><Input id="8932-expected-count" type="number" value={maForm.expected_count} onChange={(e) => setMA("expected_count", e.target.value)} /></div>
             <div><Label htmlFor="8932-actual-count">Actual Count</Label><Input id="8932-actual-count" type="number" value={maForm.actual_count} onChange={(e) => setMA("actual_count", e.target.value)} /></div>
+            <div className="col-span-2 grid grid-cols-3 gap-4">
+              {([["storage_correct", "Stored correctly?"], ["temperature_ok", "Temperature OK?"], ["labelling_correct", "Labelled correctly?"]] as const).map(([key, question]) => (
+                <div key={key}><Label htmlFor={`8932-${key}`}>{question}</Label><Select value={maForm[key]} onValueChange={(v) => setMA(key, v)}><SelectTrigger id={`8932-${key}`}><SelectValue placeholder="Not checked" /></SelectTrigger><SelectContent><SelectItem value="yes">Yes</SelectItem><SelectItem value="no">No</SelectItem><SelectItem value="not_checked">Not checked</SelectItem></SelectContent></Select></div>
+              ))}
+            </div>
             <div><Label htmlFor="8932-batch-number">Batch Number</Label><Input id="8932-batch-number" placeholder="e.g. MEL-2024-8842" value={maForm.batch_number} onChange={(e) => setMA("batch_number", e.target.value)} /></div>
             <div><Label htmlFor="8932-expiry-date">Expiry Date</Label><Input id="8932-expiry-date" type="date" value={maForm.expiry_date} onChange={(e) => setMA("expiry_date", e.target.value)} /></div>
             <div className="col-span-2"><Label htmlFor="8932-notes">Notes</Label><Textarea id="8932-notes" placeholder="Audit findings…" rows={3} value={maForm.notes} onChange={(e) => setMA("notes", e.target.value)} /></div>

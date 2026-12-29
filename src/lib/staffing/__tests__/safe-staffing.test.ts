@@ -9,13 +9,18 @@ const staff = (n: number, type = "day"): StaffOnShiftLite[] =>
   Array.from({ length: n }, (_, i) => ({ staff_id: `s${i}`, name: `S${i}`, shift_type: type }));
 
 describe("currentPeriod", () => {
-  it("classifies night 22:00–06:59, day otherwise", () => {
-    expect(currentPeriod("2026-09-20T23:00:00Z")).toBe("night");
-    expect(currentPeriod("2026-09-20T03:00:00Z")).toBe("night");
-    expect(currentPeriod("2026-09-20T06:59:00Z")).toBe("night");
-    expect(currentPeriod("2026-09-20T07:00:00Z")).toBe("day");
-    expect(currentPeriod("2026-09-20T14:00:00Z")).toBe("day");
-    expect(currentPeriod("2026-09-20T21:59:00Z")).toBe("day");
+  it("classifies night 22:00–06:59 by the home's clock, day otherwise", () => {
+    expect(currentPeriod("2026-01-20T22:00:00Z")).toBe("night");
+    expect(currentPeriod("2026-01-20T06:59:00Z")).toBe("night");
+    expect(currentPeriod("2026-01-20T07:00:00Z")).toBe("day");
+    expect(currentPeriod("2026-01-20T21:59:00Z")).toBe("day");
+  });
+
+  it("follows the clocks going forward, when UTC is an hour behind", () => {
+    expect(currentPeriod("2026-09-20T21:00:00Z")).toBe("night"); // 22:00
+    expect(currentPeriod("2026-09-20T05:59:00Z")).toBe("night"); // 06:59
+    expect(currentPeriod("2026-09-20T06:00:00Z")).toBe("day"); // 07:00
+    expect(currentPeriod("2026-09-20T20:59:00Z")).toBe("day"); // 21:59
   });
 });
 

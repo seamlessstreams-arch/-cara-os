@@ -7,9 +7,10 @@
 // Role-gated via cara.analyse_risk. Persists a high-severity practice flag.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { saveFailure } from "@/lib/http/storage-error";
+import { dal } from "@/lib/db";
 import { NextResponse, type NextRequest } from "next/server";
 import { analyzePractice } from "@/lib/cara-practice/cara-practice-engine";
-import { db } from "@/lib/db/store";
 import { getRequestIdentity } from "@/lib/auth-guard";
 import { appRoleToCaraRole, checkCaraAccess } from "@/lib/cara/cara-permissions";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -17,6 +18,14 @@ import { readJsonBody } from "@/lib/http/read-json";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  try {
+    return await record(req);
+  } catch (err) {
+    return saveFailure("This LADO check", err);
+  }
+}
+
+async function record(req: NextRequest) {
   let body: { childId?: string; staffId?: string; concern?: string; context?: Record<string, unknown>; homeId?: string; tenantId?: string; persist?: boolean };
   try {
     const __parsed = await readJsonBody(req);
@@ -57,7 +66,7 @@ export async function POST(req: NextRequest) {
   const ladoFlag = output.flags.find((f) => f.flagType === "lado_consideration");
   let flagId: string | null = null;
   if (body.persist !== false && ladoFlag) {
-    const rec = db.caraPracticeFlags.create({
+    const rec = await dal.caraPracticeFlags.create({
       tenant_id: body.tenantId ?? null,
       child_id: body.childId ?? null,
       staff_id: body.staffId ?? null,

@@ -8,6 +8,7 @@
 import React, { useState, use } from "react";
 import { useRouter } from "next/navigation";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Avatar } from "@/components/ui/avatar";
@@ -442,12 +443,12 @@ export default function StaffProfilePage({ params }: { params: Promise<{ id: str
                 <div>
                   <div className="flex justify-between text-xs mb-1">
                     <span className="text-[var(--cs-text-muted)]">Training Compliance</span>
-                    <span className="font-medium text-[var(--cs-navy)]">{training.length > 0 ? Math.round((completedTraining / training.length) * 100) : null}%</span>
+                    <span className="font-medium text-[var(--cs-navy)]">{formatRate(training.length > 0 ? Math.round((completedTraining / training.length) * 100) : null)}</span>
                   </div>
                   <div className="h-2 rounded-full bg-slate-100">
                     <div
                       className={cn("h-2 rounded-full transition-all", expiredTraining > 0 ? "bg-red-500" : expiringSoon > 0 ? "bg-amber-400" : "bg-emerald-500")}
-                      style={{ width: `${training.length > 0 ? Math.round((completedTraining / training.length) * 100) : null}%` }}
+                      style={{ width: `${(training.length > 0 ? Math.round((completedTraining / training.length) * 100) : null) ?? 0}%` }}
                     />
                   </div>
                 </div>
@@ -853,7 +854,7 @@ export default function StaffProfilePage({ params }: { params: Promise<{ id: str
                           </div>
                         </div>
                         <div className="text-center">
-                          <div className={`text-lg font-bold tabular-nums ${domain.colour}`}>{pct}%</div>
+                          <div className={`text-lg font-bold tabular-nums ${domain.colour}`}>{formatRate(pct)}</div>
                           <div className="text-[10px] font-medium text-[var(--cs-text-secondary)] leading-tight">{domain.label}</div>
                           {total > 0 ? (
                             <div className="text-[9px] text-[var(--cs-text-muted)] mt-0.5">{compliant}/{total} compliant</div>

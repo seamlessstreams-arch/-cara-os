@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { ChildOptions } from "@/components/young-people/child-select";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
@@ -211,9 +212,7 @@ export default function ContactPlansPage() {
           onChange={(e) => setFilterYP(e.target.value)}
         >
           <option value="all">All Young People</option>
-          <option value="yp_alex">{getYPName("yp_alex")}</option>
-          <option value="yp_jordan">{getYPName("yp_jordan")}</option>
-          <option value="yp_casey">{getYPName("yp_casey")}</option>
+          <ChildOptions />
         </select>
 
         <select

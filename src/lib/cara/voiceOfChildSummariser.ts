@@ -416,7 +416,7 @@ function buildTemplatedDraft(
     unmet: string[];
   },
 ): { narrativeDraft: string; ofstedSummary: string } {
-  const child = input.childPseudonym ?? input.childId;
+  const child = input.childPseudonym ?? "the child";
   const periodLine =
     input.periodStart && input.periodEnd
       ? ` covering the period from ${input.periodStart} to ${input.periodEnd}`
@@ -472,7 +472,7 @@ function buildTemplatedDraft(
 
   if (computed.unmet.length > 0) {
     paragraphs.push(
-      `${child} has expressed feeling unheard or that their wishes are unmet. The records show: ${computed.unmet.join(" ")} This should be triangulated with the advocate and the IRO, and considered alongside the current placement plan.`,
+      `${child[0].toUpperCase()}${child.slice(1)} has expressed feeling unheard or that their wishes are unmet. The records show: ${computed.unmet.join(" ")} This should be triangulated with the advocate and the IRO, and considered alongside the current placement plan.`,
     );
   }
 
@@ -528,7 +528,7 @@ async function enhanceWithLlm(
   ].join("\n");
 
   const userMessage = [
-    `CHILD REFERENCE: ${input.childPseudonym ?? input.childId}`,
+    `CHILD REFERENCE: ${input.childPseudonym ?? "the child"}`,
     input.periodStart && input.periodEnd
       ? `PERIOD: ${input.periodStart} to ${input.periodEnd}`
       : "",

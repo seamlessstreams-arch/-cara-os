@@ -79,14 +79,7 @@ function useUpdateSupervision() {
   const qc = useQueryClient();
   return useMutation<Supervision, Error, { id: string } & Partial<Supervision> & { action?: string }>({
     mutationFn: async ({ id, ...data }) => {
-      const res = await fetch(`${SUPERVISION_API}/${id}`, {
-        method: "PATCH",
-        headers: supervisionAuthHeaders(),
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to update supervision");
-      const json: { data: Supervision } = await res.json();
-      return json.data;
+      return (await api.patch<{ data: Supervision }>(`/supervision/${id}`, data)).data;
     },
     onSuccess: (sup) => {
       qc.invalidateQueries({ queryKey: SUPERVISION_KEYS.all });

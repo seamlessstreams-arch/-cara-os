@@ -7,7 +7,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Avatar } from "@/components/ui/avatar";
-import { Progress } from "@/components/ui/progress";
 import {
   CalendarDays,
   Search,
@@ -32,7 +31,6 @@ import {
 } from "lucide-react";
 import { getStaffName } from "@/lib/seed-data";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { currentUserId } from "@/lib/auth/current-user";
 import { toast } from "sonner";
 import { api } from "@/hooks/use-api";
 
@@ -76,6 +74,9 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { useAuthContext } from "@/contexts/auth-context";
 // ── Leave queries (inlined from use-leave) ───────────────────────────────────
 
 interface LeaveMeta {
@@ -160,32 +161,25 @@ const STATUS_COLORS: Record<string, string> = {
   cancelled: "bg-slate-100 text-[var(--cs-text-muted)]",
 };
 
-// Leave entitlement per person (mock — would come from HR integration)
-const ENTITLEMENTS: Record<string, { total: number; taken: number; pending: number; remaining: number }> = {
-  staff_darren:    { total: 33, taken: 8,  pending: 0, remaining: 25 },
-  staff_ryan:      { total: 28, taken: 5,  pending: 5, remaining: 18 },
-  staff_anna:      { total: 28, taken: 15, pending: 0, remaining: 13 },
-  staff_chervelle: { total: 25, taken: 6,  pending: 1, remaining: 18 },
-  staff_edward:    { total: 25, taken: 12, pending: 0, remaining: 13 },
-  staff_diane:     { total: 25, taken: 3,  pending: 0, remaining: 22 },
-  staff_lackson:   { total: 25, taken: 7,  pending: 2, remaining: 16 },
-  staff_mirela:    { total: 25, taken: 4,  pending: 0, remaining: 21 },
-};
-
-// Sickness / Bradford Factor (mock — would come from HR integration)
-const SICKNESS_STATS: Record<string, { episodes: number; days: number; bradford: number; lastSick: string | null }> = {
-  staff_darren:    { episodes: 0, days: 0, bradford: 0,  lastSick: null },
-  staff_ryan:      { episodes: 1, days: 2, bradford: 2,  lastSick: daysFromNow(-40) },
-  staff_anna:      { episodes: 2, days: 5, bradford: 20, lastSick: daysFromNow(-3) },
-  staff_chervelle: { episodes: 1, days: 1, bradford: 1,  lastSick: daysFromNow(-60) },
-  staff_edward:    { episodes: 0, days: 0, bradford: 0,  lastSick: null },
-  staff_diane:     { episodes: 3, days: 7, bradford: 63, lastSick: daysFromNow(-15) },
-  staff_lackson:   { episodes: 1, days: 3, bradford: 3,  lastSick: daysFromNow(-20) },
-  staff_mirela:    { episodes: 0, days: 0, bradford: 0,  lastSick: null },
-};
+/** What the leave record says about one person over the last year. Cara doesn't hold
+ *  how many days anybody is entitled to, so only what has been taken is shown. */
+function leaveTaken(requests: LeaveRequest[], staffId: string) {
+  const own = requests.filter((r) => r.staff_id === staffId && r.start_date >= daysFromNow(-365));
+  const annual = own.filter((r) => r.leave_type === "annual_leave");
+  const days = (list: LeaveRequest[]) => list.reduce((sum, r) => sum + (r.total_days ?? 0), 0);
+  const sick = own.filter((r) => r.leave_type === "sick" && (r.status === "approved" || r.status === "pending"));
+  return {
+    annualTaken: days(annual.filter((r) => r.status === "approved")),
+    annualPending: days(annual.filter((r) => r.status === "pending")),
+    episodes: sick.length,
+    sickDays: days(sick),
+    bradford: sick.length ** 2 * days(sick),
+    lastSick: sick.map((r) => r.start_date).sort().at(-1) ?? null,
+  };
+}
 
 function BradfordBadge({ score }: { score: number }) {
-  if (score === 0) return <Badge className="text-[9px] rounded-full bg-emerald-100 text-emerald-700">No issues</Badge>;
+  if (score === 0) return <Badge className="text-[9px] rounded-full bg-slate-100 text-[var(--cs-text-muted)]">0</Badge>;
   if (score < 10) return <Badge className="text-[9px] rounded-full bg-blue-100 text-blue-700">Low ({score})</Badge>;
   if (score < 50) return <Badge className="text-[9px] rounded-full bg-amber-100 text-amber-700">Medium ({score})</Badge>;
   return <Badge className="text-[9px] rounded-full bg-red-100 text-red-700">High ({score})</Badge>;
@@ -235,7 +229,7 @@ function RequestLeaveDialog({
 }) {
   const create = useCreateLeave();
   const [form, setForm] = useState({
-    staff_id: "",
+    staff_id: staff.length === 1 ? staff[0].id : "",
     leave_type: "annual_leave",
     start_date: todayStr(),
     end_date: todayStr(),
@@ -256,8 +250,8 @@ function RequestLeaveDialog({
     if (totalDays < 1) { setError("The end date must be on or after the start date."); return; }
     setError("");
     create.mutate(
-      { ...form, total_days: totalDays, status: "pending" } as Parameters<typeof create.mutate>[0],
-      { onSuccess: () => onClose(), onError: () => setError("Could not save the request. Please try again.") },
+      { ...form, leave_type: form.leave_type as LeaveRequest["leave_type"], status: "pending" },
+      { onSuccess: onClose },
     );
   }
 
@@ -274,7 +268,7 @@ function RequestLeaveDialog({
 
         <div className="space-y-4">
           <div>
-            <label htmlFor="7a94-staff-member" className="text-xs font-semibold text-[var(--cs-text-secondary)] block mb-1">Staff member</label>
+            <label htmlFor="7a94-staff-member" className="text-xs font-semibold text-[var(--cs-text-secondary)] block mb-1">Staff member *</label>
             <select id="7a94-staff-member"
               value={form.staff_id}
               onChange={(e) => setForm((f) => ({ ...f, staff_id: e.target.value }))}
@@ -341,17 +335,13 @@ function RTWPanel({ req, onClose }: { req: LeaveRequest; onClose: () => void }) 
   const [notes, setNotes] = useState("");
   const [signed, setSigned] = useState(false);
   const qc = useQueryClient();
-  // The interview is recorded on the leave request itself (return_to_work_*
-  // fields). The button existed but wrote nothing, so "RTW needed" never
-  // cleared. Server-side the catch-all PATCH resolves the actor; the
-  // return_to_work_by shown here is the demo/session convention.
+  // The interview is recorded on the leave request itself. The server adds who
+  // held it and when.
   const complete = useMutation({
     mutationFn: () =>
       api.patch<{ data: LeaveRequest }>("/leave", {
         id: req.id,
         return_to_work_completed: true,
-        return_to_work_date: todayStr(),
-        return_to_work_by: currentUserId(),
         return_to_work_notes: notes.trim(),
       }),
     onSuccess: () => {
@@ -401,6 +391,9 @@ function RTWPanel({ req, onClose }: { req: LeaveRequest; onClose: () => void }) 
 
 export default function LeavePage() {
   const qc = useQueryClient();
+  const { can } = usePermissions();
+  const { currentUser } = useAuthContext();
+  const mayDecide = can(PERMISSIONS.APPROVE_LEAVE);
   const [tab, setTab] = useState<Tab>("overview");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [search, setSearch] = useState("");
@@ -417,7 +410,12 @@ export default function LeavePage() {
 
   const isLoading = leaveQuery.isPending || staffQuery.isPending;
   const apiLeave = useMemo(() => leaveQuery.data?.data ?? [], [leaveQuery.data]);
+  const failed = leaveQuery.isError && !leaveQuery.data;
   const activeStaff = (staffQuery.data?.data ?? []).filter((s) => s.is_active && s.role !== "responsible_individual");
+  const justMe = activeStaff.filter((s) => s.id === currentUser?.id);
+  // Without permission to see everybody's leave the server only sends your own, so
+  // the others would look as if they had never been off.
+  const shownStaff = can(PERMISSIONS.VIEW_LEAVE) ? activeStaff : justMe;
 
   // Apply local overrides on top of API data
   const leaveRequests = useMemo<LeaveRequest[]>(() => {
@@ -435,8 +433,6 @@ export default function LeavePage() {
       api.patch<{ data: LeaveRequest }>("/leave", {
         id,
         status,
-        approved_by: currentUserId(),
-        approved_at: new Date().toISOString(),
       }),
     onMutate: ({ id, status }) => setStatusOverrides((prev) => ({ ...prev, [id]: status })),
     onError: (err, { id }) => {
@@ -511,7 +507,7 @@ export default function LeavePage() {
       )}
 
       {showRequest && (
-        <RequestLeaveDialog staff={activeStaff} onClose={() => setShowRequest(false)} />
+        <RequestLeaveDialog staff={mayDecide ? activeStaff : justMe} onClose={() => setShowRequest(false)} />
       )}
 
       <div id="leave-content" className="space-y-6">
@@ -522,7 +518,15 @@ export default function LeavePage() {
           </div>
         )}
 
-        {!isLoading && (
+        {failed && (
+          <EmptyState
+            icon={AlertTriangle}
+            title="Leave couldn't be loaded"
+            description="That doesn't mean nobody is off. Please refresh the page."
+          />
+        )}
+
+        {!isLoading && !failed && (
           <>
             {/* Alert: RTW needed */}
             {rtwPending.length > 0 && (
@@ -531,7 +535,9 @@ export default function LeavePage() {
                 <div className="flex-1">
                   <div className="text-sm font-semibold text-red-800">{rtwPending.length} return-to-work interview{rtwPending.length > 1 ? "s" : ""} outstanding</div>
                   <div className="flex flex-wrap gap-2 mt-2">
-                    {rtwPending.map((r) => (
+                    {rtwPending.map((r) => !mayDecide ? (
+                      <span key={r.id} className="text-xs text-red-700">{getStaffName(r.staff_id)}</span>
+                    ) : (
                       <button
                         key={r.id}
                         onClick={() => { setSelectedReq(r); setShowRTW(true); }}
@@ -590,24 +596,20 @@ export default function LeavePage() {
                 <div className="lg:col-span-2 space-y-5">
                   <Card>
                     <CardHeader className="pb-2">
-                      <CardTitle className="text-base flex items-center gap-2"><Users className="h-4 w-4 text-blue-500" />Leave Entitlements — {new Date().getFullYear()}</CardTitle>
+                      <CardTitle className="text-base flex items-center gap-2"><Users className="h-4 w-4 text-blue-500" />Annual Leave — Last 12 Months</CardTitle>
                     </CardHeader>
                     <CardContent>
                       <div className="space-y-3">
-                        {activeStaff.map((staff) => {
-                          const ent = ENTITLEMENTS[staff.id] || { total: 25, taken: 0, pending: 0, remaining: 25 };
-                          const pct = ent.total > 0 ? Math.round((ent.taken / ent.total) * 100) : null;
+                        {shownStaff.map((staff) => {
+                          const { annualTaken, annualPending } = leaveTaken(leaveRequests, staff.id);
                           return (
-                            <div key={staff.id} className="space-y-1.5">
-                              <div className="flex items-center gap-3">
-                                <Avatar name={staff.full_name} size="xs" />
-                                <span className="text-sm font-medium text-[var(--cs-navy)] flex-1">{staff.full_name}</span>
-                                <div className="text-xs text-[var(--cs-text-muted)] text-right">
-                                  <span className="font-semibold text-[var(--cs-navy)]">{ent.taken}</span>/{ent.total} taken
-                                  {ent.pending > 0 && <span className="text-amber-600 ml-1">+{ent.pending} pending</span>}
-                                </div>
+                            <div key={staff.id} className="flex items-center gap-3">
+                              <Avatar name={staff.full_name} size="xs" />
+                              <span className="text-sm font-medium text-[var(--cs-navy)] flex-1">{staff.full_name}</span>
+                              <div className="text-xs text-[var(--cs-text-muted)] text-right">
+                                <span className="font-semibold text-[var(--cs-navy)]">{annualTaken}</span> day{annualTaken === 1 ? "" : "s"} approved
+                                {annualPending > 0 && <span className="text-amber-600 ml-1">+{annualPending} pending</span>}
                               </div>
-                              <Progress value={(pct ?? 0)} color={(pct ?? 0) > 80 ? "bg-amber-500" : "bg-blue-500"} className="h-1.5" />
                             </div>
                           );
                         })}
@@ -665,14 +667,14 @@ export default function LeavePage() {
                                 <span className="text-xs text-amber-700">{r.total_days}d</span>
                               </div>
                               <div className="text-xs text-[var(--cs-text-muted)] mt-0.5">{formatDate(r.start_date)} – {formatDate(r.end_date)}</div>
-                              <div className="flex gap-2 mt-2">
+                              {mayDecide && <div className="flex gap-2 mt-2">
                                 <Button size="sm" className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 flex-1" onClick={() => handleApprove(r.id)}>
                                   <CheckCircle2 className="h-3 w-3 mr-1" />Approve
                                 </Button>
                                 <Button size="sm" variant="outline" className="h-7 text-xs flex-1 border-red-200 text-red-600 hover:bg-red-50" onClick={() => handleDecline(r.id)}>
                                   <XCircle className="h-3 w-3 mr-1" />Decline
                                 </Button>
-                              </div>
+                              </div>}
                             </div>
                           ))}
                         </div>
@@ -751,7 +753,7 @@ export default function LeavePage() {
                             <div key={i} className="text-[9px] text-center text-[var(--cs-text-muted)]">{i + 1}</div>
                           ))}
                         </div>
-                        {activeStaff.map((staff) => {
+                        {shownStaff.map((staff) => {
                           const staffLeave = leaveRequests.filter((r) => r.staff_id === staff.id && r.status === "approved");
                           return (
                             <React.Fragment key={staff.id}>
@@ -812,14 +814,14 @@ export default function LeavePage() {
                 <div className="rounded-2xl bg-blue-50 border border-blue-200 p-4 flex items-start gap-3">
                   <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
                   <div className="text-xs text-blue-800">
-                    <strong>Bradford Factor</strong> = (number of episodes)² × total days absent. Score over 50 triggers a management review. Score over 200 may lead to formal action.
+                    <strong>Bradford Factor</strong> = (number of episodes)² × total days absent, from the sick leave recorded here in the last 12 months. Score over 50 triggers a management review. Score over 200 may lead to formal action.
                   </div>
                 </div>
                 <Card>
                   <CardContent className="pt-4">
                     <div className="space-y-2">
-                      {activeStaff.map((staff) => {
-                        const sick = SICKNESS_STATS[staff.id] || { episodes: 0, days: 0, bradford: 0, lastSick: null };
+                      {shownStaff.map((staff) => {
+                        const sick = leaveTaken(leaveRequests, staff.id);
                         return (
                           <div key={staff.id} className="flex items-center gap-4 rounded-xl px-3 py-3 hover:bg-[var(--cs-surface)] transition-colors">
                             <Avatar name={staff.full_name} size="sm" />
@@ -832,7 +834,7 @@ export default function LeavePage() {
                               <div className="text-[10px] text-[var(--cs-text-muted)]">Episodes</div>
                             </div>
                             <div className="text-center">
-                              <div className="text-sm font-semibold text-[var(--cs-navy)]">{sick.days}</div>
+                              <div className="text-sm font-semibold text-[var(--cs-navy)]">{sick.sickDays}</div>
                               <div className="text-[10px] text-[var(--cs-text-muted)]">Days</div>
                             </div>
                             <div className="text-center min-w-24">
@@ -842,7 +844,7 @@ export default function LeavePage() {
                             {sick.lastSick ? (
                               <div className="text-right text-xs text-[var(--cs-text-muted)]">Last: {formatDate(sick.lastSick)}</div>
                             ) : (
-                              <div className="text-right text-xs text-emerald-600 font-medium">No absences</div>
+                              <div className="text-right text-xs text-[var(--cs-text-muted)]">None recorded</div>
                             )}
                           </div>
                         );

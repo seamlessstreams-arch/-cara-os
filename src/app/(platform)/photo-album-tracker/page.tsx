@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { ChildSelect } from "@/components/young-people/child-select";
+import { ChildSelect, useChildren } from "@/components/young-people/child-select";
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -70,7 +71,8 @@ export default function PhotoAlbumTrackerPage() {
   const [sortBy, setSortBy] = useState("name");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const { data: res, isLoading } = usePhotoAlbumRecords();
+  const { children } = useChildren();
+  const { data: res, isLoading, error } = usePhotoAlbumRecords();
   const records = useMemo(() => res?.data ?? [], [res]);
 
   const filtered = useMemo(() => {
@@ -109,6 +111,7 @@ export default function PhotoAlbumTrackerPage() {
       }
     >
       {isLoading && <p className="text-center py-12 text-muted-foreground">Loading…</p>}
+      {error && !res && <FeedError error={error} />}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="rounded-xl border bg-white p-4 text-center">
@@ -116,7 +119,7 @@ export default function PhotoAlbumTrackerPage() {
           <p className="text-xs text-muted-foreground">Active Albums</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildOwn ? "100%" : `${records.filter((p) => p.child_owns_album).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{records.length === 0 ? "—" : allChildOwn ? "100%" : `${records.filter((p) => p.child_owns_album).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Child-Owned</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
@@ -124,7 +127,7 @@ export default function PhotoAlbumTrackerPage() {
           <p className="text-xs text-muted-foreground">Photos Curated</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-purple-600">{uniqueChildren}/3</p>
+          <p className="text-2xl font-bold text-purple-600">{uniqueChildren}/{children.length}</p>
           <p className="text-xs text-muted-foreground">Children with Albums</p>
         </div>
       </div>

@@ -13,7 +13,6 @@ import type { NotebookInput } from "./notebook-briefing";
 import { buildNotebookTimeline } from "./notebook-timeline";
 import type { RelationalTimeline } from "@/lib/relational-timeline/relational-timeline-engine";
 import { buildNotebookMindMap, type NotebookMindMap } from "./notebook-mindmap";
-import { getCaraLearningProfileByChild } from "@/lib/supabase/cara-persist";
 import { buildNotebookOutcomes } from "./notebook-outcomes";
 import type { OutcomeIntelligence } from "@/lib/outcome-intelligence/outcome-intelligence-engine";
 
@@ -122,7 +121,7 @@ export async function gatherNotebookMindMap(childId: string): Promise<NotebookMi
 
   const [incidents, profile, timeline] = await Promise.all([
     dal.incidents.findAll({ child_id: childId }),
-    getCaraLearningProfileByChild(childId).catch(() => null),
+    dal.caraLearningProfiles.findByChild(childId),
     gatherNotebookTimeline(childId),
   ]);
   const p = r(profile);
@@ -164,7 +163,7 @@ export async function gatherNotebookOutcomes(childId: string): Promise<OutcomeIn
     dal.missingEpisodes.findAll({ child_id: childId }),
     dal.educationRecords.findAll({ child_id: childId }),
     dal.lacReviews.findAll({ child_id: childId }),
-    getCaraLearningProfileByChild(childId).catch(() => null),
+    dal.caraLearningProfiles.findByChild(childId),
   ]);
   const name = s(c.full_name) || [c.first_name, c.last_name].filter(Boolean).join(" ") || s(c.preferred_name) || s(c.first_name) || childId;
 

@@ -17,7 +17,8 @@ export interface FireDrillInput {
   drill_type: string;     // fire_drill | evacuation | lockdown | bomb_threat | flood | equipment_check
   evacuation_time_seconds: number | null;
   result: string;         // satisfactory | issues_identified | failed | not_completed
-  all_present: boolean;
+  /** null when nobody has said. */
+  all_present: boolean | null;
   children_present: string[];
   staff_present: string[];
   issues: string;
@@ -265,7 +266,7 @@ export function computeHomeFireSafety(
 
   const participation: ParticipationProfile = {
     drills_all_present: allPresent.length,
-    all_present_rate: rate(allPresent.length, participationDrills.length),
+    all_present_rate: rate(allPresent.length, participationDrills.filter((d) => d.all_present !== null).length),
     avg_children_per_drill:
       childCounts.length > 0
         ? Math.round((childCounts.reduce((s, n) => s + n, 0) / childCounts.length) * 10) / 10

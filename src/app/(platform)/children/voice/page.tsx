@@ -17,7 +17,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { cn, todayStr } from "@/lib/utils";
+import { FeedError } from "@/components/audit/feed-error";
+import { useStaffName } from "@/components/staff/staff-select";
+import { useRecordChildren } from "@/components/young-people/use-record-children";
+import { useHomeId } from "@/lib/auth/use-home-id";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import {
   MessageCircle,
   Heart,
@@ -45,14 +50,14 @@ function useVoiceEntries(params?: {
   childId?: string;
   homeId?: string;
   category?: string;
-}) {
+}, enabled = true) {
   const query = new URLSearchParams();
   if (params?.childId) query.set("childId", params.childId);
   if (params?.homeId) query.set("homeId", params.homeId);
   if (params?.category) query.set("category", params.category);
 
   return useQuery({
-    queryKey: ["il", "voice", params],
+    queryKey: ["il", "voice", params], enabled,
     queryFn: () => ilFetch<{ ok: boolean; entries: unknown[]; persisted: boolean }>(`/voice?${query}`),
   });
 }
@@ -127,21 +132,16 @@ const CATEGORY_META: Record<VoiceCategory, { label: string; color: string; icon:
   general_wellbeing: { label: "General Wellbeing", color: "bg-[var(--cs-cara-gold-bg)] text-[var(--cs-navy)]", icon: <Smile className="h-3.5 w-3.5" /> },
 };
 
-const CHILDREN = [
-  { id: "child-a", name: "Child A" },
-  { id: "child-b", name: "Child B" },
-  { id: "child-c", name: "Child C" },
-];
-
-
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function VoiceOfTheChildPage() {
-  const [selectedChild, setSelectedChild] = useState("child-a");
+  const { children, childId: selectedChild, childName, setChildId: setSelectedChild } = useRecordChildren();
+  const homeId = useHomeId();
+  const nameOf = useStaffName();
   const [showAddForm, setShowAddForm] = useState(false);
 
   /* ── API hooks ─────────────────────────────────────────────────────────── */
-  const { data: apiData } = useVoiceEntries();
+  const { data: apiData, error } = useVoiceEntries({ childId: selectedChild }, !!selectedChild);
   const createEntry = useCreateVoiceEntry();
 
   const entries = useMemo<VoiceEntry[]>(
@@ -182,7 +182,7 @@ export default function VoiceOfTheChildPage() {
   }, [entries]);
 
   const [newCategory, setNewCategory] = useState<VoiceCategory>("wishes_and_feelings");
-  const [newDate, setNewDate] = useState("2026-05-05");
+  const [newDate, setNewDate] = useState(todayStr());
   const [newChildWords, setNewChildWords] = useState("");
   const [newSummary, setNewSummary] = useState("");
   const [newActionTaken, setNewActionTaken] = useState("");
@@ -204,7 +204,7 @@ export default function VoiceOfTheChildPage() {
               <SelectValue placeholder="Select child" />
             </SelectTrigger>
             <SelectContent>
-              {CHILDREN.map((c) => (
+              {children.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
                   {c.name}
                 </SelectItem>
@@ -214,6 +214,7 @@ export default function VoiceOfTheChildPage() {
           <Button
             variant="outline"
             size="sm"
+            disabled={!selectedChild}
             onClick={() => setShowAddForm(!showAddForm)}
           >
             {showAddForm ? (
@@ -231,7 +232,7 @@ export default function VoiceOfTheChildPage() {
             <CardHeader>
               <CardTitle className="text-sm flex items-center gap-2">
                 <MessageCircle className="h-4 w-4 text-indigo-600" />
-                New Voice Entry
+                New Voice Entry for {childName}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -255,6 +256,7 @@ export default function VoiceOfTheChildPage() {
                   <label htmlFor="3658-date" className="text-sm font-medium">Date</label>
                   <input id="3658-date"
                     type="date"
+                    max={todayStr()}
                     className="w-full p-2 text-sm border rounded-md"
                     value={newDate}
                     onChange={(e) => setNewDate(e.target.value)}
@@ -262,7 +264,7 @@ export default function VoiceOfTheChildPage() {
                 </div>
               </div>
               <div className="space-y-2">
-                <label htmlFor="3658-child-apos-s-words" className="text-sm font-medium">Child&apos;s Words</label>
+                <label htmlFor="3658-child-apos-s-words" className="text-sm font-medium">Child&apos;s Words *</label>
                 <textarea id="3658-child-apos-s-words"
                   className="w-full min-h-[80px] p-3 text-sm border rounded-md resize-y focus:outline-none focus:ring-2 focus:ring-[var(--cs-cara-gold)]/30"
                   placeholder="Record exactly what the child said, in their own words..."
@@ -304,11 +306,11 @@ export default function VoiceOfTheChildPage() {
                 <Button
                   size="sm"
                   className="bg-[var(--cs-navy)] hover:bg-[var(--cs-navy)]/90 text-white"
-                  disabled={!newChildWords.trim() || createEntry.isPending}
+                  disabled={!newChildWords.trim() || !newDate || createEntry.isPending}
                   onClick={() => {
                     createEntry.mutate({
                       childId: selectedChild,
-                      homeId: "oak-house",
+                      homeId,
                       category: newCategory,
                       entryDate: newDate,
                       childWords: newChildWords,
@@ -335,6 +337,9 @@ export default function VoiceOfTheChildPage() {
 
         {/* Voice Timeline */}
         <div className="space-y-4">
+          {error ? <Card><FeedError error={error} /></Card> : apiData && entries.length === 0 && (
+            <Card><CardContent className="p-5 text-sm text-muted-foreground">Nothing recorded in {childName || "this child"}&apos;s own words yet.</CardContent></Card>
+          )}
           {entries.map((entry) => (
             <Card key={entry.id} className="border-indigo-100 hover:border-indigo-200 transition-colors">
               <CardContent className="p-5 space-y-3">
@@ -359,7 +364,7 @@ export default function VoiceOfTheChildPage() {
                     {new Date(entry.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    Recorded by {entry.staffMember}
+                    Recorded by {isLiveTenant() ? nameOf(entry.staffMember) : entry.staffMember}
                   </span>
                 </div>
 
@@ -391,7 +396,7 @@ export default function VoiceOfTheChildPage() {
                 <SmartLinkPanel
                   sourceType="key_work"
                   sourceId={entry.id}
-                  homeId="oak-house"
+                  homeId={homeId}
                   childId={selectedChild}
                   category={entry.category}
                   compact

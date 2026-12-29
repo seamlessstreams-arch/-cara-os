@@ -53,6 +53,8 @@ import {
 } from "@/types/extended";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── useDevelopmentPlans (inlined from use-workforce) ─────────────────────────
 
@@ -84,6 +86,7 @@ export default function CaraDevPlannerPage() {
 
   const plansQuery = useDevelopmentPlans();
   const [manualPlanOpen, setManualPlanOpen] = useState(false);
+  const { can } = usePermissions();
   const staffQuery = useStaff();
 
   const allPlans = plansQuery.data?.data ?? [];
@@ -113,10 +116,12 @@ export default function CaraDevPlannerPage() {
             <Sparkles className="h-3.5 w-3.5" />
             Generate Plan with Cara
           </Button>
-          <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setManualPlanOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            Manual Plan
-          </Button>
+          {can(PERMISSIONS.MANAGE_SUPERVISION) && (
+            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setManualPlanOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              Manual Plan
+            </Button>
+          )}
           <CaraStudioQuickActionButton context={{ record_type: "staff_training" }} />
         </div>
       }
@@ -238,7 +243,7 @@ export default function CaraDevPlannerPage() {
                     <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                       <div
                         className={cn("h-full rounded-full transition-all", pct === 100 ? "bg-emerald-500" : "bg-indigo-500")}
-                        style={{ width: `${pct}%` }}
+                        style={{ width: `${pct ?? 0}%` }}
                       />
                     </div>
                   </div>

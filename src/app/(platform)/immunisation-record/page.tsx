@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { ChildSelect } from "@/components/young-people/child-select";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { PrintButton } from "@/components/ui/print-button";
@@ -437,10 +438,10 @@ export default function ImmunisationRecordPage() {
 
                   <div className="flex items-center gap-4 text-xs text-muted-foreground pt-1">
                     <span className="flex items-center gap-1">
-                      <FileText className="h-3.5 w-3.5" /> Reviewed by {getStaffName("staff_darren")} with GP on {r.review_date}
+                      <FileText className="h-3.5 w-3.5" /> Reviewed {!isLiveTenant() && `by ${getStaffName("staff_darren")} `}with GP on {r.review_date}
                     </span>
                     <span className="flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5" /> Updated {r.last_update} by {getStaffName("staff_anna")}
+                      <Calendar className="h-3.5 w-3.5" /> Updated {r.last_update}{!isLiveTenant() && ` by ${getStaffName("staff_anna")}`}
                     </span>
                   </div>
 

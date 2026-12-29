@@ -93,7 +93,7 @@ export function CaraRegulatoryPulse({ homeId = "home_oak" }: { homeId?: string }
     );
   }
 
-  if (!pulse) return null;
+  if (!pulse || pulse.checks.length === 0) return null;
 
   const cfg = STATUS_CONFIG[pulse.overallStatus];
   const amberRedChecks = pulse.checks.filter((c) => c.status !== "green");

@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getYPName, getStaffName } from "@/lib/seed-data";
@@ -124,10 +125,11 @@ export default function EmergencyEvacuationPlanPage() {
           <p className="text-2xl font-bold text-blue-600">{allApproved}</p>
           <p className="text-xs text-muted-foreground">Fire Officer Approved</p>
         </div>
-        <div className="rounded-xl border bg-white p-4 text-center">
+        {/* Nothing records this, so a live home isn't shown a figure for it. */}
+        {!isLiveTenant() && <div className="rounded-xl border bg-white p-4 text-center">
           <p className="text-2xl font-bold text-purple-600">100%</p>
           <p className="text-xs text-muted-foreground">Child-Briefed</p>
-        </div>
+        </div>}
       </div>
 
       <div className="rounded-lg bg-red-50 border border-red-200 p-3 mb-6 flex items-start gap-2">

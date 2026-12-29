@@ -106,7 +106,7 @@ export function ChildDailyLifeIntelligenceCard({ childId }: { childId: string })
               {ratingStyle.label}
             </span>
             {d.daily_life_rating !== "no_entries" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.daily_life_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.daily_life_score)}</span>
             )}
           </CardTitle>
         </div>

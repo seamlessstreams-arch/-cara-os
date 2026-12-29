@@ -1,10 +1,13 @@
 import { readJsonBody } from "@/lib/http/read-json";
-import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { requireFields } from "@/lib/http/require-fields";
+import { homeFor } from "@/lib/supabase/tenant";
+import { loading, saving } from "@/lib/http/storage-error";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { PERMISSIONS } from "@/lib/permissions";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { readAppraisal } from "@/lib/recording/workforce";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
-export async function GET(req: NextRequest) {
+export const GET = loading("Appraisals", async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const staffId = searchParams.get("staff_id");
   const status = searchParams.get("status");
@@ -13,7 +16,7 @@ export async function GET(req: NextRequest) {
   if (staffId) results = await dal.appraisals.findByStaff(staffId);
   if (status) results = results.filter((a) => a.status === status);
 
-  const sorted = results.sort((a, b) => b.appraisal_date.localeCompare(a.appraisal_date));
+  const sorted = results.sort((a, b) => (b.appraisal_date ?? "").localeCompare(a.appraisal_date ?? ""));
 
   const completed = results.filter((a) => a.status === "completed");
   const overdue   = results.filter((a) => a.status === "overdue");
@@ -28,7 +31,7 @@ export async function GET(req: NextRequest) {
   // Team average competency scores
   const domainTotals: Record<string, { sum: number; count: number }> = {};
   completed.forEach((a) => {
-    Object.entries(a.competency_scores).forEach(([domain, score]) => {
+    Object.entries(a.competency_scores ?? {}).forEach(([domain, score]) => {
       if (typeof score === "number" && score > 0) {
         if (!domainTotals[domain]) domainTotals[domain] = { sum: 0, count: 0 };
         domainTotals[domain].sum += score;
@@ -72,25 +75,17 @@ export async function GET(req: NextRequest) {
       per_staff: perStaff,
     },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  const body = __parsed.data;
-  // Statutory/formal record: the author must be the authenticated caller.
-  // Reject rather than file it under a seed default or an anonymous author.
-  const __identity = await getRequestIdentity(req);
-  if (__identity instanceof NextResponse) return __identity;
-  const __missing = requireFields(body, ["staff_id"]);
-  if (__missing) return __missing;
+export const POST = saving("This appraisal", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_SUPERVISION);
+  if (auth instanceof NextResponse) return auth;
+  const sent = await readJsonBody(req);
+  if (!sent.ok) return sent.response;
   const appraisal = await dal.appraisals.create({
-    ...body,
-    created_by: __identity.userId,
-    home_id: body.home_id ?? tenantHomeId(),
-    status: body.status ?? "scheduled",
-    competency_scores: body.competency_scores ?? {},
-    signed_by_staff: false,
+    ...(await readAppraisal(sent.data, auth.userId)),
+    home_id: homeFor(sent.data.home_id),
   });
+  auditFromRequest(req, { entityType: "appraisal", entityId: appraisal.id, action: "create", performedBy: auth.userId });
   return NextResponse.json({ data: appraisal }, { status: 201 });
-}
+});

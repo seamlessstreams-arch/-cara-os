@@ -124,7 +124,7 @@ export function ChildRiskProfileIntelligenceCard({ childId }: { childId: string 
               {ratingStyle.label}
             </span>
             {d.management_rating !== "no_assessments" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.management_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.management_score)}</span>
             )}
           </CardTitle>
         </div>

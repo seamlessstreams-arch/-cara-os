@@ -310,7 +310,7 @@ export default function ChildBikeCyclingTrackerPage() {
                       <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">
                         Bike Ownership
                       </p>
-                      <p>No bike currently owned. Engagement is via after-school club / school programmes.</p>
+                      <p>No bike details recorded.</p>
                     </div>
                   )}
 

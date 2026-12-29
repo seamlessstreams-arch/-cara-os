@@ -20,6 +20,7 @@
 
 import { createServerClient as createSSRClient } from "@supabase/ssr";
 import type { NextRequest } from "next/server";
+import { readClaims } from "./claims";
 import { isSupabaseEnabled, createServerClient } from "./server";
 
 export interface SupabaseStaffSession {
@@ -68,10 +69,9 @@ export async function resolveStaffSession(
     },
   });
 
-  // getClaims() verifies the JWT and returns decoded claims without a network
+  // readClaims() verifies the JWT and returns decoded claims, usually without a network
   // round-trip (the JWT is validated locally using the project's JWT secret).
-  const { data } = await ssrClient.auth.getClaims();
-  const authUserId = data?.claims?.sub;
+  const authUserId = (await readClaims(ssrClient))?.sub;
   if (!authUserId) return null;
 
   // Use the service-role client to look up the staff record.

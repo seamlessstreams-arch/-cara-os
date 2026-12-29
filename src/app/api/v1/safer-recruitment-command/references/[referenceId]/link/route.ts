@@ -7,14 +7,18 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextResponse, type NextRequest } from "next/server";
-import { getRequestIdentity } from "@/lib/auth-guard";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { dal } from "@/lib/db";
-import { createRecruitmentAuditRecord, updateCandidateReferenceRecord } from "@/lib/supabase/recruitment-persist";
+import { saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { createRecruitmentAuditRecord } from "@/lib/supabase/recruitment-persist";
 import { issueToken } from "@/lib/safer-recruitment/reference-link-service";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ referenceId: string }> }) {
+export const POST = saving("This link", async (req: NextRequest, ctx: { params: Promise<{ referenceId: string }> }) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_RECRUITMENT);
+  if (auth instanceof NextResponse) return auth;
   const { referenceId } = await ctx.params;
   const reference = await dal.candidateReferences.findById(referenceId);
   if (!reference) {
@@ -27,7 +31,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ referenceI
   const now = new Date().toISOString();
   const issued = issueToken(now);
 
-  updateCandidateReferenceRecord(referenceId, {
+  // Stored before the link is shown: one that isn't stored would be refused when
+  // the referee opens it.
+  await dal.candidateReferences.update(referenceId, {
     secure_token_hash: issued.secure_token_hash,
     token_expires_at: issued.token_expires_at,
     token_used_at: null,
@@ -35,12 +41,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ referenceI
     status: reference.status === "not_requested" ? "requested" : reference.status,
   });
 
-  const identity = await getRequestIdentity(req);
-  if (identity instanceof NextResponse) return identity;
-  const actor = identity.userId;
-  createRecruitmentAuditRecord({
+  await createRecruitmentAuditRecord({
     candidate_id: reference.candidate_id,
-    actor_id: actor,
+    actor_id: auth.userId,
     event_type: "reference_link_issued",
     entity_type: "candidate_reference",
     entity_id: referenceId,
@@ -60,4 +63,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ referenceI
       note: "Share this link with the referee yourself — it is shown once and is valid for 7 days, single use.",
     },
   });
-}
+});

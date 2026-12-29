@@ -166,7 +166,6 @@ interface Reg40Meta {
   total: number;
   active: number;
   overdue: number;
-  care_events_pending_triage: number;
 }
 
 function useReg40Triage(params?: { status?: string; child_id?: string }) {
@@ -971,13 +970,13 @@ export default function InspectionPage() {
         `/reg45-evidence?decision=pending`
       ),
   });
-  const oversightQuery = useManagementOversight({ status: "pending" });
+  const oversightQuery = useManagementOversight({ status: "active" });
   const reg40Query = useReg40Triage({ status: "active" });
 
   const annexAScore = annexAQuery.data?.meta?.readiness_score ?? null;
   const annexAGaps = annexAQuery.data?.meta?.gaps?.length ?? 0;
   const reg45Pending = reg45Query.data?.meta?.counts?.pending ?? 0;
-  const oversightPending = oversightQuery.data?.meta?.total ?? 0;
+  const oversightPending = oversightQuery.data?.meta?.active ?? 0;
   const reg40Active = reg40Query.data?.meta?.active ?? 0;
 
   // Live inspection history

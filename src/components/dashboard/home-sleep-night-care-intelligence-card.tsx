@@ -59,7 +59,7 @@ export function HomeSleepNightCareIntelligenceCard() {
             <Moon className={cn("h-4 w-4", isAlert ? "text-[--cs-risk]" : "text-pink-600")} />
             <span className="text-slate-900 font-bold">Sleep & Night Care</span>
             <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full border", ratingStyle.bg, ratingStyle.text, ratingStyle.border)}>{ratingStyle.label}</span>
-            {d.sleep_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{d.sleep_score}%</span>}
+            {d.sleep_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.sleep_score)}</span>}
           </CardTitle>
         </div>
         <p className="text-xs text-muted-foreground mt-1">{d.headline}</p>

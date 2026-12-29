@@ -60,6 +60,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { seedDay } from "@/lib/seed-date";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { usePostHolder } from "@/components/staff/staff-select";
 /* ── types ───────────────────────────────────────────────────────────── */
 interface GuideSection {
   id: string;
@@ -67,14 +69,13 @@ interface GuideSection {
   icon: React.ElementType;
   colour: string;
   content: string[];
-  lastUpdated: string;
 }
 
 /* ── sections ────────────────────────────────────────────────────────── */
-const buildSections = (homeName: string): GuideSection[] => [
+/** `manager` is whoever holds the post in this home, or blank when nobody does. */
+const buildSections = (homeName: string, manager: string): GuideSection[] => [
   {
     id: "welcome", title: `Welcome to ${homeName}`, icon: Home, colour: "text-blue-600",
-    lastUpdated: seedDay(-109),
     content: [
       `Welcome to ${homeName}! This is your home and we want you to feel safe, happy, and comfortable here.`,
       "This guide tells you everything you need to know about living here, your rights, and who can help you.",
@@ -83,7 +84,6 @@ const buildSections = (homeName: string): GuideSection[] => [
   },
   {
     id: "rights", title: "Your Rights", icon: Star, colour: "text-amber-600",
-    lastUpdated: seedDay(-109),
     content: [
       "You have the right to be treated with respect and dignity at all times.",
       "You have the right to privacy — your room is your space and staff will always knock before entering.",
@@ -97,9 +97,8 @@ const buildSections = (homeName: string): GuideSection[] => [
   },
   {
     id: "people", title: "People Who Look After You", icon: Users, colour: "text-purple-600",
-    lastUpdated: seedDay(-109),
     content: [
-      "Darren (Registered Manager) — Darren is in charge of the home and makes sure everything runs well. You can talk to Darren about anything.",
+      `${manager ? `${manager} (Registered Manager) — ${manager}` : "The Registered Manager — This person"} is in charge of the home and makes sure everything runs well. You can talk to them about anything.`,
       "Your Key Worker — Your key worker is a special member of staff assigned to you. They'll spend one-to-one time with you regularly and help with things you want to work on.",
       `The Staff Team — All the staff at ${homeName} are here to support you. You can talk to any of them at any time.`,
       "Your Social Worker — Your social worker visits regularly and makes sure your care plan is right for you.",
@@ -109,7 +108,6 @@ const buildSections = (homeName: string): GuideSection[] => [
   },
   {
     id: "daily_life", title: "Daily Life", icon: Smile, colour: "text-green-600",
-    lastUpdated: seedDay(-109),
     content: [
       "Mealtimes are together and we'll always try to cook meals you enjoy. You can help plan the menu and learn to cook!",
       "School/college attendance is really important — we'll support you to get there and do your best.",
@@ -122,7 +120,6 @@ const buildSections = (homeName: string): GuideSection[] => [
   },
   {
     id: "safety", title: "Keeping You Safe", icon: Shield, colour: "text-red-600",
-    lastUpdated: seedDay(-109),
     content: [
       "Your safety is our top priority. If you ever feel unsafe, tell a member of staff immediately.",
       "We do fire drills regularly so you know what to do in an emergency. There's a fire plan in your room.",
@@ -134,7 +131,6 @@ const buildSections = (homeName: string): GuideSection[] => [
   },
   {
     id: "voice", title: "Having Your Say", icon: MessageSquare, colour: "text-pink-600",
-    lastUpdated: seedDay(-109),
     content: [
       "Your voice matters. We want to hear what you think about your home, your care, and your future.",
       "House meetings happen regularly — this is your chance to suggest changes and share ideas.",
@@ -146,9 +142,8 @@ const buildSections = (homeName: string): GuideSection[] => [
   },
   {
     id: "complaints", title: "If You're Not Happy", icon: HelpCircle, colour: "text-orange-600",
-    lastUpdated: seedDay(-109),
     content: [
-      "If you're unhappy about anything, you can talk to any member of staff, your key worker, or Darren.",
+      "If you're unhappy about anything, you can talk to any member of staff, your key worker, or the manager.",
       "You can make a formal complaint — we'll give you a form and help you fill it in if you need.",
       "Your complaint will be taken seriously and dealt with fairly. You won't get in trouble for complaining.",
       "If you don't feel comfortable telling staff, you can contact your social worker, the independent visitor, or an advocate.",
@@ -158,10 +153,9 @@ const buildSections = (homeName: string): GuideSection[] => [
   },
   {
     id: "contacts", title: "Important Phone Numbers", icon: Phone, colour: "text-teal-600",
-    lastUpdated: seedDay(-109),
     content: [
       `${homeName}: 0121 XXX XXXX`,
-      "Darren (Registered Manager): Available through staff on shift",
+      `${manager ? `${manager} (Registered Manager)` : "The Registered Manager"}: Available through staff on shift`,
       "Childline: 0800 1111 — Free, confidential, available 24/7",
       "Ofsted: 0300 123 1231 — You can call Ofsted if you have concerns about the home",
       "NSPCC Helpline: 0808 800 5000",
@@ -176,7 +170,7 @@ const buildSections = (homeName: string): GuideSection[] => [
 /* ── component ───────────────────────────────────────────────────────── */
 export default function ChildrensGuidePage() {
   const homeName = useHomeName();
-  const SECTIONS = buildSections(homeName);
+  const SECTIONS = buildSections(homeName, usePostHolder("registered_manager"));
   const [expanded, setExpanded] = useState<string | null>("welcome");
 
   return (
@@ -224,7 +218,8 @@ export default function ChildrensGuidePage() {
                     <Icon className={cn("h-5 w-5", section.colour)} />
                     <div>
                       <p className="font-medium">{section.title}</p>
-                      <p className="text-xs text-muted-foreground">Updated: {section.lastUpdated}</p>
+                      {/* Cara doesn't keep a date for this on a live home. */}
+                      {!isLiveTenant() && <p className="text-xs text-muted-foreground">Updated: {seedDay(-109)}</p>}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -257,7 +252,9 @@ export default function ChildrensGuidePage() {
           reviewed regularly. The guide should be written in a way that children can understand and should
           include information about how to make a complaint, contact Ofsted, and access an advocate.
           <p className="mt-2 text-xs text-blue-700">
-            Last full review: January 2026 · Next review due: July 2026 · Version reviewed with young people: Yes
+            {isLiveTenant()
+              ? "Cara doesn't record when this guide was last reviewed."
+              : "Last full review: January 2026 · Next review due: July 2026 · Version reviewed with young people: Yes"}
           </p>
         </div>
       </div>

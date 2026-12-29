@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { PageGuidance } from "@/components/ui/page-guidance";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -67,8 +68,16 @@ import type { ShiftSwapRequest } from "@/types/extended";
 import { getStaffName as seedGetStaffName } from "@/lib/seed-data";
 import { toast } from "sonner";
 import { api } from "@/hooks/use-api";
+import { usePermissions } from "@/hooks/use-permissions";
+import { useAuthContext } from "@/contexts/auth-context";
+import { PERMISSIONS } from "@/lib/permissions";
+import { isAbsent } from "@/lib/rota/shift-patterns";
+import { careToast } from "@/lib/toast";
+import { errorMessage } from "@/lib/http/error-message";
 
 // Types from use-rota
+export interface OpenShift { id: string; date: string; start: string; end: string; type: string }
+
 export interface RotaMeta {
   week_start: string;
   week_end: string;
@@ -77,7 +86,7 @@ export interface RotaMeta {
   open_shifts: number;
   on_leave_today: number;
   late_arrivals: number;
-  open_shift_dates: { date: string; start: string; end: string; type: string }[];
+  open_shift_dates: OpenShift[];
 }
 
 export interface RotaResponse {
@@ -96,11 +105,10 @@ export interface CreateShiftInput {
   home_id?: string;
 }
 
-export interface AssignShiftInput {
-  shift_date: string;
-  start_time: string;
-  staff_id: string;
-}
+type AbsenceReason = "sick" | "emergency" | "no-show" | "other";
+
+/** Put somebody on an open shift, or mark whoever is on it absent. */
+export type ChangeShiftInput = { id: string } & ({ staff_id: string } | { absence: AbsenceReason; notes: string });
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 // Inlined from use-shift-swaps (single call site)
@@ -112,7 +120,6 @@ function useShiftSwaps() {
 }
 
 interface CreateSwapInput {
-  requester_id: string;
   target_staff_id: string;
   requester_shift_id: string;
   target_shift_id?: string | null;
@@ -129,6 +136,26 @@ function useCreateSwapRequest() {
     },
   });
 }
+
+function useDecideSwap() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (decision: { id: string; status: "approved" | "declined" }) =>
+      api.patch<{ data: ShiftSwapRequest; not_updated: string[] }>("/rota/swaps", decision),
+    onSuccess: ({ data, not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("The decision", not_updated);
+      else toast.success(data.status === "approved" ? "Swap approved. The rota has been changed and both people have been told in Cara." : "Swap declined. They have been told in Cara.");
+    },
+    onError: (err) => careToast.actionFailed("Deciding this swap", err),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["shift-swaps"] });
+      qc.invalidateQueries({ queryKey: ["rota"] });
+    },
+  });
+}
+
+const ABSENT_COLOR = "bg-slate-50 text-[var(--cs-text-muted)] border-dashed border-[var(--cs-border)]";
+const absentLabel = (s: Shift) => (s.status === "no_show" ? "Absent" : "Not working");
 
 const SHIFT_COLORS: Record<string, string> = {
   day: "bg-emerald-100 text-emerald-800 border-emerald-200",
@@ -174,7 +201,7 @@ export default function RotaPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Fill shift modal state
-  const [fillShift, setFillShift] = useState<{ date: string; start: string; end: string; type: string } | null>(null);
+  const [fillShift, setFillShift] = useState<OpenShift | null>(null);
   const [fillStaffId, setFillStaffId] = useState("");
   const [fillError, setFillError] = useState<string | null>(null);
 
@@ -203,8 +230,12 @@ export default function RotaPage() {
 
   // Absence recording modal state
   const [absenceModal, setAbsenceModal] = useState<{ shiftId: string; staffName: string } | null>(null);
-  const [absenceReason, setAbsenceReason] = useState<"sick" | "emergency" | "no-show" | "other">("sick");
+  const [absenceReason, setAbsenceReason] = useState<AbsenceReason>("sick");
   const [absenceNotes, setAbsenceNotes] = useState("");
+  const [absenceError, setAbsenceError] = useState<string | null>(null);
+
+  const canManageRota = usePermissions().can(PERMISSIONS.MANAGE_ROTA);
+  const myId = useAuthContext().currentUser?.id;
 
   const qc = useQueryClient();
 
@@ -226,9 +257,8 @@ export default function RotaPage() {
     },
   });
 
-  // Inlined: useAssignShift
-  const assignShift = useMutation({
-    mutationFn: (data: AssignShiftInput) =>
+  const changeShift = useMutation({
+    mutationFn: (data: ChangeShiftInput) =>
       api.patch<{ data: Shift }>("/rota", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["rota", weekStart] });
@@ -237,6 +267,7 @@ export default function RotaPage() {
 
   const swapsQuery = useShiftSwaps();
   const createSwap = useCreateSwapRequest();
+  const decideSwap = useDecideSwap();
 
   const [staffSearch, setStaffSearch] = useState("");
 
@@ -262,7 +293,7 @@ export default function RotaPage() {
   const shiftTypeBreakdown = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const s of shifts) {
-      if (!s.is_open_shift) {
+      if (!s.is_open_shift && !isAbsent(s)) {
         counts[s.shift_type] = (counts[s.shift_type] || 0) + 1;
       }
     }
@@ -275,7 +306,7 @@ export default function RotaPage() {
   const staffWeeklyHours = useMemo(() => {
     const map: Record<string, number> = {};
     for (const s of shifts) {
-      if (s.is_open_shift) continue;
+      if (s.is_open_shift || isAbsent(s)) continue;
       const [sh, sm] = s.start_time.split(":").map(Number);
       const [eh, em] = s.end_time.split(":").map(Number);
       let mins = (eh * 60 + em) - (sh * 60 + sm);
@@ -314,7 +345,7 @@ export default function RotaPage() {
     setSaveError(null);
   }
 
-  function openFillShift(s: { date: string; start: string; end: string; type: string }) {
+  function openFillShift(s: OpenShift) {
     setFillShift(s);
     setFillStaffId("");
     setFillError(null);
@@ -323,14 +354,13 @@ export default function RotaPage() {
   // Offer an open shift to the bank team — one notification per bank worker, so
   // the offer is a real record rather than a toast. Persists via
   // POST /api/v1/notifications → dal.notifications.create.
-  async function handleOfferToBank(s: { date: string; start: string; end: string; type: string }) {
-    const key = `${s.date}-${s.start}`;
+  async function handleOfferToBank(s: OpenShift) {
     const bankStaff = activeStaff.filter((m) => m.employment_type === "bank" && m.is_active);
     if (bankStaff.length === 0) {
       toast.error("No bank staff on the team to offer this shift to.");
       return;
     }
-    setOfferingShift(key);
+    setOfferingShift(s.id);
     try {
       await Promise.all(
         bankStaff.map((m) =>
@@ -341,39 +371,35 @@ export default function RotaPage() {
             type: "shift_offer",
             priority: "normal",
             entity_type: "shift",
+            entity_id: s.id,
             read: false,
           }),
         ),
       );
       toast.success(`Offered to ${bankStaff.length} bank team member${bankStaff.length === 1 ? "" : "s"}.`);
-    } catch {
-      toast.error("Could not send the offer. Please try again.");
+    } catch (err) {
+      careToast.actionFailed("Sending this offer to everybody", err);
     } finally {
       setOfferingShift(null);
     }
   }
 
   // Open shifts still to cover this week — gates rota publication.
-  const openShiftCount = shifts.filter((s) => s.is_open_shift || !s.staff_id).length;
+  const openShiftCount = meta?.open_shifts ?? 0;
 
   // Publish = confirm every scheduled shift in the week, so the team sees a
-  // settled rota. Uses the same PATCH the rest of the page uses (id + fields).
+  // settled rota. Shifts already worked, or marked absent, stay as they are.
   async function handlePublishRota() {
     if (openShiftCount > 0 || publishing) return;
-    // Anything not already settled (confirmed / worked / cancelled) gets confirmed.
-    const toConfirm = shifts.filter(
-      (s) => s.status !== "confirmed" && s.status !== "completed" && s.status !== "cancelled",
-    );
-    if (toConfirm.length === 0) { toast.success("Rota is already published — every shift is confirmed."); return; }
     setPublishing(true);
     try {
-      await Promise.all(
-        toConfirm.map((s) => api.patch<{ data: unknown }>("/rota", { id: s.id, status: "confirmed" })),
-      );
+      const { data: { published } } = await api.patch<{ data: { published: number } }>("/rota", { publish_week: weekStart });
+      toast.success(published === 0
+        ? "There was nothing left to publish for this week."
+        : `Rota published — ${published} shift${published === 1 ? "" : "s"} confirmed.`);
       await rotaQuery.refetch();
-      toast.success(`Rota published — ${toConfirm.length} shift${toConfirm.length === 1 ? "" : "s"} confirmed.`);
-    } catch {
-      toast.error("Could not publish the rota. Please try again.");
+    } catch (err) {
+      careToast.actionFailed("Publishing the rota", err);
     } finally {
       setPublishing(false);
     }
@@ -383,10 +409,10 @@ export default function RotaPage() {
     if (!fillShift || !fillStaffId) { setFillError("Please select a staff member."); return; }
     setFillError(null);
     try {
-      await assignShift.mutateAsync({ shift_date: fillShift.date, start_time: fillShift.start, staff_id: fillStaffId });
+      await changeShift.mutateAsync({ id: fillShift.id, staff_id: fillStaffId });
       setFillShift(null);
-    } catch {
-      setFillError("Failed to assign shift. Please try again.");
+    } catch (err) {
+      setFillError(errorMessage(err));
     }
   }
 
@@ -406,7 +432,6 @@ export default function RotaPage() {
     setSwapError(null);
     try {
       await createSwap.mutateAsync({
-        requester_id: swapModal.staffId,
         target_staff_id: swapTargetStaffId,
         requester_shift_id: swapModal.shiftId,
         target_shift_id: swapTargetShiftId || null,
@@ -414,8 +439,8 @@ export default function RotaPage() {
       });
       toast.success("Swap request submitted successfully.");
       setSwapModal(null);
-    } catch {
-      setSwapError("Failed to submit swap request. Please try again.");
+    } catch (err) {
+      setSwapError(errorMessage(err));
     }
   }
 
@@ -423,22 +448,21 @@ export default function RotaPage() {
     setAbsenceModal({ shiftId, staffName });
     setAbsenceReason("sick");
     setAbsenceNotes("");
+    setAbsenceError(null);
   }
 
   async function handleRecordAbsence() {
     if (!absenceModal) return;
+    setAbsenceError(null);
     try {
-      await assignShift.mutateAsync({
-        shift_date: "", // We use the PATCH to update status
-        start_time: "",
-        staff_id: "",
+      await changeShift.mutateAsync({ id: absenceModal.shiftId, absence: absenceReason, notes: absenceNotes });
+      toast.success(`${absenceModal.staffName} marked as absent (${absenceReason}).`, {
+        description: "They no longer count towards cover for this shift.",
       });
-    } catch {
-      // The PATCH may fail since we're using it to record absence — this is expected
+      setAbsenceModal(null);
+    } catch (err) {
+      setAbsenceError(errorMessage(err));
     }
-    // Fire toast regardless (UI-only feature as specified)
-    toast.success(`${absenceModal.staffName} marked as absent (${absenceReason}).`);
-    setAbsenceModal(null);
   }
 
   async function handleSaveShift() {
@@ -455,8 +479,8 @@ export default function RotaPage() {
         notes: shiftNotes || undefined,
       });
       setAddShift(null);
-    } catch {
-      setSaveError("Failed to save shift. Please try again.");
+    } catch (err) {
+      setSaveError(errorMessage(err));
     }
   }
 
@@ -472,19 +496,23 @@ export default function RotaPage() {
           <ExportButton data={shifts} columns={SHIFT_EXPORT_COLS} filename={`rota-${weekStart}`} />
           <PrintButton title="Rota" subtitle="Staff Rota & Scheduling" targetId="rota-content" />
           <SmartUploadButton variant="inline" label="Upload" uploadContext="Rota — rota or schedule upload" />
-          <Button variant="outline" size="sm" onClick={() => openAddShift("", "", today)}>
-            <Plus className="h-3.5 w-3.5" /> Add Shift
-          </Button>
-          <Button
-            size="sm"
-            onClick={handlePublishRota}
-            disabled={openShiftCount > 0 || publishing}
-            title={openShiftCount > 0
-              ? `${openShiftCount} open shift${openShiftCount === 1 ? "" : "s"} still to fill before this rota can be published.`
-              : "Publish this week's rota — confirms every scheduled shift."}
-          >
-            {publishing ? "Publishing…" : "Publish Rota"}
-          </Button>
+          {canManageRota && (
+            <>
+              <Button variant="outline" size="sm" onClick={() => openAddShift("", "", today)}>
+                <Plus className="h-3.5 w-3.5" /> Add Shift
+              </Button>
+              <Button
+                size="sm"
+                onClick={handlePublishRota}
+                disabled={!meta || openShiftCount > 0 || publishing}
+                title={openShiftCount > 0
+                  ? `${openShiftCount} open shift${openShiftCount === 1 ? "" : "s"} still to fill before this rota can be published.`
+                  : "Publish this week's rota — confirms every scheduled shift."}
+              >
+                {publishing ? "Publishing…" : "Publish Rota"}
+              </Button>
+            </>
+          )}
         </div>
       }
     >
@@ -521,25 +549,25 @@ export default function RotaPage() {
               <span className="text-sm font-semibold text-amber-800">Open Shifts Need Covering</span>
             </div>
             <div className="space-y-1.5">
-              {meta!.open_shift_dates.map((s, i) => (
-                <div key={i} className="flex items-center justify-between rounded-xl bg-white px-3 py-2 border border-amber-100">
+              {meta!.open_shift_dates.map((s) => (
+                <div key={s.id} className="flex items-center justify-between rounded-xl bg-white px-3 py-2 border border-amber-100">
                   <div className="text-xs">
                     <span className="font-medium text-[var(--cs-navy)]">{formatDate(s.date)}</span>
                     <span className="text-[var(--cs-text-muted)] ml-2">{s.start} – {s.end}</span>
                     <span className="text-[var(--cs-text-muted)] ml-2">({SHIFT_TYPE_LABELS[s.type as keyof typeof SHIFT_TYPE_LABELS] || s.type})</span>
                   </div>
-                  <div className="flex gap-1.5">
+                  {canManageRota && <div className="flex gap-1.5">
                     <Button
                     size="sm"
                     variant="outline"
                     className="text-xs h-7"
-                    disabled={offeringShift === `${s.date}-${s.start}`}
+                    disabled={offeringShift === s.id}
                     onClick={() => handleOfferToBank(s)}
                   >
-                    {offeringShift === `${s.date}-${s.start}` ? "Offering…" : "Offer to Bank"}
+                    {offeringShift === s.id ? "Offering…" : "Offer to Bank"}
                   </Button>
                     <Button size="sm" className="text-xs h-7 bg-amber-600 hover:bg-amber-700" onClick={() => openFillShift(s)}>Fill Shift</Button>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
@@ -563,23 +591,25 @@ export default function RotaPage() {
                     <span className="font-medium text-[var(--cs-navy)]">{seedGetStaffName(swap.target_staff_id)}</span>
                     <span className="text-[var(--cs-text-muted)] ml-2 truncate max-w-[300px] inline-block align-bottom">{swap.reason}</span>
                   </div>
-                  <div className="flex gap-1.5 shrink-0 ml-2">
+                  {canManageRota && <div className="flex gap-1.5 shrink-0 ml-2">
                     <Button
                       size="sm"
                       variant="outline"
                       className="text-xs h-7 text-red-600 border-red-200 hover:bg-red-50"
-                      onClick={() => toast.info("Swap request declined.")}
+                      disabled={decideSwap.isPending}
+                      onClick={() => decideSwap.mutate({ id: swap.id, status: "declined" })}
                     >
                       Decline
                     </Button>
                     <Button
                       size="sm"
                       className="text-xs h-7 bg-[var(--cs-navy)] hover:bg-[var(--cs-navy)]/90"
-                      onClick={() => toast.success("Swap request approved.")}
+                      disabled={decideSwap.isPending}
+                      onClick={() => decideSwap.mutate({ id: swap.id, status: "approved" })}
                     >
                       Approve
                     </Button>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
@@ -638,8 +668,8 @@ export default function RotaPage() {
           </div>
         )}
 
-        {/* Cara Rota Intelligence */}
-        <CaraRotaIntelligence />
+        {/* A sample with its own week and staff: nothing works it out from a real rota yet. */}
+        {!isLiveTenant() && <CaraRotaIntelligence />}
 
         {/* Week Navigation + Search */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -671,6 +701,10 @@ export default function RotaPage() {
         {isLoading ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 className="h-6 w-6 animate-spin text-[var(--cs-text-muted)]" />
+          </div>
+        ) : rotaQuery.isError ? (
+          <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {errorMessage(rotaQuery.error)}
           </div>
         ) : (
           <Card className="overflow-hidden">
@@ -711,34 +745,43 @@ export default function RotaPage() {
                           </div>
                         </td>
                         {weekDates.map((date) => {
-                          const shift = shifts.find((s) => s.staff_id === staff.id && s.date === date);
+                          const theirShifts = shifts.filter((s) => s.staff_id === staff.id && s.date === date);
                           const isOnLeave = staffLeave.some((l) => l.start_date <= date && l.end_date >= date);
                           const isToday = date === today;
 
                           return (
                             <td key={date} className={cn("py-2 px-2 text-center", isToday && "bg-blue-50/50")}>
-                              {shift ? (
-                                <div className="group relative">
-                                  <div className={cn("rounded-lg border px-2 py-1.5 text-[10px] font-medium cursor-pointer hover:opacity-80 transition-opacity", SHIFT_COLORS[shift.shift_type] || "bg-slate-100 text-[var(--cs-text-secondary)]")}>
-                                    <div>{SHIFT_TYPE_LABELS[shift.shift_type] || shift.shift_type}</div>
-                                    <div className="text-[9px] opacity-75">{shift.start_time}–{shift.end_time}</div>
-                                    {shift.status === "in_progress" && (
-                                      <div className="h-1 w-1 rounded-full bg-current mx-auto mt-0.5 animate-pulse-dot" />
-                                    )}
-                                  </div>
-                                  <button
-                                    className="absolute -top-1.5 -right-1.5 hidden group-hover:flex h-5 w-5 items-center justify-center rounded-full bg-[var(--cs-navy)] text-white shadow-sm hover:bg-[var(--cs-navy)]/90 transition-colors"
-                                    title="Request swap"
-                                    onClick={(e) => { e.stopPropagation(); openSwapModal(shift.id, staff.id, staff.full_name, date); }}
-                                  >
-                                    <ArrowLeftRight className="h-2.5 w-2.5" />
-                                  </button>
+                              {theirShifts.length > 0 ? (
+                                <div className="space-y-1">
+                                  {theirShifts.map((shift) => (
+                                    <div key={shift.id} className="group relative">
+                                      <div
+                                        className={cn("rounded-lg border px-2 py-1.5 text-[10px] font-medium", isAbsent(shift) ? ABSENT_COLOR : SHIFT_COLORS[shift.shift_type] || "bg-slate-100 text-[var(--cs-text-secondary)]")}
+                                        title={shift.notes ?? undefined}
+                                      >
+                                        <div>{isAbsent(shift) ? absentLabel(shift) : SHIFT_TYPE_LABELS[shift.shift_type] || shift.shift_type}</div>
+                                        <div className={cn("text-[9px] opacity-75", isAbsent(shift) && "line-through")}>{shift.start_time}–{shift.end_time}</div>
+                                        {shift.status === "in_progress" && (
+                                          <div className="h-1 w-1 rounded-full bg-current mx-auto mt-0.5 animate-pulse-dot" />
+                                        )}
+                                      </div>
+                                      {(canManageRota || staff.id === myId) && !isAbsent(shift) && !shift.clock_in_at && (
+                                        <button
+                                          className="absolute -top-1.5 -right-1.5 hidden group-hover:flex group-focus-within:flex h-5 w-5 items-center justify-center rounded-full bg-[var(--cs-navy)] text-white shadow-sm hover:bg-[var(--cs-navy)]/90 transition-colors"
+                                          title="Request swap"
+                                          onClick={() => openSwapModal(shift.id, staff.id, staff.full_name, date)}
+                                        >
+                                          <ArrowLeftRight className="h-2.5 w-2.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  ))}
                                 </div>
                               ) : isOnLeave ? (
                                 <div className="rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5 text-[10px] font-medium text-amber-700">
                                   Leave
                                 </div>
-                              ) : (
+                              ) : canManageRota && (
                                 <div
                                   className="rounded-lg border border-dashed border-[var(--cs-border)] px-2 py-1.5 text-[10px] text-[var(--cs-text-gentle)] cursor-pointer hover:bg-[var(--cs-cara-gold-bg)] hover:border-[var(--cs-cara-gold-soft)] hover:text-[var(--cs-cara-gold)] transition-colors"
                                   onClick={() => openAddShift(staff.id, staff.full_name, date)}
@@ -785,8 +828,8 @@ export default function RotaPage() {
                           <div className="text-sm font-semibold text-[var(--cs-navy)]">{staff.full_name}</div>
                           <div className="text-xs text-[var(--cs-text-muted)]">{staff.job_title}</div>
                         </div>
-                        <Badge className={cn("rounded-full text-[10px] border shrink-0", SHIFT_COLORS[shift.shift_type])}>
-                          {SHIFT_TYPE_LABELS[shift.shift_type] || shift.shift_type}
+                        <Badge className={cn("rounded-full text-[10px] border shrink-0", isAbsent(shift) ? ABSENT_COLOR : SHIFT_COLORS[shift.shift_type])}>
+                          {isAbsent(shift) ? absentLabel(shift) : SHIFT_TYPE_LABELS[shift.shift_type] || shift.shift_type}
                         </Badge>
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
@@ -796,7 +839,7 @@ export default function RotaPage() {
                         )}
                         {shift.notes && <div className="col-span-2 text-amber-600 font-medium">{shift.notes}</div>}
                       </div>
-                      <div className="mt-2 pt-2 border-t border-[var(--cs-border-subtle)]">
+                      {canManageRota && !isAbsent(shift) && !shift.clock_in_at && <div className="mt-2 pt-2 border-t border-[var(--cs-border-subtle)]">
                         <Button
                           size="sm"
                           variant="outline"
@@ -805,7 +848,7 @@ export default function RotaPage() {
                         >
                           <Ban className="h-3 w-3 mr-1" />Mark Absent
                         </Button>
-                      </div>
+                      </div>}
                     </div>
                   );
                 })}
@@ -1006,9 +1049,9 @@ export default function RotaPage() {
             <Button
               className="flex-1 bg-amber-600 hover:bg-amber-700"
               onClick={handleFillShift}
-              disabled={assignShift.isPending}
+              disabled={changeShift.isPending}
             >
-              {assignShift.isPending ? (
+              {changeShift.isPending ? (
                 <><Loader2 className="h-4 w-4 animate-spin" />Saving…</>
               ) : (
                 <>Assign Shift</>
@@ -1065,7 +1108,7 @@ export default function RotaPage() {
                   className="w-full rounded-lg border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--cs-cara-gold)]/40"
                 >
                   <option value="">Any available shift</option>
-                  {shifts.filter((s) => s.staff_id === swapTargetStaffId).map((s) => (
+                  {shifts.filter((s) => s.staff_id === swapTargetStaffId && !isAbsent(s) && !s.clock_in_at).map((s) => (
                     <option key={s.id} value={s.id}>
                       {formatDate(s.date)} {s.start_time}–{s.end_time} ({SHIFT_TYPE_LABELS[s.shift_type as keyof typeof SHIFT_TYPE_LABELS] || s.shift_type})
                     </option>
@@ -1137,7 +1180,7 @@ export default function RotaPage() {
               <label htmlFor="50fe-reason-2" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1.5">Reason</label>
               <select id="50fe-reason-2"
                 value={absenceReason}
-                onChange={(e) => setAbsenceReason(e.target.value as "sick" | "emergency" | "no-show" | "other")}
+                onChange={(e) => setAbsenceReason(e.target.value as AbsenceReason)}
                 className="w-full rounded-lg border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--cs-risk)]"
               >
                 <option value="sick">Sick</option>
@@ -1157,6 +1200,12 @@ export default function RotaPage() {
                 className="w-full rounded-lg border border-[var(--cs-border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--cs-risk)]"
               />
             </div>
+
+            {absenceError && (
+              <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                {absenceError}
+              </div>
+            )}
           </div>
 
           <div className="px-6 pb-6 flex gap-3">
@@ -1166,8 +1215,9 @@ export default function RotaPage() {
             <Button
               className="flex-1 bg-red-600 hover:bg-red-700"
               onClick={handleRecordAbsence}
+              disabled={changeShift.isPending}
             >
-              Record Absence
+              {changeShift.isPending ? "Saving…" : "Record Absence"}
             </Button>
           </div>
         </div>

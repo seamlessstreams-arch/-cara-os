@@ -62,6 +62,8 @@ function useStaff(params?: { role?: string; status?: string; employment_type?: s
 }
 import { getStaffName as seedGetStaffName } from "@/lib/seed-data";
 import { COMPETENCY_DOMAIN_LABELS, type ObservationOutcome, type PracticeObservation } from "@/types/extended";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── usePracticeObservations (inlined from use-workforce) ────────────────────
 
@@ -99,6 +101,7 @@ type OutcomeFilter = "all" | ObservationOutcome;
 export default function PracticeObservationsPage() {
   const { currentUser } = useAuthContext();
   const [showCara, setShowCara] = useState(false);
+  const { can } = usePermissions();
   const [showNew, setShowNew] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState("all");
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
@@ -200,10 +203,12 @@ export default function PracticeObservationsPage() {
             <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
             Cara Summary
           </Button>
-          <Button size="sm" className="gap-1.5" onClick={() => setShowNew(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            New Observation
-          </Button>
+          {can(PERMISSIONS.MANAGE_SUPERVISION) && (
+            <Button size="sm" className="gap-1.5" onClick={() => setShowNew(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              New Observation
+            </Button>
+          )}
           <CaraStudioQuickActionButton context={{ record_type: "staff_training" }} />
         </div>
       }
@@ -383,7 +388,7 @@ export default function PracticeObservationsPage() {
                       </Badge>
                     </div>
                     <p className="text-xs text-slate-500">
-                      {obs.observation_date} · {obs.context} · Observer: {getStaffName(obs.observer_id)}
+                      {[obs.observation_date, obs.context, `Observer: ${getStaffName(obs.observer_id)}`].filter(Boolean).join(" · ")}
                     </p>
                   </div>
                   <Link href={`/workforce/staff/${obs.staff_id}`}>

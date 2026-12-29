@@ -5,16 +5,14 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { buildCareGraph, loadCareGraph } from "@/lib/cara/cara-care-graph";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   const childId = searchParams.get("child_id");
   const snapshot = loadCareGraph(homeId, childId ?? null);
   return NextResponse.json({ data: snapshot });
@@ -30,7 +28,7 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const homeId = typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+  const homeId = homeFor(body.home_id);
   const childId = typeof body.child_id === "string" ? body.child_id : null;
   const lookbackDays =
     typeof body.lookback_days === "number" ? body.lookback_days : undefined;

@@ -8,7 +8,7 @@ import { isUUID } from "@/lib/supabase/id-mapping";
 // z.string().uuid() does not. Validation must agree with the database, or those
 // children's requests 400 before they reach it.
 const SEED_CHILD = "c0000000-0000-0000-0000-000000000001"; // Alex
-const RFC4122 = "44aeb910-4a20-4e90-bc66-2233080fc56e"; // Wesley
+const RFC4122 = "7d3f1c52-8a4b-4c6e-9f10-2b5e6a7c8d90";
 
 describe("uuidLike", () => {
   it("accepts the seeded child ids that z.string().uuid() rejects", () => {

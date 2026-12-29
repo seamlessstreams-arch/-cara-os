@@ -14,7 +14,7 @@ import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { cn, todayStr } from "@/lib/utils";
-import { getStaffName } from "@/lib/seed-data";
+import { childNameOrText, getStaffName } from "@/lib/seed-data";
 import {
   ChevronUp,
   ChevronDown,
@@ -39,10 +39,6 @@ import { api } from "@/hooks/use-api";
 const today = () => todayStr();
 
 /* ─── helpers ─── */
-const getYPName = (id: string): string => {
-  const map: Record<string, string> = { yp_alex: "Alex", yp_jordan: "Jordan", yp_casey: "Casey" };
-  return map[id] ?? id;
-};
 
 /* ─── export columns ─── */
 const exportCols: ExportColumn<GovernanceMeeting>[] = [
@@ -372,7 +368,7 @@ export default function GovernanceMeetingMinutesPage() {
                       <div className="flex flex-wrap gap-1">
                         {meeting.children_discussed.map((yp, i) => (
                           <Badge key={i} className="bg-green-100 text-green-800 text-xs">
-                            {getYPName(yp)}
+                            {childNameOrText(yp)}
                           </Badge>
                         ))}
                       </div>

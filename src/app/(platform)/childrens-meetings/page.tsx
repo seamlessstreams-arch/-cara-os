@@ -20,6 +20,8 @@ import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
 import { cn }           from "@/lib/utils";
 import { getYPName, getStaffName } from "@/lib/seed-data";
+import { useChildren } from "@/components/young-people/child-select";
+import type { NewRecord } from "@/types/new-record";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
@@ -56,7 +58,7 @@ function useChildrensMeetingRecords() {
 function useCreateChildrensMeetingRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<ChildrensMeetingRecord>) =>
+    mutationFn: (data: NewRecord<ChildrensMeetingRecord>) =>
       api.post(CHILDRENS_MEETING_RECORDS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [CHILDRENS_MEETING_RECORDS_KEY] }),
   });
@@ -120,9 +122,13 @@ export default function ChildrensMeetingsPage() {
   const [formType, setFormType] = useState<ChildrensMeetingType | "">("");
   const [formFacilitator, setFormFacilitator] = useState("");
   const [formSnack, setFormSnack] = useState("");
+  const [formCame, setFormCame] = useState<string[]>([]);
+  const [formMood, setFormMood] = useState<MeetingMood | "">("");
+  const [formComplaints, setFormComplaints] = useState("");
+  const { children } = useChildren();
   const [formNotes, setFormNotes] = useState("");
 
-  const resetForm = () => { setFormDate(""); setFormType(""); setFormFacilitator(""); setFormSnack(""); setFormNotes(""); };
+  const resetForm = () => { setFormDate(""); setFormType(""); setFormFacilitator(""); setFormSnack(""); setFormCame([]); setFormMood(""); setFormComplaints(""); setFormNotes(""); };
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -159,11 +165,11 @@ export default function ChildrensMeetingsPage() {
     type: CHILDRENS_MEETING_TYPE_LABEL[m.type],
     facilitated_by: getStaffName(m.facilitated_by),
     yp_present: m.yp_present.map(getYPName).join(", "),
-    yp_absent: m.yp_absent.length ? m.yp_absent.map(getYPName).join(", ") : "None",
+    yp_absent: m.yp_absent.map(getYPName).join(", "),
     agenda_topics: m.agenda.map((a) => a.topic).join("; "),
     actions_count: `${(m.actions?.length ?? 0)}`,
     actions_completed: `${(m.actions ?? []).filter((a) => a.status === "completed").length}/${(m.actions?.length ?? 0)}`,
-    mood: MEETING_MOOD_LABEL[m.overall_mood],
+    mood: m.overall_mood ? MEETING_MOOD_LABEL[m.overall_mood] : "",
     complaints: m.complaints_raised ? m.complaints_details : "None",
     suggestions: m.suggestions_box.join("; "),
     notes: m.notes,
@@ -171,12 +177,28 @@ export default function ChildrensMeetingsPage() {
 
   /* ── submit handler ──────────────────────────────────────────────── */
   const onSubmit = async () => {
-    if (!formDate || !formType || !formFacilitator) return;
+    if (!formDate || !formType || !formFacilitator || formCame.length === 0) {
+      toast.error("Add the date, the type, who ran it and who came");
+      return;
+    }
     await createMut.mutateAsync({
       date: formDate,
-      type: formType as ChildrensMeetingType,
+      type: formType,
       facilitated_by: formFacilitator,
+      staff_present: [formFacilitator],
+      yp_present: formCame,
+      yp_absent: children.map((c) => c.id).filter((id) => !formCame.includes(id)),
+      absent_reasons: {},
+      agenda: [],
+      actions: [],
+      child_chair: null,
+      child_minute_taker: null,
       meal_or_snack: formSnack,
+      overall_mood: formMood,
+      complaints_raised: formComplaints.trim() !== "",
+      complaints_details: formComplaints.trim(),
+      suggestions_box: [],
+      next_meeting_date: "",
       notes: formNotes,
     });
     toast.success("Meeting created");
@@ -266,7 +288,7 @@ export default function ChildrensMeetingsPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <MessageCircle className="h-4 w-4 text-gray-400" />
                     <h3 className="font-semibold">{CHILDRENS_MEETING_TYPE_LABEL[m.type]} Meeting — {m.date}</h3>
-                    <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium", MOOD_COLOURS[m.overall_mood])}>{MEETING_MOOD_LABEL[m.overall_mood]}</span>
+                    {m.overall_mood && <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium", MOOD_COLOURS[m.overall_mood])}>{MEETING_MOOD_LABEL[m.overall_mood]}</span>}
                   </div>
                   <p className="text-xs text-gray-500 mt-1">{m.agenda.length} agenda items · {completedActs}/{(m.actions?.length ?? 0)} actions complete · {m.yp_present.length} children present</p>
                 </div>
@@ -376,7 +398,7 @@ export default function ChildrensMeetingsPage() {
 
                   {/* next meeting */}
                   <div className="text-sm text-gray-500">
-                    <span className="font-medium">Next meeting:</span> {m.next_meeting_date}
+                    <span className="font-medium">Next meeting:</span> {m.next_meeting_date || "not set"}
                   </div>
                 </div>
               )}
@@ -411,6 +433,28 @@ export default function ChildrensMeetingsPage() {
             <div>
               <label htmlFor="16fa-facilitated-by" className="text-sm font-medium">Facilitated By</label>
               <StaffSelect value={formFacilitator} onChange={setFormFacilitator} />
+            </div>
+            <fieldset>
+              <legend className="text-sm font-medium">Who came? <span className="font-normal text-gray-500">Anyone not ticked is recorded as absent.</span></legend>
+              <div className="mt-1 flex flex-wrap gap-3">
+                {children.map((c) => (
+                  <label key={c.id} className="flex items-center gap-1.5 text-sm">
+                    <input type="checkbox" checked={formCame.includes(c.id)} onChange={(e) => setFormCame((ids) => (e.target.checked ? [...ids, c.id] : ids.filter((id) => id !== c.id)))} />
+                    {getYPName(c.id)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div>
+              <label htmlFor="16fa-mood" className="text-sm font-medium">How did it go?</label>
+              <Select value={formMood} onValueChange={(v) => setFormMood(v as MeetingMood)}>
+                <SelectTrigger id="16fa-mood" className="mt-1"><SelectValue placeholder="Select" /></SelectTrigger>
+                <SelectContent>{Object.entries(MEETING_MOOD_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div>
+              <label htmlFor="16fa-complaints" className="text-sm font-medium">Complaints or worries raised</label>
+              <textarea id="16fa-complaints" rows={2} value={formComplaints} onChange={(e) => setFormComplaints(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" placeholder="Leave blank if there were none" />
             </div>
             <div>
               <label htmlFor="16fa-snack-meal" className="text-sm font-medium">Snack / Meal</label>

@@ -14,6 +14,8 @@
 import React, { useState, useCallback } from "react";
 import { cn } from "@/lib/utils";
 import { ThumbsUp, ThumbsDown, MessageSquare, Send, Loader2, Check } from "lucide-react";
+import { api } from "@/hooks/use-api";
+import { careToast } from "@/lib/toast";
 
 type Rating = "positive" | "negative" | null;
 
@@ -57,21 +59,16 @@ export function CaraFeedbackWidget({
     if (!finalRating || submitting) return;
     setSubmitting(true);
     try {
-      const res = await fetch("/api/cara/feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          outputId,
-          commandId,
-          rating: finalRating,
-          note: finalNote.trim() || null,
-          tags,
-        }),
+      await api.post("/api/cara/feedback", {
+        outputId,
+        commandId,
+        rating: finalRating,
+        note: finalNote.trim() || null,
+        tags,
       });
-      if (!res.ok) throw new Error(`API error ${res.status}`);
       setSubmitted(true);
-    } catch {
-      // Silent fail — feedback is non-critical
+    } catch (err) {
+      careToast.actionFailed("Sending your feedback", err);
     } finally {
       setSubmitting(false);
     }

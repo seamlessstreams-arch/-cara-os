@@ -770,14 +770,17 @@ describe("computeRiScores", () => {
       expect(scores.medication_governance_score).toBe(40);
     });
 
-    it("handles max_score of 0 gracefully", () => {
+    it("leaves out audits nobody has scored: not finished, or not a scored audit", () => {
       const inputs = emptyInputs();
       inputs.medicationAudits = [
         makeAudit({ id: "ma-1", score: 0, max_score: 0 }),
+        makeAudit({ id: "ma-2", score: 0, status: "scheduled" }),
+        makeAudit({ id: "ma-3", score: 0, status: "in_progress" }),
       ];
-      const scores = computeRiScores(inputs);
-      // score / max(0, 1) = 0, so result is 0 → clamped to 40
-      expect(scores.medication_governance_score).toBe(40);
+      expect(computeRiScores(inputs).medication_governance_score).toBeNull();
+
+      inputs.medicationAudits.push(makeAudit({ id: "ma-4", score: 90 }));
+      expect(computeRiScores(inputs).medication_governance_score).toBe(90);
     });
   });
 

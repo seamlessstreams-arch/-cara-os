@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { db } from "@/lib/db/store";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { readJsonBody } from "@/lib/http/read-json";
-
-const HOME_ID = tenantHomeId();
 
 // GET /api/v1/cara-studio/artifacts
 // Query params: status, artifact_type, child_id, home_id, limit, offset
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   const status = searchParams.get("status");
   const artifactType = searchParams.get("artifact_type");
   const childId = searchParams.get("child_id");
@@ -60,7 +58,7 @@ export async function POST(req: NextRequest) {
 
   const guard = await requireCaraStudioPermission(req, body, {
     permission: "cara.generate_drafts",
-    homeId: (body.home_id as string) ?? HOME_ID,
+    homeId: homeFor(body.home_id),
     childId: (body.child_id as string) ?? null,
     intent: `create draft ${body.artifact_type}`,
   });
@@ -71,7 +69,7 @@ export async function POST(req: NextRequest) {
     title: String(body.title),
     status: "draft",
     child_id: (body.child_id as string) ?? null,
-    home_id: (body.home_id as string) ?? HOME_ID,
+    home_id: homeFor(body.home_id),
     staff_id: (body.staff_id as string) ?? null,
     incident_id: (body.incident_id as string) ?? null,
     linked_record_id: (body.linked_record_id as string) ?? null,

@@ -11,6 +11,8 @@ import { Sparkles, LineChart, BookOpen, ArrowRight } from "lucide-react";
 import type { CaraSavedOutput, CaraChildLearningProfile } from "@/lib/cara-studio/cara-types";
 
 import { api } from "@/hooks/use-api";
+import { FeedError } from "@/components/audit/feed-error";
+import { staffNameOrText } from "@/lib/seed-data";
 interface ChildWorkspace {
   child: { id: string; name: string; preferred_name: string | null };
   learning_profile: CaraChildLearningProfile | null;
@@ -28,7 +30,7 @@ const TABS = ["Learning Profile", "Curriculum", "Sessions", "Materials", "Conver
 export default function CaraChildPage({ params }: { params: Promise<{ childId: string }> }) {
   const { childId } = use(params);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Learning Profile");
-  const { data, isLoading } = useQuery<ChildWorkspace>({
+  const { data, isLoading, error } = useQuery<ChildWorkspace>({
     queryKey: ["cara-child", childId],
     queryFn: async () => (await api.get<any>(`/api/cara/child/${childId}`)).data,
   });
@@ -40,6 +42,7 @@ export default function CaraChildPage({ params }: { params: Promise<{ childId: s
   return (
     <PageShell title={data ? `${data.child.name} — Cara workspace` : "Cara workspace"} subtitle="Learning profile, pathways, sessions, materials and conversations — the living evidence trail of purposeful work" quickCreateContext={{ module: "dashboard" }}>
       {isLoading && <p className="text-sm text-[var(--cs-text-muted)]">Loading…</p>}
+      {error && <FeedError error={error} />}
       {data && (
         <div className="space-y-4">
           <Link href={`/cara-studio/notebook/${childId}`} className="group flex items-center gap-3 rounded-2xl border border-[var(--cs-teal)] bg-[var(--cs-teal-bg)] px-4 py-3 transition-shadow hover:shadow-[var(--cs-shadow-card)]">
@@ -86,7 +89,7 @@ export default function CaraChildPage({ params }: { params: Promise<{ childId: s
                   <div key={n.id} className="rounded-xl border border-[var(--cs-border)] bg-white p-4 text-sm">
                     <p className="font-semibold text-[var(--cs-navy)]">{n.title}</p>
                     <p className="mt-1 text-[var(--cs-text-secondary)]">{n.note}</p>
-                    <p className="mt-1 text-xs text-[var(--cs-text-muted)]">{n.by} · {n.at ? new Date(n.at).toLocaleString("en-GB") : ""}</p>
+                    <p className="mt-1 text-xs text-[var(--cs-text-muted)]">{n.by ? staffNameOrText(n.by) : "Manager not recorded"}{n.at ? ` · ${new Date(n.at).toLocaleString("en-GB")}` : ""}</p>
                   </div>
                 ))}
               </div>

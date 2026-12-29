@@ -24,6 +24,8 @@ import { getStaffName } from "@/lib/seed-data";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { ConfidentialPage } from "@/components/staff/confidential-page";
+import { PERMISSIONS } from "@/lib/permissions";
 import { useQuery } from "@tanstack/react-query";
 import type {
   WBInvestigationRecord,
@@ -83,6 +85,10 @@ const d = (n: number) => {
 /* ── component ─────────────────────────────────────────────────────────── */
 
 export default function WhistleblowingInvestigationsPage() {
+  return <ConfidentialPage needs={PERMISSIONS.VIEW_WHISTLEBLOWING} title="Whistleblowing Investigations"><WhistleblowingInvestigationsRecords /></ConfidentialPage>;
+}
+
+function WhistleblowingInvestigationsRecords() {
   const { data: records = [], isLoading } = useWBInvestigationRecords();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");

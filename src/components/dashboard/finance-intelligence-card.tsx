@@ -159,7 +159,7 @@ export function FinanceIntelligenceCard() {
                 <div key={cat.category} className="flex items-center gap-2 text-xs">
                   <span className="w-24 text-muted-foreground truncate capitalize">{cat.category.replace(/_/g, " ")}</span>
                   <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full bg-blue-400" style={{ width: `${cat.percentage}%` }} />
+                    <div className="h-full rounded-full bg-blue-400" style={{ width: `${cat.percentage ?? 0}%` }} />
                   </div>
                   <span className="w-14 text-right tabular-nums font-medium">£{Math.round(cat.total_amount)}</span>
                 </div>

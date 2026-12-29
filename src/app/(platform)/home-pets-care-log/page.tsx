@@ -372,7 +372,7 @@ export default function HomePetsCareLogPage() {
                       <h4 className="text-xs font-semibold text-teal-700 mb-1">Children involved in care</h4>
                       <div className="flex flex-wrap gap-1.5">
                         {p.children_involved_in_care.length === 0
-                          ? <span className="text-sm italic text-teal-700/70">No children currently engaged in care.</span>
+                          ? <span className="text-sm italic text-teal-700/70">None recorded.</span>
                           : p.children_involved_in_care.map((c) => (
                               <span key={c} className="px-2 py-0.5 rounded-full text-xs font-medium bg-teal-100 text-teal-800">
                                 {getYPName(c)}

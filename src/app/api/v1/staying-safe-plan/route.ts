@@ -1,8 +1,9 @@
+import { saveFailure } from "@/lib/http/storage-error";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { readJsonBody } from "@/lib/http/read-json";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { db } from "@/lib/db/store";
 import { dal } from "@/lib/db";
 import type { YoungPerson } from "@/types";
 import { generateId } from "@/lib/utils";
@@ -12,6 +13,7 @@ import {
   buildStayingSafePlanOverview,
 } from "@/lib/staying-safe-plan/staying-safe-plan-engine";
 import type { StayingSafePlan, ZonePlan } from "@/lib/staying-safe-plan/types";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +38,7 @@ const zone = (v: unknown): ZonePlan => {
  */
 export async function GET(req: NextRequest) {
   try {
+    await knowPeople();
     const now = new Date().toISOString();
     const childId = new URL(req.url).searchParams.get("child_id");
 
@@ -45,7 +48,7 @@ export async function GET(req: NextRequest) {
     if (denied) return denied;
 
     if (childId) {
-      const plan = db.stayingSafePlans.findByChild(childId);
+      const plan = await dal.stayingSafePlans.findByChild(childId);
       return NextResponse.json({
         data: {
           childId,
@@ -64,7 +67,7 @@ export async function GET(req: NextRequest) {
 
     const overview = buildStayingSafePlanOverview({
       now,
-      plans: db.stayingSafePlans.findAll(),
+      plans: await dal.stayingSafePlans.findAll(),
       children: toChildrenList(youngPeopleList),
       reflections: postIncidentReflectionsList ?? [],
       incidents: incidentsList ?? [],
@@ -84,16 +87,19 @@ export async function POST(req: NextRequest) {
     if (!body?.child_id) return NextResponse.json({ error: "child_id is required" }, { status: 400 });
     const now = new Date().toISOString();
 
-    const existing = db.stayingSafePlans.findByChild(String(body.child_id));
+    const existing = await dal.stayingSafePlans.findByChild(String(body.child_id));
     if (existing) {
       return NextResponse.json({ data: { plan: existing, analysis: analyseStayingSafePlan(existing, now) } });
     }
-    const actor = String(req.headers.get("x-user-id") ?? body.created_by ?? "staff_unknown");
+    const identity = await getRequestIdentity(req);
+    if (identity instanceof NextResponse) return identity;
+    const actor = identity.userId;
 
+    await knowPeople();
     const plan: StayingSafePlan = {
       id: generateId("ssp"),
       child_id: String(body.child_id),
-      home_id: String(body.home_id ?? tenantHomeId()),
+      home_id: tenantHomeId(),
       preferred_name: str(body.preferred_name) || getYPName(String(body.child_id)),
       communication_style: str(body.communication_style),
       theme: str(body.theme) || "blue",
@@ -125,12 +131,10 @@ export async function POST(req: NextRequest) {
       updated_by: actor,
     };
 
-    db.stayingSafePlans.append(plan);
+    await dal.stayingSafePlans.append(plan);
     return NextResponse.json({ data: { plan, analysis: analyseStayingSafePlan(plan, now) } }, { status: 201 });
-  } catch (error: unknown) {
-    console.error("[api] unhandled route error:", error);
-    const message = "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (err) {
+    return saveFailure("This staying safe plan", err);
   }
 }
 
@@ -139,24 +143,25 @@ export async function PATCH(req: NextRequest) {
   try {
     const __jb1 = await readJsonBody(req); if (!__jb1.ok) return __jb1.response; const body = __jb1.data;
     if (!body?.id) return NextResponse.json({ error: "id is required" }, { status: 400 });
-    const actor = String(req.headers.get("x-user-id") ?? body.updated_by ?? "staff_unknown");
+    const identity = await getRequestIdentity(req);
+    if (identity instanceof NextResponse) return identity;
+    const actor = identity.userId;
     const now = new Date().toISOString();
 
-    const patch: Partial<StayingSafePlan> = { ...body, updated_by: actor };
-    delete (patch as { id?: string }).id;
-    if (body.approve === true) {
-      patch.manager_approved = true;
-      patch.manager_id = actor;
-      patch.approved_at = now;
-      delete (patch as { approve?: boolean }).approve;
+    // Who the plan is for, who wrote it and who approved it aren't up to the browser.
+    const { id, approve, child_id: _child, home_id: _home, created_at: _at, created_by: _by, manager_approved: _ok, manager_id: _manager, approved_at: _when, ...fields } = body;
+    const patch: Partial<StayingSafePlan> = { ...fields, updated_by: actor };
+    if (approve === true) {
+      if (!hasPermission(identity.role, PERMISSIONS.ADD_OVERSIGHT)) {
+        return NextResponse.json({ error: "Only a manager can approve a staying safe plan." }, { status: 403 });
+      }
+      Object.assign(patch, { manager_approved: true, manager_id: actor, approved_at: now });
     }
 
-    const updated = db.stayingSafePlans.update(String(body.id), patch);
+    const updated = await dal.stayingSafePlans.update(String(id), patch);
     if (!updated) return NextResponse.json({ error: "Plan not found" }, { status: 404 });
     return NextResponse.json({ data: { plan: updated, analysis: analyseStayingSafePlan(updated, now) } });
-  } catch (error: unknown) {
-    console.error("[api] unhandled route error:", error);
-    const message = "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (err) {
+    return saveFailure("This staying safe plan", err);
   }
 }

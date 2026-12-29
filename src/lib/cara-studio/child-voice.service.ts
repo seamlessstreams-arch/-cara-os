@@ -131,7 +131,7 @@ export async function scanChildVoice(childId: string): Promise<ChildVoiceEntry[]
     .order("source_date", { ascending: false })
     .limit(100);
 
-  if (error || !sources) return getDemoVoiceEntries(childId);
+  if (error) throw error;
 
   const allEntries: ChildVoiceEntry[] = [];
   for (const src of sources as Array<{ id: string; source_type: string; title: string | null; content: string | null; summary: string | null; source_date: string | null }>) {

@@ -6,6 +6,7 @@ import { buildRestrictionOverview } from "@/lib/rights-restriction/rights-restri
 import { buildReflectionOverview } from "@/lib/post-incident-reflection/post-incident-reflection-engine";
 import { buildStayingSafePlanOverview } from "@/lib/staying-safe-plan/staying-safe-plan-engine";
 import { buildRelationshipsOverview } from "@/lib/protective-relationships/protective-relationships-engine";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   try {
+    await knowPeople();
     const [incidentsList, missingEpisodesList, postIncidentReflectionsList, relationshipEntriesList, restrictionReviewsList, stayingSafePlansList, youngPeopleList] = await Promise.all([dal.incidents.findAll(), dal.missingEpisodes.findAll(), dal.postIncidentReflections.findAll(), dal.relationshipEntries.findAll(), dal.restrictionReviews.findAll(), dal.stayingSafePlans.findAll(), dal.youngPeople.findAll()]);
     const now = new Date().toISOString();
     const children = (youngPeopleList ?? [])

@@ -28,12 +28,14 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import type { HealthAssessment, HealthAssessmentType, HealthAssessmentStatus, SdqBand, HealthFollowUp, HealthNeed } from "@/types/extended";
-import { HEALTH_ASSESSMENT_TYPE_LABEL, SDQ_BAND_LABEL, HEALTH_FOLLOW_UP_STATUS_LABEL } from "@/types/extended";
+import { HEALTH_ASSESSMENT_TYPE_LABEL, HEALTH_ASSESSMENT_STATUS_LABEL, SDQ_BAND_LABEL, HEALTH_FOLLOW_UP_STATUS_LABEL } from "@/types/extended";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { FlatList, FlatListRow, FlatListRowDetail, type RowSeverity } from "@/components/ui/list-row";
 
 import { api } from "@/hooks/use-api";
+import { ChildSelect } from "@/components/young-people/child-select";
+import type { NewRecord } from "@/types/new-record";
 /* ── inline hooks ───────────────────────────────────────────────────── */
 const HEALTH_ASSESSMENTS_KEY = "health-assessments";
 const HEALTH_ASSESSMENTS_API = "/api/v1/health-assessments";
@@ -48,11 +50,28 @@ function useHealthAssessments(childId?: string) {
 function useCreateHealthAssessment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<HealthAssessment>) =>
+    mutationFn: (data: NewRecord<HealthAssessment>) =>
       api.post(HEALTH_ASSESSMENTS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [HEALTH_ASSESSMENTS_KEY] }),
   });
 }
+
+/* ── form ───────────────────────────────────────────────────────────── */
+
+/** The two lists stay as typed until saving, so that Enter starts a new line. */
+const BLANK_FORM = {
+  child_id: "",
+  type: "" as HealthAssessmentType | "",
+  status: "" as HealthAssessmentStatus | "",
+  date: "",
+  next_due: "",
+  conducted_by: "",
+  location: "",
+  key_findings: "",
+  recommendations: "",
+  child_view: "",
+};
+const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
 /* ── constants ─────────────────────────────────────────────────────────── */
 
@@ -88,7 +107,7 @@ export default function HealthAssessmentsPage() {
   const [sortBy, setSortBy] = useState("date");
   const [showDialog, setShowDialog] = useState(false);
 
-  const [draft, setDraft] = useState<Partial<HealthAssessment>>({});
+  const [draft, setDraft] = useState(BLANK_FORM);
 
   const today = todayStr();
 
@@ -99,7 +118,7 @@ export default function HealthAssessmentsPage() {
     pendingActions: data.flatMap((a) => a.follow_ups).filter((f) => f.status === "pending" || f.status === "overdue").length,
     avgSDQ: (() => {
       const scores = data.filter((a) => a.sdq_scores).map((a) => a.sdq_scores!.total);
-      return scores.length ? Math.round(scores.reduce((s, v) => s + v, 0) / scores.length) : 0;
+      return scores.length ? Math.round(scores.reduce((s, v) => s + v, 0) / scores.length) : null;
     })(),
   }), [data]);
 
@@ -115,7 +134,7 @@ export default function HealthAssessmentsPage() {
       switch (sortBy) {
         case "type": return HEALTH_ASSESSMENT_TYPE_LABEL[a.type].localeCompare(HEALTH_ASSESSMENT_TYPE_LABEL[b.type]);
         case "yp":   return a.child_id.localeCompare(b.child_id);
-        case "next": return a.next_due.localeCompare(b.next_due);
+        case "next": return (a.next_due || "9999").localeCompare(b.next_due || "9999");
         default:     return b.date.localeCompare(a.date);
       }
     });
@@ -159,10 +178,27 @@ export default function HealthAssessmentsPage() {
   const ypIds = [...new Set(data.map((a) => a.child_id))];
 
   const handleCreate = () => {
-    createMutation.mutate(draft, {
+    const { child_id, type, status, date } = draft;
+    if (!child_id || !type || !status || !date) {
+      toast.error("Please fill in the young person, assessment type, status and date.");
+      return;
+    }
+    createMutation.mutate({
+      ...draft,
+      type,
+      status,
+      key_findings: lines(draft.key_findings),
+      recommendations: lines(draft.recommendations),
+      // This form doesn't ask for these.
+      follow_ups: [],
+      sdq_scores: null,
+      health_needs: [],
+      consent: "",
+      notes: "",
+    }, {
       onSuccess: () => {
         setShowDialog(false);
-        setDraft({});
+        setDraft(BLANK_FORM);
         toast.success("Health assessment logged");
       },
     });
@@ -193,7 +229,7 @@ export default function HealthAssessmentsPage() {
             { l: "Completed",       v: stats.completed, icon: CheckCircle2, c: "text-green-600" },
             { l: "Overdue",         v: stats.overdue, icon: AlertTriangle, c: stats.overdue > 0 ? "text-[--cs-risk]" : "text-gray-400" },
             { l: "Pending Actions", v: stats.pendingActions, icon: Clock, c: stats.pendingActions > 0 ? "text-amber-600" : "text-gray-400" },
-            { l: "Avg SDQ",         v: stats.avgSDQ, icon: Heart, c: stats.avgSDQ > 17 ? "text-[--cs-risk]" : "text-[--cs-success]" },
+            { l: "Avg SDQ",         v: stats.avgSDQ ?? "—", icon: Heart, c: (stats.avgSDQ ?? 0) > 17 ? "text-[--cs-risk]" : "text-[--cs-success]" },
           ].map((s) => (
             <div key={s.l} className="rounded-lg border bg-white p-3 text-center">
               <s.icon className={cn("mx-auto h-5 w-5 mb-1", s.c)} />
@@ -254,7 +290,7 @@ export default function HealthAssessmentsPage() {
                       <span className={cn("text-[11px] font-semibold uppercase tracking-wide", STATUS_TEXT[assessment.status])}>{STATUS_META[assessment.status].label}</span>
                       {assessment.sdq_scores && <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", SDQ_BAND_COLOUR[assessment.sdq_scores.band])}>SDQ: {assessment.sdq_scores.total} ({SDQ_BAND_LABEL[assessment.sdq_scores.band]})</span>}
                     </div>
-                    <p className="text-xs text-muted-foreground">{assessment.date} · {assessment.conducted_by} · Next due: {assessment.next_due}</p>
+                    <p className="text-xs text-muted-foreground">{assessment.date} · {assessment.conducted_by || "Not recorded who by"} · Next due: {assessment.next_due || "not set"}</p>
                   </div>
                 </div>
                 {expanded === assessment.id ? <ChevronUp className="h-5 w-5 text-muted-foreground shrink-0" /> : <ChevronDown className="h-5 w-5 text-muted-foreground shrink-0" />}
@@ -264,10 +300,10 @@ export default function HealthAssessmentsPage() {
             {expanded === assessment.id && (
               <FlatListRowDetail>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                  <div><span className="text-muted-foreground">Location:</span> {assessment.location}</div>
-                  <div><span className="text-muted-foreground">Conducted By:</span> {assessment.conducted_by}</div>
-                  <div><span className="text-muted-foreground">Next Due:</span> <span className={assessment.next_due < today ? "text-[--cs-risk] font-medium" : ""}>{assessment.next_due}</span></div>
-                  <div><span className="text-muted-foreground">Consent:</span> {assessment.consent.slice(0, 40)}…</div>
+                  <div><span className="text-muted-foreground">Location:</span> {assessment.location || "Not recorded"}</div>
+                  <div><span className="text-muted-foreground">Conducted By:</span> {assessment.conducted_by || "Not recorded"}</div>
+                  <div><span className="text-muted-foreground">Next Due:</span> <span className={assessment.next_due && assessment.next_due < today ? "text-[--cs-risk] font-medium" : ""}>{assessment.next_due || "Not set"}</span></div>
+                  <div><span className="text-muted-foreground">Consent:</span> {assessment.consent ? `${assessment.consent.slice(0, 40)}…` : "Not recorded"}</div>
                 </div>
 
                 {assessment.sdq_scores && (
@@ -292,15 +328,19 @@ export default function HealthAssessmentsPage() {
                   </div>
                 )}
 
-                <div className="rounded-lg bg-blue-50 p-3">
-                  <h4 className="text-sm font-semibold text-blue-800 mb-1">Key Findings</h4>
-                  <ul className="list-disc list-inside space-y-1 text-sm text-blue-900">{assessment.key_findings.map((f, i) => <li key={i}>{f}</li>)}</ul>
-                </div>
+                {assessment.key_findings.length > 0 && (
+                  <div className="rounded-lg bg-blue-50 p-3">
+                    <h4 className="text-sm font-semibold text-blue-800 mb-1">Key Findings</h4>
+                    <ul className="list-disc list-inside space-y-1 text-sm text-blue-900">{assessment.key_findings.map((f, i) => <li key={i}>{f}</li>)}</ul>
+                  </div>
+                )}
 
-                <div className="rounded-lg bg-green-50 p-3">
-                  <h4 className="text-sm font-semibold text-green-800 mb-1">Recommendations</h4>
-                  <ul className="list-disc list-inside space-y-1 text-sm text-green-900">{assessment.recommendations.map((r, i) => <li key={i}>{r}</li>)}</ul>
-                </div>
+                {assessment.recommendations.length > 0 && (
+                  <div className="rounded-lg bg-green-50 p-3">
+                    <h4 className="text-sm font-semibold text-green-800 mb-1">Recommendations</h4>
+                    <ul className="list-disc list-inside space-y-1 text-sm text-green-900">{assessment.recommendations.map((r, i) => <li key={i}>{r}</li>)}</ul>
+                  </div>
+                )}
 
                 {assessment.health_needs.length > 0 && (
                   <div>
@@ -339,7 +379,7 @@ export default function HealthAssessmentsPage() {
 
                 <div className="rounded-lg bg-pink-50 border border-pink-200 p-3">
                   <h4 className="text-sm font-semibold text-pink-800 mb-1">Child&apos;s View</h4>
-                  <p className="text-sm text-pink-900">{assessment.child_view}</p>
+                  <p className="text-sm text-pink-900">{assessment.child_view || "Not recorded yet."}</p>
                 </div>
 
                 {assessment.notes && (
@@ -362,20 +402,25 @@ export default function HealthAssessmentsPage() {
       </div>
 
       <Dialog open={showDialog} onOpenChange={setShowDialog}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Log Health Assessment</DialogTitle></DialogHeader>
           <div className="grid gap-3 py-2">
-            <select className="rounded border px-3 py-2 text-sm" value={draft.child_id ?? ""} onChange={(e) => setDraft({ ...draft, child_id: e.target.value })}><option value="">Young Person…</option>{ypIds.map((id) => <option key={id} value={id}>{getYPName(id)}</option>)}</select>
-            <select className="rounded border px-3 py-2 text-sm" value={draft.type ?? ""} onChange={(e) => setDraft({ ...draft, type: e.target.value as HealthAssessmentType })}><option value="">Assessment type…</option>{Object.entries(HEALTH_ASSESSMENT_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-            <input type="date" className="rounded border px-3 py-2 text-sm" value={draft.date ?? ""} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
-            <input placeholder="Conducted by" className="rounded border px-3 py-2 text-sm" value={draft.conducted_by ?? ""} onChange={(e) => setDraft({ ...draft, conducted_by: e.target.value })} />
-            <input placeholder="Location" className="rounded border px-3 py-2 text-sm" value={draft.location ?? ""} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
-            <textarea placeholder="Key findings (one per line)" rows={3} className="rounded border px-3 py-2 text-sm" value={(draft.key_findings ?? []).join("\n")} onChange={(e) => setDraft({ ...draft, key_findings: e.target.value.split("\n").filter(Boolean) })} />
-            <textarea placeholder="Recommendations (one per line)" rows={2} className="rounded border px-3 py-2 text-sm" value={(draft.recommendations ?? []).join("\n")} onChange={(e) => setDraft({ ...draft, recommendations: e.target.value.split("\n").filter(Boolean) })} />
+            <ChildSelect value={draft.child_id} onChange={(child_id) => setDraft({ ...draft, child_id })} placeholder="Young Person…" />
+            <select aria-label="Assessment type" className="rounded border px-3 py-2 text-sm" value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value as HealthAssessmentType })}><option value="">Assessment type…</option>{Object.entries(HEALTH_ASSESSMENT_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select aria-label="Status" className="rounded border px-3 py-2 text-sm" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as HealthAssessmentStatus })}><option value="">Status…</option>{Object.entries(HEALTH_ASSESSMENT_STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="grid gap-1 text-xs text-muted-foreground">Date<input type="date" className="rounded border px-3 py-2 text-sm" value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} /></label>
+              <label className="grid gap-1 text-xs text-muted-foreground">Next due (if known)<input type="date" className="rounded border px-3 py-2 text-sm" value={draft.next_due} onChange={(e) => setDraft({ ...draft, next_due: e.target.value })} /></label>
+            </div>
+            <input placeholder="Conducted by" className="rounded border px-3 py-2 text-sm" value={draft.conducted_by} onChange={(e) => setDraft({ ...draft, conducted_by: e.target.value })} />
+            <input placeholder="Location" className="rounded border px-3 py-2 text-sm" value={draft.location} onChange={(e) => setDraft({ ...draft, location: e.target.value })} />
+            <textarea placeholder="Key findings (one per line)" rows={3} className="rounded border px-3 py-2 text-sm" value={draft.key_findings} onChange={(e) => setDraft({ ...draft, key_findings: e.target.value })} />
+            <textarea placeholder="Recommendations (one per line)" rows={2} className="rounded border px-3 py-2 text-sm" value={draft.recommendations} onChange={(e) => setDraft({ ...draft, recommendations: e.target.value })} />
+            <textarea placeholder="The child's view, in their own words" rows={2} className="rounded border px-3 py-2 text-sm" value={draft.child_view} onChange={(e) => setDraft({ ...draft, child_view: e.target.value })} />
           </div>
           <DialogFooter>
             <button onClick={() => setShowDialog(false)} className="rounded-md border px-4 py-2 text-sm">Cancel</button>
-            <button onClick={handleCreate} className="rounded-md bg-brand px-4 py-2 text-sm text-white hover:bg-brand/90">Log Assessment</button>
+            <button onClick={handleCreate} disabled={createMutation.isPending} className="rounded-md bg-brand px-4 py-2 text-sm text-white hover:bg-brand/90 disabled:opacity-60">{createMutation.isPending ? "Saving…" : "Log Assessment"}</button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

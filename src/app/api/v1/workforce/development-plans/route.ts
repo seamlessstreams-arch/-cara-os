@@ -1,11 +1,14 @@
 import { readJsonBody } from "@/lib/http/read-json";
-import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { requireFields } from "@/lib/http/require-fields";
+import { homeFor } from "@/lib/supabase/tenant";
+import { loading, saving } from "@/lib/http/storage-error";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { PERMISSIONS } from "@/lib/permissions";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { readDevelopmentPlan } from "@/lib/recording/workforce";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
 
-export async function GET(req: NextRequest) {
+export const GET = loading("Development plans", async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const staffId = searchParams.get("staff_id");
   const status = searchParams.get("status");
@@ -18,25 +21,18 @@ export async function GET(req: NextRequest) {
     data: results.sort((a, b) => b.created_at.localeCompare(a.created_at)),
     meta: { total: results.length, active: results.filter((p) => p.status === "active").length },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  const body = __parsed.data;
-  // Statutory/formal record: the author must be the authenticated caller.
-  // Reject rather than file it under a seed default or an anonymous author.
-  const __identity = await getRequestIdentity(req);
-  if (__identity instanceof NextResponse) return __identity;
-  const __missing = requireFields(body, ["staff_id"]);
-  if (__missing) return __missing;
+export const POST = saving("This development plan", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_SUPERVISION);
+  if (auth instanceof NextResponse) return auth;
+  const sent = await readJsonBody(req);
+  if (!sent.ok) return sent.response;
   const plan = await dal.developmentPlans.create({
-    ...body,
-    created_by: __identity.userId,
-    home_id: body.home_id ?? tenantHomeId(),
-    status: body.status ?? "draft",
-    actions: body.actions ?? [],
-    cara_generated: body.cara_generated ?? false,
+    ...(await readDevelopmentPlan(sent.data)),
+    home_id: homeFor(sent.data.home_id),
+    created_by: auth.userId,
   });
+  auditFromRequest(req, { entityType: "development_plan", entityId: plan.id, action: "create", performedBy: auth.userId });
   return NextResponse.json({ data: plan }, { status: 201 });
-}
+});

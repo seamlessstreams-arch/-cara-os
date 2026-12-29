@@ -7,8 +7,10 @@ import { CaraDraftAssistant } from "@/components/cara-practice/cara-draft-assist
 import { ThresholdConsultationPanel } from "@/components/cara-practice/threshold-consultation-panel";
 import { LadoConsultationPanel } from "@/components/cara-practice/lado-consultation-panel";
 import { Sparkles } from "lucide-react";
+import { useHomeId } from "@/lib/auth/use-home-id";
 
 export default function CaraPracticePage() {
+  const homeId = useHomeId();
   return (
     <PageShell
       title="Cara Practice Intelligence"
@@ -16,23 +18,21 @@ export default function CaraPracticePage() {
       icon={<Sparkles className="h-5 w-5" />}
     >
       <div className="space-y-6">
-        <CaraPracticeDashboard homeId="home_oak" />
+        <CaraPracticeDashboard homeId={homeId} />
         <div className="grid lg:grid-cols-2 gap-6">
           <CaraPracticePanel
             sourceType="daily_record"
-            homeId="home_oak"
+            homeId={homeId}
             title="Run Cara on a record"
-            text="Staff completed key work. Child engaged well. No concerns."
           />
           <CaraDraftAssistant
             sourceType="daily_record"
-            homeId="home_oak"
-            content="Staff completed key work. Child engaged well. No concerns."
+            homeId={homeId}
           />
         </div>
         <div className="grid lg:grid-cols-2 gap-6">
-          <ThresholdConsultationPanel childId="yp_alex" homeId="home_oak" />
-          <LadoConsultationPanel homeId="home_oak" />
+          <ThresholdConsultationPanel homeId={homeId} />
+          <LadoConsultationPanel homeId={homeId} />
         </div>
       </div>
     </PageShell>

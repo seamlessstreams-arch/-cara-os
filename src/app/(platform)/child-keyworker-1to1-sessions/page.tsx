@@ -177,7 +177,7 @@ export default function ChildKeyworker1to1SessionsPage() {
     { header: "Young Person", accessor: (r: KeyworkSession) => ypName(r.child_id) },
     { header: "Key Worker", accessor: (r: KeyworkSession) => staffName(r.staff_id) },
     { header: "Format", accessor: (r: KeyworkSession) => r.format ? KEYWORKER_SESSION_FORMAT_LABEL[r.format] : "Not recorded" },
-    { header: "Duration (min)", accessor: (r: KeyworkSession) => r.duration_minutes },
+    { header: "Duration (min)", accessor: (r: KeyworkSession) => r.duration_minutes ?? "Not recorded" },
     { header: "Child Chose Format", accessor: (r: KeyworkSession) => r.child_chose_format == null ? "Not asked" : r.child_chose_format ? "Yes" : "No" },
     { header: "Themes", accessor: (r: KeyworkSession) => r.themes_covered.join("; ") },
     { header: "Child Brought Up", accessor: (r: KeyworkSession) => r.what_child_brought_up },
@@ -301,7 +301,7 @@ export default function ChildKeyworker1to1SessionsPage() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <CardTitle className="text-base">{ypName(r.child_id)} with {staffName(r.staff_id)}</CardTitle>
                         <Badge className={cn("text-xs", r.format ? FORMAT_CLR[r.format] : undefined)}>{r.format ? KEYWORKER_SESSION_FORMAT_LABEL[r.format] : "Format not recorded"}</Badge>
-                        <Badge variant="outline" className="text-xs"><Clock className="h-3 w-3 mr-1" />{r.duration_minutes} min</Badge>
+                        <Badge variant="outline" className="text-xs"><Clock className="h-3 w-3 mr-1" />{r.duration_minutes ? `${r.duration_minutes} min` : "Length not recorded"}</Badge>
                         <Badge variant="outline" className="text-xs text-amber-700 border-amber-300">{stars(r.child_satisfaction)}</Badge>
                         {r.child_chose_format && <Badge className="text-xs bg-sky-100 text-sky-800">Child chose</Badge>}
                         {r.flags_raised.length > 0 && <Badge className="text-xs bg-amber-100 text-amber-800">Flag raised</Badge>}
@@ -510,7 +510,7 @@ export default function ChildKeyworker1to1SessionsPage() {
                 // The signed-in key worker, not a seeded id.
                 staff_id: currentUser!.id,
                 session_date: todayStr(),
-                duration_minutes: nDuration ? Number(nDuration) : 0,
+                duration_minutes: nDuration ? Number(nDuration) : null,
                 format: nFormat as KeyworkerSessionFormat,
                 child_chose_format: nChoseFormat ? nChoseFormat === "yes" : null,
                 themes_covered: list(nThemes),
@@ -525,12 +525,16 @@ export default function ChildKeyworker1to1SessionsPage() {
                 follow_up_date: nFollowUp || null,
                 flags_raised: list(nFlags),
                 notes: nNotes || undefined,
-              }, { onSuccess: () => toast.success("Session saved"), onError: () => toast.error("Failed to save session") });
-              setShowNew(false);
-              setNChild(""); setNFormat(""); setNThemes(""); setNChildBroughtUp(""); setNStaffBroughtUp("");
-              setNDuration(""); setNChoseFormat(""); setNMoodIn(""); setNMoodOut("");
-              setNActionsStaff(""); setNActionsChild(""); setNSatisfaction("");
-              setNFollowUp(""); setNFlags(""); setNNotes("");
+              }, {
+                onSuccess: () => {
+                  toast.success("Session saved");
+                  setShowNew(false);
+                  setNChild(""); setNFormat(""); setNThemes(""); setNChildBroughtUp(""); setNStaffBroughtUp("");
+                  setNDuration(""); setNChoseFormat(""); setNMoodIn(""); setNMoodOut("");
+                  setNActionsStaff(""); setNActionsChild(""); setNSatisfaction("");
+                  setNFollowUp(""); setNFlags(""); setNNotes("");
+                },
+              });
             }}>{createSession.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Saving...</> : "Save Session"}</Button>
           </DialogFooter>
         </DialogContent>

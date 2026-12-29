@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extractRequestAuditContext, recordEntityAudit } from "@/lib/audit/audit-recorder";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
 import { dal } from "@/lib/db/dal";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saveFailure } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +13,7 @@ export const dynamic = "force-dynamic";
 // The catch-all SLUG_MAP entry for "chronology-entries" is intentionally
 // disabled, but useChronologyEntries (on /safeguarding) needs this collection
 // endpoint, so it is served explicitly here.
-export async function GET(req: NextRequest) {
+export const GET = loading("The chronology", async (req: NextRequest) => {
   const childId = req.nextUrl.searchParams.get("child_id");
 
   const identity = await getRequestIdentity(req);
@@ -20,7 +22,7 @@ export async function GET(req: NextRequest) {
   if (denied) return denied;
   const data = childId ? await dal.chronology.findByChild(childId) : await dal.chronology.findAll();
   return NextResponse.json({ data });
-}
+});
 
 // POST /api/v1/chronology-entries → create a chronology entry
 export async function POST(req: NextRequest) {
@@ -49,6 +51,14 @@ export async function POST(req: NextRequest) {
   const denied = assertChildHomeAccess(identity, body.child_id as string);
   if (denied) return denied;
 
-  const entry = await dal.chronology.create({ recorded_by: identity.userId, ...body });
-  return NextResponse.json({ data: entry }, { status: 201 });
+  try {
+    // Who recorded it comes from the session, whatever the request says.
+    const entry = await dal.chronology.create({ ...body, recorded_by: identity.userId });
+    await recordEntityAudit({
+      ...extractRequestAuditContext(req), entityType: "chronology_entry", entityId: entry.id, action: "create", performedBy: identity.userId,
+    });
+    return NextResponse.json({ data: entry }, { status: 201 });
+  } catch (err) {
+    return saveFailure("This chronology entry", err);
+  }
 }

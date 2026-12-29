@@ -1,8 +1,9 @@
-import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { RelationalRecord } from "@/types/extended";
 
 export async function GET(req: NextRequest) {
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "child_id is required" }, { status: 400 });
   }
 
-  const results = intelligenceDb.relational.findByChild(childId, type);
+  const results = await intelligenceDal.relational.findByChild(childId, type);
 
   return NextResponse.json({
     data: results,
@@ -31,17 +32,17 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This record", async (req: NextRequest) => {
 
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<RelationalRecord>;
   const denied = assertChildHomeAccess(identity, (body as { child_id?: string }).child_id);
   if (denied) return denied;
 
-  const required = ["child_id", "record_type", "title", "description", "created_by"] as const;
+  const required = ["child_id", "record_type", "title", "description"] as const;
   for (const field of required) {
     if (!body[field]) {
       return NextResponse.json({ error: `Missing required field: ${field}` }, { status: 400 });
@@ -72,8 +73,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const record = intelligenceDb.relational.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.relational.create({
+    home_id: homeFor(body.home_id),
     child_id: body.child_id!,
     record_type: body.record_type!,
     title: body.title!,
@@ -83,8 +84,8 @@ export async function POST(req: NextRequest) {
     confidence: body.confidence ?? "medium",
     source_ref_type: body.source_ref_type ?? null,
     source_ref_id: body.source_ref_id ?? null,
-    created_by: body.created_by!,
+    created_by: identity.userId,
   });
 
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

@@ -108,7 +108,7 @@ export function HomeChronologyIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.chronology_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.chronology_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.chronology_score)}</span>
             )}
           </CardTitle>
         </div>

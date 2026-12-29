@@ -50,7 +50,6 @@ export { CaraRiskBadge } from "./CaraRiskBadge";
 export { CaraAgentBadge } from "./CaraAgentBadge";
 export { CaraEvidencePanel } from "./CaraEvidencePanel";
 export { CaraSuggestedActionsPanel } from "./CaraSuggestedActionsPanel";
-export { CaraApprovalWorkflow } from "./CaraApprovalWorkflow";
 export { CaraModelDecisionBadge } from "./CaraModelDecisionBadge";
 export { CaraHumanApprovalBanner } from "./CaraHumanApprovalBanner";
 export { CaraSafetyWarning } from "./CaraSafetyWarning";

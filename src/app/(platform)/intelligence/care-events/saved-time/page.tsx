@@ -6,6 +6,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useHomeId } from "@/lib/auth/use-home-id";
+import { staffNameOrText } from "@/lib/seed-data";
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +33,7 @@ function useSavedTimeDashboard(homeId: string) {
 
 export default function SavedTimeDashboardPage() {
   const HOME_ID = useHomeId();
-  const { data, refetch, isFetching, isLoading } = useSavedTimeDashboard(HOME_ID);
+  const { data, refetch, isFetching, isLoading, error } = useSavedTimeDashboard(HOME_ID);
   const dash = data?.data;
 
   return (
@@ -46,6 +48,7 @@ export default function SavedTimeDashboardPage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading…</p>}
+      {error && !data && <FeedError error={error} />}
 
       {dash && (
         <div className="space-y-8">
@@ -105,7 +108,7 @@ function WindowBlock({
               {w.by_staff.slice(0, 8).map((s) => (
                 <Row
                   key={s.staff_id}
-                  left={s.staff_id}
+                  left={staffNameOrText(s.staff_id)}
                   right={`${s.minutes_saved}m · ${s.events} events`}
                 />
               ))}
@@ -134,7 +137,7 @@ function WindowBlock({
                 <div key={m.id} className="flex items-center justify-between gap-3 text-sm">
                   <div className="min-w-0 flex-1 truncate">
                     <span className="text-slate-700">{m.activity_description}</span>
-                    <span className="ml-2 text-xs text-slate-400">{m.staff_id}</span>
+                    <span className="ml-2 text-xs text-slate-400">{staffNameOrText(m.staff_id)}</span>
                   </div>
                   <Badge variant="outline" className="text-xs">
                     {ROUTE_TYPE_LABEL[m.route_type] ?? m.route_type}

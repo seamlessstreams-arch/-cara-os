@@ -204,7 +204,7 @@ export default function YPSavingsPage() {
             { l: "Accounts",       v: stats.accounts, icon: PiggyBank, c: "text-pink-600" },
             { l: "Total Saved",    v: `£${stats.totalBalance.toFixed(2)}`, icon: Wallet, c: "text-green-600" },
             { l: "Total Deposits", v: `£${stats.totalDeposits.toFixed(2)}`, icon: TrendingUp, c: "text-blue-600" },
-            { l: "Avg Balance",    v: `£${stats.avgBalance}`, icon: PiggyBank, c: "text-purple-600" },
+            { l: "Avg Balance",    v: stats.avgBalance === null ? "—" : `£${stats.avgBalance}`, icon: PiggyBank, c: "text-purple-600" },
             { l: "Self-Managed",   v: stats.selfManaged, icon: TrendingUp, c: "text-amber-600" },
           ].map((s) => (
             <div key={s.l} className="rounded-lg border bg-white p-3 text-center">

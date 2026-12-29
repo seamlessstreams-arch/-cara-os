@@ -110,7 +110,7 @@ export function HomeMeetingGovernanceIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.meeting_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.meeting_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.meeting_score)}</span>
             )}
           </CardTitle>
         </div>

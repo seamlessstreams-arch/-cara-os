@@ -91,7 +91,7 @@ export function ChildLACReviewIntelligenceCard({ childId }: { childId: string })
               {ratingStyle.label}
             </span>
             {d.compliance_rating !== "no_reviews" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.compliance_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.compliance_score)}</span>
             )}
           </CardTitle>
         </div>

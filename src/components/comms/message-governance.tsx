@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/hooks/use-api";
+import { careToast } from "@/lib/toast";
 import type { MessageGovernanceAnalysis } from "@/lib/comms/comms-governance";
 import type { YoungPerson, StaffMember } from "@/types";
 
@@ -103,7 +104,7 @@ export function MessageActionMenu({
       task_title?: string;
       task_priority?: "low" | "medium" | "high" | "urgent";
       due_date?: string | null;
-    }) => api.post<{ data: { converted: boolean; action_type: CommsMessageActionType; reason?: string; target_record_id?: string | null } }>(`/comms/messages/${messageId}/convert`, payload),
+    }) => api.post<{ data: { converted: boolean; action_type: CommsMessageActionType; reason?: string; target_record_id?: string | null }; not_updated?: string[] }>(`/comms/messages/${messageId}/convert`, payload),
     onSuccess: (_d, vars) => {
       qc.invalidateQueries({ queryKey: ["comms", "messages", vars.channelId] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
@@ -144,6 +145,7 @@ export function MessageActionMenu({
           } else {
             setOpen(false);
             setChildPickerFor(null);
+            if (res.not_updated?.length) careToast.followUpIncomplete("The record", res.not_updated);
           }
         },
       },

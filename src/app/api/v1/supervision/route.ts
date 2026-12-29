@@ -17,6 +17,8 @@ import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
 import type { Supervision } from "@/types";
 import { todayStr } from "@/lib/utils";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { loading, saving } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +29,7 @@ export const dynamic = "force-dynamic";
 // (the store is gated empty) and every scheduled supervision was written to an
 // ephemeral store that is lost on the next cold start — a silent data loss on a
 // statutory record.
-export async function GET(req: NextRequest) {
+export const GET = loading("Supervisions", async (req: NextRequest) => {
   const today = todayStr();
   const { searchParams } = new URL(req.url);
   const filterStaff = searchParams.get("staff_id");
@@ -77,9 +79,9 @@ export async function GET(req: NextRequest) {
       today,
     },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This supervision", async (req: NextRequest) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_SUPERVISION);
   if (auth instanceof NextResponse) return auth;
 
@@ -88,11 +90,7 @@ export async function POST(req: NextRequest) {
   const body = __parsed.data;
   const __missing = requireFields(body, ["staff_id", "scheduled_date"]);
   if (__missing) return __missing;
-  try {
-    const supervision = await dal.supervisions.create(body);
-    return NextResponse.json({ data: supervision }, { status: 201 });
-  } catch (err) {
-    console.error("[api/supervision] create failed:", err);
-    return NextResponse.json({ error: "Could not schedule the supervision" }, { status: 500 });
-  }
-}
+  const supervision = await dal.supervisions.create({ ...body, created_by: auth.userId, updated_by: auth.userId });
+  auditFromRequest(req, { entityType: "supervision", entityId: supervision.id, action: "create", performedBy: auth.userId });
+  return NextResponse.json({ data: supervision }, { status: 201 });
+});

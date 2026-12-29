@@ -42,6 +42,9 @@ import {
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
 import { api } from "@/hooks/use-api";
+import { useChildren } from "@/components/young-people/child-select";
+import { currentUserId } from "@/lib/auth/current-user";
+import type { NewRecord } from "@/types/new-record";
 /* ── colour / border maps (kept local) ────────────────────────────────────── */
 
 const CONTEXT_CLR: Record<ContextualContextType, string> = { location: "bg-blue-100 text-blue-800", peer_group: "bg-purple-100 text-purple-800", online_space: "bg-indigo-100 text-indigo-800", transport_route: "bg-amber-100 text-amber-800", school: "bg-green-100 text-green-800", community_facility: "bg-teal-100 text-teal-800" };
@@ -73,7 +76,7 @@ export default function ContextualSafeguardingPage() {
   });
   const records = queryData?.data ?? [];
   const createMutation = useMutation({
-    mutationFn: (data: Partial<ContextualSafeguardingRisk>) =>
+    mutationFn: (data: NewRecord<ContextualSafeguardingRisk>) =>
       api.post(API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [KEY] }),
   });
@@ -85,6 +88,8 @@ export default function ContextualSafeguardingPage() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showNew, setShowNew] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [affected, setAffected] = useState<string[]>([]);
+  const { children: currentChildren } = useChildren();
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -100,13 +105,15 @@ export default function ContextualSafeguardingPage() {
       {
         context_type: form.context_type as ContextualContextType,
         risk_level: form.risk_level as ContextualRiskLevel,
-        status: "active" as ContextualSafeguardingStatus,
+        status: "active",
         location_or_context: form.location_or_context,
         description: form.description,
         community_mapping: form.community_mapping,
         review_date: form.review_date,
         date_identified: todayStr(),
-        children_affected: [],
+        last_reviewed: "",
+        identified_by: currentUserId(),
+        children_affected: affected,
         risk_factors: [],
         protective_actions: [],
         multi_agency_actions: [],
@@ -117,8 +124,8 @@ export default function ContextualSafeguardingPage() {
           toast.success("Contextual risk added");
           setShowNew(false);
           setForm(EMPTY_FORM);
+          setAffected([]);
         },
-        onError: () => toast.error("Failed to save contextual risk"),
       },
     );
   };
@@ -204,20 +211,20 @@ export default function ContextualSafeguardingPage() {
                         <span className={cn("text-[11px] font-semibold uppercase tracking-wide", RISK_TEXT[r.risk_level])}>{CONTEXTUAL_RISK_LEVEL_LABEL[r.risk_level]}</span>
                         <span className={cn("text-[11px] font-semibold uppercase tracking-wide", STATUS_TEXT[r.status])}>{CONTEXTUAL_SAFEGUARDING_STATUS_LABEL[r.status]}</span>
                       </p>
-                      <p className="text-sm text-muted-foreground">Children: {r.children_affected.map(getYPName).join(", ")} · Identified: {r.date_identified} · Review: {r.review_date}</p>
+                      <p className="text-sm text-muted-foreground">Children: {r.children_affected.map(getYPName).join(", ") || "none named"} · Identified: {r.date_identified} · Review: {r.review_date || "not set"}</p>
                     </div>
                     {open ? <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" /> : <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />}
                   </div>
                 </FlatListRow>
                 {open && (
                   <FlatListRowDetail className="text-sm">
-                    <div><p className="font-medium mb-1">Description</p><p className="text-muted-foreground">{r.description}</p></div>
-                    <div className="bg-[--cs-risk-bg] rounded-lg p-3"><p className="font-medium text-[--cs-risk] mb-2">Risk Factors</p><ul className="space-y-1">{r.risk_factors.map((rf, i) => (<li key={i} className="text-xs text-[--cs-risk] flex items-start gap-1"><AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" /> {rf}</li>))}</ul></div>
-                    <div className="bg-[--cs-success-bg] rounded-lg p-3"><p className="font-medium text-[--cs-success] mb-2">Protective Actions</p><ul className="space-y-1">{r.protective_actions.map((pa, i) => (<li key={i} className="text-xs text-[--cs-success] flex items-start gap-1"><CheckCircle2 className="h-3 w-3 shrink-0 mt-0.5" /> {pa}</li>))}</ul></div>
-                    <div className="bg-indigo-50 rounded-lg p-3"><p className="font-medium text-indigo-800 mb-2">Multi-Agency Actions</p><ul className="space-y-1">{r.multi_agency_actions.map((ma, i) => (<li key={i} className="text-xs text-indigo-700 flex items-start gap-1"><Shield className="h-3 w-3 shrink-0 mt-0.5" /> {ma}</li>))}</ul></div>
+                    {r.description && <div><p className="font-medium mb-1">Description</p><p className="text-muted-foreground">{r.description}</p></div>}
+                    {r.risk_factors.length > 0 && <div className="bg-[--cs-risk-bg] rounded-lg p-3"><p className="font-medium text-[--cs-risk] mb-2">Risk Factors</p><ul className="space-y-1">{r.risk_factors.map((rf, i) => (<li key={i} className="text-xs text-[--cs-risk] flex items-start gap-1"><AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" /> {rf}</li>))}</ul></div>}
+                    {r.protective_actions.length > 0 && <div className="bg-[--cs-success-bg] rounded-lg p-3"><p className="font-medium text-[--cs-success] mb-2">Protective Actions</p><ul className="space-y-1">{r.protective_actions.map((pa, i) => (<li key={i} className="text-xs text-[--cs-success] flex items-start gap-1"><CheckCircle2 className="h-3 w-3 shrink-0 mt-0.5" /> {pa}</li>))}</ul></div>}
+                    {r.multi_agency_actions.length > 0 && <div className="bg-indigo-50 rounded-lg p-3"><p className="font-medium text-indigo-800 mb-2">Multi-Agency Actions</p><ul className="space-y-1">{r.multi_agency_actions.map((ma, i) => (<li key={i} className="text-xs text-indigo-700 flex items-start gap-1"><Shield className="h-3 w-3 shrink-0 mt-0.5" /> {ma}</li>))}</ul></div>}
                     {r.police_intelligence && <div className="bg-amber-50 rounded-lg p-3"><p className="font-medium text-amber-800 mb-1">Police Intelligence</p><p className="text-amber-700 text-xs">{r.police_intelligence}</p></div>}
-                    <div><p className="font-medium mb-1">Community Mapping</p><p className="text-muted-foreground text-xs">{r.community_mapping}</p></div>
-                    <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground"><span>Identified by: {getStaffName(r.identified_by)}</span><span>Last reviewed: {r.last_reviewed}</span><span>Next review: {r.review_date}</span></div>
+                    {r.community_mapping && <div><p className="font-medium mb-1">Community Mapping</p><p className="text-muted-foreground text-xs">{r.community_mapping}</p></div>}
+                    <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground"><span>Identified by: {getStaffName(r.identified_by)}</span><span>Last reviewed: {r.last_reviewed || "not yet"}</span><span>Next review: {r.review_date || "not set"}</span></div>
                   </FlatListRowDetail>
                 )}
               </div>
@@ -240,6 +247,22 @@ export default function ContextualSafeguardingPage() {
             <div className="col-span-2"><Label htmlFor="bcc5-location-context">Location / Context</Label><Input id="bcc5-location-context" placeholder="Where or what is the context?" value={form.location_or_context} onChange={(e) => setField("location_or_context", e.target.value)} /></div>
             <div className="col-span-2"><Label htmlFor="bcc5-description">Description</Label><Textarea id="bcc5-description" rows={3} placeholder="Describe the risk…" value={form.description} onChange={(e) => setField("description", e.target.value)} /><EntryAssist value={form.description} onChange={(v) => setField("description", v)} sourceRecordType="contextual_safeguarding" className="mt-1" /></div>
             <div className="col-span-2"><Label htmlFor="bcc5-community-mapping">Community Mapping</Label><Textarea id="bcc5-community-mapping" rows={2} placeholder="Describe the physical/online environment…" value={form.community_mapping} onChange={(e) => setField("community_mapping", e.target.value)} /></div>
+            <fieldset className="col-span-2">
+              <legend className="text-sm font-medium">Which children does this affect?</legend>
+              <div className="mt-1 flex flex-wrap gap-4">
+                {currentChildren.map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="rounded border"
+                      checked={affected.includes(c.id)}
+                      onChange={(e) => setAffected((ids) => e.target.checked ? [...ids, c.id] : ids.filter((id) => id !== c.id))}
+                    />
+                    {getYPName(c.id)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <div><Label htmlFor="bcc5-review-date">Review Date</Label><Input id="bcc5-review-date" type="date" value={form.review_date} onChange={(e) => setField("review_date", e.target.value)} /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button><Button onClick={handleSave} disabled={createMutation.isPending}>{createMutation.isPending ? "Saving…" : "Save Context"}</Button></DialogFooter>

@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { formatRate } from "@/lib/metrics/rate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -243,7 +245,7 @@ export default function ReportsPage() {
   ];
 
   const kpiCards = [
-    { label: "Task Completion Rate", value: isLoading ? "—" : `${taskCompletionRate}%`, trend: 5, icon: CheckCircle2, color: "text-emerald-600", bg: "bg-emerald-50", good: "up" as const },
+    { label: "Task Completion Rate", value: isLoading ? "—" : `${formatRate(taskCompletionRate)}`, trend: 5, icon: CheckCircle2, color: "text-emerald-600", bg: "bg-emerald-50", good: "up" as const },
     { label: "Training Compliance", value: isLoading ? "—" : `${trainingCompliancePct}%`, trend: -3, icon: GraduationCap, color: "text-amber-600", bg: "bg-amber-50", good: "up" as const },
     { label: "Open Incidents", value: isLoading ? "—" : openIncidents.length, trend: 12, icon: Shield, color: "text-red-600", bg: "bg-red-50", good: "down" as const },
     { label: "Staff on Leave", value: isLoading ? "—" : (leaveMeta?.on_leave_today ?? "—"), trend: 0, icon: Users, color: "text-blue-600", bg: "bg-blue-50", good: "down" as const },
@@ -336,7 +338,7 @@ export default function ReportsPage() {
                       </div>
                     </div>
                     <Progress value={(taskCompletionRate ?? 0)} color={(taskCompletionRate ?? 0) > 70 ? "bg-emerald-500" : "bg-amber-500"} />
-                    <div className="text-xs text-center text-[var(--cs-text-muted)]">{taskCompletionRate}% overall completion rate</div>
+                    <div className="text-xs text-center text-[var(--cs-text-muted)]">{formatRate(taskCompletionRate)} overall completion rate</div>
                   </div>
                 </CardContent>
               </Card>
@@ -383,8 +385,8 @@ export default function ReportsPage() {
               </Card>
             </div>
 
-            {/* Reg 44 / RI Report summary */}
-            <Card>
+            {/* Reg 44 / RI Report summary: sample figures, so a live home isn't shown them. */}
+            {!isLiveTenant() && <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2"><FileText className="h-4 w-4 text-[var(--cs-cara-gold)]" />Reg 44 / RI Report — Evidence Summary</CardTitle>
               </CardHeader>
@@ -403,7 +405,7 @@ export default function ReportsPage() {
                   ))}
                 </div>
               </CardContent>
-            </Card>
+            </Card>}
           </div>
         )}
 
@@ -577,7 +579,9 @@ export default function ReportsPage() {
         {/* Finance */}
         {!isLoading && view === "finance" && (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {isLiveTenant() && <p className="rounded-2xl border border-[var(--cs-border)] bg-white p-5 text-sm text-[var(--cs-text-muted)]">Finance figures are not worked out from this home&apos;s records yet. See Expenses, Petty Cash and Timesheets.</p>}
+            {/* Sample figures, so only the demo shows them. */}
+            {!isLiveTenant() && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               {[
                 { label: "Monthly Staff Cost", value: "£24,800", sub: "incl. overtime", color: "text-blue-600" },
                 { label: "Overtime This Month", value: "£380", sub: "6.2 hours OT", color: "text-orange-600" },
@@ -590,7 +594,7 @@ export default function ReportsPage() {
                   <div className="text-xs text-[var(--cs-text-muted)] mt-0.5">{sub}</div>
                 </div>
               ))}
-            </div>
+            </div>}
           </div>
         )}
       </div>

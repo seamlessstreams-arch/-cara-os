@@ -30,6 +30,8 @@ import {
 } from "lucide-react";
 import { cn, todayStr } from "@/lib/utils";
 import { getStaffName, STAFF } from "@/lib/seed-data";
+import { ConfidentialPage } from "@/components/staff/confidential-page";
+import { PERMISSIONS } from "@/lib/permissions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type {
@@ -84,6 +86,10 @@ const RTW_CLR: Record<StaffSicknessRTWStatus, string> = { not_required: "bg-slat
 /* ── component ────────────────────────────────────────────────────────────── */
 
 export default function StaffSicknessPage() {
+  return <ConfidentialPage needs={PERMISSIONS.VIEW_STAFF_HR_CONFIDENTIAL} title="Staff Sickness & Return to Work"><StaffSicknessRecords /></ConfidentialPage>;
+}
+
+function StaffSicknessRecords() {
   const { data: records = [], isLoading } = useStaffSicknessRecords();
   const createAbsence = useCreateStaffSicknessRecord();
   const [expandedId, setExpandedId] = useState<string | null>(null);

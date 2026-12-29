@@ -10,7 +10,7 @@ import { NextRequest } from "next/server";
 const h = vi.hoisted(() => ({ state: { live: true } }));
 
 vi.mock("@/lib/supabase/server", () => ({ isSupabaseEnabled: () => h.state.live }));
-vi.mock("@/lib/supabase/tenant", () => ({ tenantHomeId: () => "home-oak" }));
+vi.mock("@/lib/supabase/tenant", () => ({ tenantHomeId: () => "home-oak", homeFor: () => "home-oak" }));
 vi.mock("@/lib/cara/cara-studio-guard", () => ({
   requireCaraStudioPermission: async () => ({ ok: true }),
 }));

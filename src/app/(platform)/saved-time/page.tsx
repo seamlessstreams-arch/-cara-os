@@ -81,7 +81,7 @@ function RouteBar({
       <div className="w-full bg-slate-100 rounded-full h-2">
         <div
           className="h-2 rounded-full bg-emerald-500"
-          style={{ width: `${pct}%` }}
+          style={{ width: `${pct ?? 0}%` }}
         />
       </div>
     </div>

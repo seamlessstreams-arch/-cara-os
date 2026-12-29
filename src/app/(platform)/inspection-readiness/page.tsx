@@ -20,11 +20,12 @@ interface AnnexASection {
   rejected_count: number;
 }
 
-interface AnnexAData {
-  readiness_score: number;
+interface AnnexAMeta {
+  /** Null until there is any evidence to measure. */
+  readiness_score: number | null;
   total_evidence: number;
-  approved_evidence: number;
-  pending_evidence: number;
+  approved_count: number;
+  pending_decisions: number;
   sections: AnnexASection[];
 }
 
@@ -32,18 +33,6 @@ interface Reg45Item {
   id: string;
   manager_decision: string;
   suggested_theme: string;
-}
-
-interface ManagementOversightItem {
-  id: string;
-  status: string;
-  priority: string;
-}
-
-interface Reg40Item {
-  id: string;
-  triage_status: string;
-  priority: string;
 }
 
 interface CareEvent {
@@ -74,7 +63,7 @@ interface SavedTimeMeta {
 // ── Hooks ─────────────────────────────────────────────────────────────────────
 
 function useAnnexAReadiness() {
-  return useQuery<{ data: AnnexAData }>({
+  return useQuery<{ meta: AnnexAMeta }>({
     queryKey: ["annex-a-readiness"],
     queryFn: () => api.get("/annex-a-readiness"),
     staleTime: 60_000,
@@ -82,7 +71,7 @@ function useAnnexAReadiness() {
 }
 
 function useReg45Evidence() {
-  return useQuery<{ data: Reg45Item[]; meta: { total: number; pending: number; approved: number } }>({
+  return useQuery<{ data: Reg45Item[]; meta: { counts: { total: number; pending: number; approved: number } } }>({
     queryKey: ["reg45-evidence"],
     queryFn: () => api.get("/reg45-evidence"),
     staleTime: 60_000,
@@ -90,7 +79,7 @@ function useReg45Evidence() {
 }
 
 function useManagementOversight() {
-  return useQuery<{ data: ManagementOversightItem[]; meta: { total: number; pending: number } }>({
+  return useQuery<{ meta: { total: number; active: number } }>({
     queryKey: ["management-oversight"],
     queryFn: () => api.get("/management-oversight"),
     staleTime: 60_000,
@@ -98,7 +87,7 @@ function useManagementOversight() {
 }
 
 function useReg40Triage() {
-  return useQuery<{ data: Reg40Item[]; meta: { total: number; pending: number } }>({
+  return useQuery<{ meta: { total: number; active: number } }>({
     queryKey: ["reg40-triage"],
     queryFn: () => api.get("/reg40-triage"),
     staleTime: 60_000,
@@ -132,7 +121,10 @@ function useSavedTimeSummary() {
 
 // ── Status badge helpers ──────────────────────────────────────────────────────
 
-function ReadinessScore({ score }: { score: number }) {
+function ReadinessScore({ score }: { score: number | null }) {
+  if (score === null) {
+    return <span className="px-3 py-1.5 rounded-full text-sm font-medium border border-slate-200 bg-slate-50 text-slate-600">Not measured yet</span>;
+  }
   const colour =
     score >= 80 ? "text-green-700 bg-green-50 border-green-200" :
     score >= 60 ? "text-yellow-700 bg-yellow-50 border-yellow-200" :
@@ -218,10 +210,11 @@ export default function InspectionReadinessPage() {
   const filingCabinet = useFilingCabinetSummary();
   const savedTime = useSavedTimeSummary();
 
-  const annexAData = annexA.data?.data;
+  const annexAData = annexA.data?.meta;
   const reg45Data = reg45.data;
-  const oversightData = oversight.data;
-  const reg40Data = reg40.data;
+  const reg45Counts = reg45Data?.meta.counts;
+  const oversightCounts = oversight.data?.meta;
+  const reg40Counts = reg40.data?.meta;
   const ceData = careEvents.data;
   const filingData = filingCabinet.data;
   const savedTimeData = savedTime.data;
@@ -235,16 +228,10 @@ export default function InspectionReadinessPage() {
   const reg45Contributing = events30.filter((e) => e.contributes_to_reg45).length;
   const annexAContributing = events30.filter((e) => e.contributes_to_annex_a).length;
 
-  const readinessScore = annexAData?.readiness_score ?? 0;
+  const readinessScore = annexAData?.readiness_score ?? null;
 
-  const isLoading =
-    annexA.isLoading ||
-    reg45.isLoading ||
-    oversight.isLoading ||
-    reg40.isLoading ||
-    careEvents.isLoading ||
-    filingCabinet.isLoading ||
-    savedTime.isLoading;
+  const sources = [annexA, reg45, oversight, reg40, careEvents, filingCabinet, savedTime];
+  const isLoading = sources.some((source) => source.isLoading);
 
   return (
     <PageShell
@@ -257,6 +244,11 @@ export default function InspectionReadinessPage() {
         <div className="flex items-center justify-center py-24 text-slate-400 text-sm">Loading readiness data…</div>
       ) : (
         <div className="space-y-8">
+          {sources.some((source) => source.isError) && (
+            <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              Some of these figures couldn&apos;t be loaded, so a 0 on this page may not be right. Refresh the page to try again.
+            </div>
+          )}
 
           {/* ── Overall Readiness Score ── */}
           <section className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
@@ -274,28 +266,28 @@ export default function InspectionReadinessPage() {
             {/* Summary pills */}
             <div className="flex flex-wrap gap-2 mt-5">
               <StatusPill
-                label={`${annexAData?.approved_evidence ?? 0} Annex A approved`}
+                label={`${annexAData?.approved_count ?? 0} Annex A approved`}
                 colour="bg-green-100 text-green-800"
               />
               <StatusPill
-                label={`${annexAData?.pending_evidence ?? 0} Annex A pending`}
+                label={`${annexAData?.pending_decisions ?? 0} Annex A pending`}
                 colour="bg-yellow-100 text-yellow-800"
               />
               <StatusPill
-                label={`${reg45Data?.meta?.approved ?? 0} Reg 45 approved`}
+                label={`${reg45Counts?.approved ?? 0} Reg 45 approved`}
                 colour="bg-blue-100 text-blue-800"
               />
               <StatusPill
-                label={`${reg45Data?.meta?.pending ?? 0} Reg 45 awaiting review`}
-                colour={reg45Data?.meta?.pending ? "bg-yellow-100 text-yellow-800" : "bg-slate-100 text-slate-600"}
+                label={`${reg45Counts?.pending ?? 0} Reg 45 awaiting review`}
+                colour={reg45Counts?.pending ? "bg-yellow-100 text-yellow-800" : "bg-slate-100 text-slate-600"}
               />
               <StatusPill
-                label={`${oversightData?.meta?.pending ?? 0} oversight items outstanding`}
-                colour={oversightData?.meta?.pending ? "bg-orange-100 text-orange-800" : "bg-slate-100 text-slate-600"}
+                label={`${oversightCounts?.active ?? 0} oversight items outstanding`}
+                colour={oversightCounts?.active ? "bg-orange-100 text-orange-800" : "bg-slate-100 text-slate-600"}
               />
               <StatusPill
-                label={`${reg40Data?.meta?.pending ?? 0} Reg 40 pending`}
-                colour={reg40Data?.meta?.pending ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-600"}
+                label={`${reg40Counts?.active ?? 0} Reg 40 pending`}
+                colour={reg40Counts?.active ? "bg-red-100 text-red-800" : "bg-slate-100 text-slate-600"}
               />
             </div>
           </section>
@@ -354,9 +346,9 @@ export default function InspectionReadinessPage() {
                 <a href="/regulation-45" className="text-xs text-blue-600 hover:underline">View Reg 45 →</a>
               </div>
               <div className="grid grid-cols-3 gap-3 mb-4">
-                <MetricCard title="Total" value={reg45Data?.meta?.total ?? 0} colour="neutral" />
-                <MetricCard title="Approved" value={reg45Data?.meta?.approved ?? 0} colour="green" />
-                <MetricCard title="Pending" value={reg45Data?.meta?.pending ?? 0} colour={reg45Data?.meta?.pending ? "yellow" : "neutral"} />
+                <MetricCard title="Total" value={reg45Counts?.total ?? 0} colour="neutral" />
+                <MetricCard title="Approved" value={reg45Counts?.approved ?? 0} colour="green" />
+                <MetricCard title="Pending" value={reg45Counts?.pending ?? 0} colour={reg45Counts?.pending ? "yellow" : "neutral"} />
               </div>
               {reg45Contributing > 0 && (
                 <p className="text-xs text-slate-500">
@@ -395,8 +387,8 @@ export default function InspectionReadinessPage() {
                     <a href="/management-oversight" className="text-xs text-blue-600 hover:underline">View →</a>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <MetricCard title="Total items" value={oversightData?.meta?.total ?? 0} colour="neutral" />
-                    <MetricCard title="Pending" value={oversightData?.meta?.pending ?? 0} colour={oversightData?.meta?.pending ? "yellow" : "green"} />
+                    <MetricCard title="Total items" value={oversightCounts?.total ?? 0} colour="neutral" />
+                    <MetricCard title="Pending" value={oversightCounts?.active ?? 0} colour={oversightCounts?.active ? "yellow" : "neutral"} />
                   </div>
                 </div>
                 <div className="border-t border-slate-100 pt-4">
@@ -405,12 +397,12 @@ export default function InspectionReadinessPage() {
                     <a href="/regulation-40" className="text-xs text-blue-600 hover:underline">View →</a>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <MetricCard title="Total items" value={reg40Data?.meta?.total ?? 0} colour="neutral" />
+                    <MetricCard title="Total items" value={reg40Counts?.total ?? 0} colour="neutral" />
                     <MetricCard
                       title="Pending"
-                      value={reg40Data?.meta?.pending ?? 0}
-                      colour={reg40Data?.meta?.pending ? "red" : "green"}
-                      sub={reg40Data?.meta?.pending ? "Action required" : undefined}
+                      value={reg40Counts?.active ?? 0}
+                      colour={reg40Counts?.active ? "red" : "neutral"}
+                      sub={reg40Counts?.active ? "Action required" : undefined}
                     />
                   </div>
                 </div>

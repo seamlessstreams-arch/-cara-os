@@ -35,7 +35,7 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 import type { UploadedDocument } from "@/types/documents";
 import { api } from "@/hooks/use-api";
 import { useAuthContext } from "@/contexts/auth-context";
-import { cn, formatDate, formatRelative, todayStr } from "@/lib/utils";
+import { cn, formatDate, formatDateAndTime, formatRelative, todayStr } from "@/lib/utils";
 import { getStaffName } from "@/lib/seed-data";
 import { INCIDENT_TYPE_LABELS } from "@/lib/constants";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -223,6 +223,7 @@ import { ChildEmotionalWellbeingIntelligenceCard } from "@/components/intelligen
 import { ChildPracticeModulesCard } from "@/components/intelligence/child-practice-modules-card";
 import { InlineRelationalPanel } from "@/components/relational-timeline/inline-relational-panel";
 import { InlinePracticeReasoning } from "@/components/cara-reasoning/inline-practice-reasoning";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -900,7 +901,7 @@ export default function YoungPersonPage({ params }: { params: Promise<{ id: stri
             <div className="rounded-2xl border bg-white p-4 space-y-2">
               <SectionHeading icon={MapPin} label="Placement Details" />
               <InfoRow label="Placement start"  value={formatDate(yp.placement_start)} />
-              {yp.created_by && <InfoRow label="Admitted by" value={getStaffName(yp.created_by)} />}
+              {yp.created_by && yp.created_by !== "system" && <InfoRow label="Admitted by" value={getStaffName(yp.created_by)} />}
               {yp.placement_end && <InfoRow label="Placement end"   value={formatDate(yp.placement_end)} />}
               <InfoRow label="Placement type"   value={yp.placement_type} />
               <InfoRow label="Legal status"     value={yp.legal_status} />
@@ -1124,7 +1125,7 @@ export default function YoungPersonPage({ params }: { params: Promise<{ id: stri
                         {entry.is_significant && (
                           <Badge variant="warning" className="text-[9px] rounded-full">Significant</Badge>
                         )}
-                        <span className="ml-auto text-[10px] text-slate-400">{formatDate(entry.date)} {entry.time}</span>
+                        <span className="ml-auto text-[10px] text-slate-400">{formatDateAndTime(entry.date, entry.time)}</span>
                       </div>
                       <p className="text-xs text-slate-700 leading-relaxed">{entry.content}</p>
                       <div className="mt-2 text-[10px] text-slate-400">by {getStaffName(entry.staff_id)}</div>
@@ -1638,7 +1639,7 @@ export default function YoungPersonPage({ params }: { params: Promise<{ id: stri
                     "rounded-2xl border bg-white p-4 border-l-4",
                     !episode.date_returned ? "border-l-red-500" :
                     episode.risk_level === "critical" ? "border-l-red-400" :
-                    episode.risk_level === "high" ? "border-l-orange-400" :
+                    missingRiskForScoring(episode.risk_level) === "high" ? "border-l-orange-400" :
                     episode.risk_level === "medium" ? "border-l-amber-400" :
                     "border-l-slate-300"
                   )}>
@@ -1646,8 +1647,8 @@ export default function YoungPersonPage({ params }: { params: Promise<{ id: stri
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-bold text-slate-900">{episode.reference}</span>
-                          <Badge className={cn("text-[9px] rounded-full capitalize", SEV_BADGE[episode.risk_level])}>
-                            {episode.risk_level} risk
+                          <Badge className={cn("text-[9px] rounded-full", SEV_BADGE[missingRiskForScoring(episode.risk_level)])}>
+                            {missingRiskLabel(episode.risk_level)}
                           </Badge>
                           {!episode.date_returned && (
                             <Badge variant="destructive" className="text-[9px] rounded-full">Active</Badge>

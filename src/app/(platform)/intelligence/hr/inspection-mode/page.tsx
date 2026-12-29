@@ -23,6 +23,7 @@
 
 import { useState, useRef, useCallback, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import { useQuery } from "@tanstack/react-query";
 import { ilFetch } from "@/lib/intelligence/il-fetch";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -837,7 +838,7 @@ export default function HrInspectionModePage() {
                 </div>
                 <p className="text-sm mb-2">{o.findingSummary}</p>
                 <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                  <span>By: {o.completedBy}</span>
+                  <span>By: {staffNameOrText(o.completedBy)}</span>
                   <span>Actions: {o.actionsCompleted}/{o.actionsRequired} completed</span>
                   {o.actionsCompleted >= o.actionsRequired ? (
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />

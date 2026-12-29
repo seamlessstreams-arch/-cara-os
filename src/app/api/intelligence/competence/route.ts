@@ -1,13 +1,21 @@
 import { readJsonBody } from "@/lib/http/read-json";
 import { NextRequest, NextResponse } from "next/server";
-import { storageFailure } from "@/lib/http/storage-error";
+import { InputError } from "@/lib/http/input-error";
+import { loadFailure, saving, storageFailure } from "@/lib/http/storage-error";
 import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
 import { writeIntelligenceAudit } from "@/lib/intelligence/audit";
-import { intelligenceScope } from "@/lib/intelligence/request-scope";
+import { passportFor, readRestrictions, restrictionText, type PassportRestriction } from "@/lib/intelligence/competence-passport";
+import { intelligenceActor, intelligenceScope } from "@/lib/intelligence/request-scope";
+import { PERMISSIONS } from "@/lib/permissions";
+import { requireText, textOf } from "@/lib/recording/read-input";
+import { staffName } from "@/lib/staffing/staff-name";
+import { dal } from "@/lib/db";
+import { todayStr } from "@/lib/utils";
 import { staffPassportRecords, staffPassportToFlatRecord } from "@/lib/intelligence/fallback-store";
 
 import type { SB as LooseSupabase } from "@/lib/supabase/loose-client";
 
+/** The competence records. `?passports=1` answers everyone who works here instead, whether or not they have one yet. */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const staffId = searchParams.get("staffId");
@@ -39,8 +47,16 @@ export async function GET(request: NextRequest) {
 
   const { data, error } = await query.limit(100);
   if (error) return storageFailure("Staff competence records", error);
+  const records = (data ?? []) as Record<string, unknown>[];
+  if (searchParams.get("passports") === null) return NextResponse.json({ ok: true, records, persisted: true });
 
-  return NextResponse.json({ ok: true, records: data ?? [], persisted: true });
+  try {
+    const staff = await dal.staff.findActive();
+    const richRecords = staff.map((person) => passportFor(person, records.find((r) => r.staff_id === person.id)));
+    return NextResponse.json({ ok: true, records, richRecords, persisted: true });
+  } catch (err) {
+    return loadFailure("The staff list", err);
+  }
 }
 
 /**
@@ -102,49 +118,56 @@ export function competenceColumns(fields: Record<string, unknown>): Record<strin
   return out;
 }
 
-export async function POST(request: NextRequest) {
-  try {
-    const __jb0 = await readJsonBody(request); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
-    const scope = await intelligenceScope(request, body);
-    if (scope instanceof NextResponse) return scope;
-    const { homeId, actorUserId, actorRole } = scope;
-    // The identity keys belong to the scope — they are never competence fields.
-    const { staffId, homeId: _homeId, actorUserId: _actorUserId, actorRole: _actorRole, ...fields } = body;
+/** Saves the fields sent for one person, and adds `restriction: {restriction, reason}` to the limits already in force. */
+export const POST = saving("This competence record", async (request: NextRequest) => {
+  const read = await readJsonBody(request);
+  if (!read.ok) return read.response;
+  const body = read.data as Record<string, unknown>;
+  const actor = await intelligenceActor(request, body, PERMISSIONS.MANAGE_STAFF);
+  if (actor instanceof NextResponse) return actor;
 
-    if (!staffId || !homeId) {
-      return NextResponse.json({ error: "staffId and homeId are required" }, { status: 400 });
-    }
+  const staffId = textOf(body.staffId);
+  if (!staffId) throw new InputError("Please choose the member of staff.");
+  const asked = body.restriction as { restriction?: unknown; reason?: unknown } | undefined;
+  const added: PassportRestriction | null = asked === undefined ? null : {
+    id: `r_${crypto.randomUUID()}`,
+    restriction: requireText(asked?.restriction, "What they may not do"),
+    reason: requireText(asked?.reason, "The reason"),
+    appliedDate: todayStr(),
+    appliedBy: await staffName(actor.userId),
+  };
 
-    if (!isSupabaseEnabled()) {
-      const idx = staffPassportRecords.findIndex((r) => r.id === staffId);
-      if (idx >= 0) {
-        staffPassportRecords[idx] = { ...staffPassportRecords[idx], ...fields };
-      }
-      return NextResponse.json({ ok: true, record: staffPassportRecords[idx] ?? null, persisted: true });
-    }
-
-    const supabase = createServerClient() as unknown as LooseSupabase;
-    const { data, error } = await supabase.from("staff_competence_records").upsert({
-      staff_id: staffId,
-      home_id: homeId,
-      ...competenceColumns(fields),
-      created_by: actorUserId ?? null,
-    }, { onConflict: "staff_id,home_id" }).select().single();
-
-    if (error) return storageFailure("Staff competence records", error);
-
-    await writeIntelligenceAudit({
-      homeId,
-      entityType: "staff_competence_record",
-      entityId: data?.id,
-      action: "record_created",
-      actorUserId: actorUserId ?? undefined,
-      actorRole: actorRole ?? undefined,
-    });
-
-    return NextResponse.json({ ok: true, record: data, persisted: true });
-  } catch (err) {
-    console.error("[api/intelligence/competence] POST error:", err);
-    return NextResponse.json({ error: "Failed to create competence record" }, { status: 500 });
+  if (!isSupabaseEnabled()) {
+    const { staffId: _staffId, homeId: _homeId, restriction: _restriction, actorUserId: _actorUserId, actorRole: _actorRole, ...fields } = body;
+    const person = staffPassportRecords.find((r) => r.id === staffId);
+    if (!person) return NextResponse.json({ error: "That person isn't on this home's staff list." }, { status: 404 });
+    Object.assign(person, fields, added ? { restrictions: [...(person.restrictions ?? []), added] } : {});
+    const training = person.passport?.find((item: { label: string }) => item.label === "Mandatory Training");
+    if (training && fields.mandatoryTrainingComplete === true) Object.assign(training, { status: "valid", detail: "Marked complete by a manager" });
+    return NextResponse.json({ ok: true, record: person, persisted: true });
   }
-}
+
+  if (!(await dal.staff.findActive()).some((person) => person.id === staffId)) {
+    return NextResponse.json({ error: "That person isn't on this home's staff list." }, { status: 404 });
+  }
+  const table = () => (createServerClient() as unknown as LooseSupabase).from("staff_competence_records");
+  const { data: before, error: unread } = await table().select("*").eq("staff_id", staffId).eq("home_id", actor.homeId).maybeSingle();
+  if (unread) throw unread;
+
+  const changes: Record<string, unknown> = { ...competenceColumns(body), updated_at: new Date().toISOString() };
+  if (added) changes.restrictions = [...readRestrictions(before?.restrictions), added].map(restrictionText);
+  const { data, error } = before
+    ? await table().update(changes).eq("id", before.id).select().single()
+    : await table().insert({ ...changes, staff_id: staffId, home_id: actor.homeId, created_by: actor.userId }).select().single();
+  if (error) throw error;
+
+  await writeIntelligenceAudit({
+    homeId: actor.homeId,
+    entityType: "staff_competence_record",
+    entityId: data?.id,
+    action: before ? "record_updated" : "record_created",
+    actorUserId: actor.userId,
+    actorRole: actor.role,
+  });
+  return NextResponse.json({ ok: true, record: data, persisted: true });
+});
