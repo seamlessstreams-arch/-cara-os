@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getYPName, getStaffName } from "@/lib/seed-data";
@@ -196,13 +197,13 @@ export default function PreAdmissionChecklistPage() {
                 </div>
                 <div className="flex items-center gap-3 shrink-0 ml-3">
                   <div className="text-right">
-                    <p className="text-sm font-medium">{pct}%</p>
+                    <p className="text-sm font-medium">{formatRate(pct)}</p>
                     <p className="text-xs text-muted-foreground">{completedCount}/{totalCount}</p>
                   </div>
                   <div className="w-16 h-2 bg-slate-200 rounded-full overflow-hidden">
                     <div
                       className={cn("h-full rounded-full", pct === 100 ? "bg-green-500" : "bg-blue-500")}
-                      style={{ width: `${pct}%` }}
+                      style={{ width: `${pct ?? 0}%` }}
                     />
                   </div>
                   {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}

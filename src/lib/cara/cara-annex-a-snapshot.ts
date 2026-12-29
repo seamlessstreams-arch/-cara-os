@@ -187,7 +187,7 @@ function buildSection5(homeId: string, periodStart: string, periodEnd: string): 
   for (const c of records) {
     const problems: string[] = [];
     if (!c.date_resolved) problems.push("not resolved");
-    if (c.response_time_days > 28) problems.push("response > 28 days");
+    if ((c.response_time_days ?? 0) > 28) problems.push("response > 28 days");
     if (problems.length > 0) {
       gaps++;
       issues.push(`${c.complainant}: ${problems.join(", ")}`);

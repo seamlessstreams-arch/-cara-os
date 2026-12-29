@@ -20,9 +20,7 @@ import { loadAuditTrail, loadAuditActors } from "@/lib/cara/cara-audit-trail";
 import { getHomeAuditTrail, getHomeAuditActors } from "@/lib/cara-studio/audit.service";
 import { isSupabaseEnabled } from "@/lib/supabase/server";
 import type { CaraAuditAction } from "@/types/cara-studio";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-
-const DEFAULT_HOME_ID = tenantHomeId();
+import { homeFor } from "@/lib/supabase/tenant";
 
 const VALID_ACTIONS: ReadonlySet<CaraAuditAction> = new Set<CaraAuditAction>([
   "source_indexed",
@@ -46,7 +44,7 @@ const VALID_ACTIONS: ReadonlySet<CaraAuditAction> = new Set<CaraAuditAction>([
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
 
   const guard = await requireCaraStudioPermission(req, null, {
     permission: "cara.view_audit_logs",

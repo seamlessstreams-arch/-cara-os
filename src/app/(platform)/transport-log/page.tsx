@@ -1,7 +1,6 @@
 "use client";
 
 import { api } from "@/hooks/use-api";
-import { ChildSelect } from "@/components/young-people/child-select";
 import { StaffSelect } from "@/components/staff/staff-select";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
@@ -65,6 +64,7 @@ import type {
   TransportLogPurpose,
   TransportLogBehaviour,
   TransportLogStatus,
+  Vehicle,
 } from "@/types/extended";
 import {
   TRANSPORT_LOG_PURPOSE_LABEL,
@@ -74,6 +74,9 @@ import {
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import type { NewRecord } from "@/types/new-record";
+import { ChildTicks, Tick, TickList } from "@/components/forms/questions";
+import { toast } from "sonner";
 
 function useTransportLogRecords() {
   return useQuery<TransportLogRecord[]>({
@@ -89,15 +92,7 @@ function useTransportLogRecords() {
 function useCreateTransportLogRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Omit<TransportLogRecord, "id">) => {
-      const res = await fetch("/api/v1/transport-log-records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create transport log record");
-      return res.json();
-    },
+    mutationFn: (data: NewRecord<TransportLogRecord>) => api.post("/transport-log-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["transport-log-records"] }),
   });
 }
@@ -130,10 +125,13 @@ const STATUS_META: Record<TransportLogStatus, { colour: string }> = {
   incident_reported: { colour: "bg-red-100 text-red-700" },
 };
 
-const VEHICLES = [
-  "Ford Transit - KY69 ABC",
-  "VW Caddy - KY71 XYZ",
-];
+/** Miles driven, or null when the start or the end wasn't written down. */
+const milesOf = (e: TransportLogRecord) =>
+  e.mileage_start === null || e.mileage_end === null ? null : e.mileage_end - e.mileage_start;
+const milesText = (e: TransportLogRecord) => {
+  const miles = milesOf(e);
+  return miles === null ? "Not recorded" : `${miles.toFixed(1)} mi`;
+};
 
 // ── Component ────────────────────────────────────────────────────────────────
 
@@ -141,6 +139,11 @@ export default function TransportLogPage() {
   const homeName = useHomeName();
   const { data: records = [], isLoading } = useTransportLogRecords();
   const createMutation = useCreateTransportLogRecord();
+  const { data: homeVehicles = [] } = useQuery({
+    queryKey: ["vehicles", "names"],
+    queryFn: () => api.get<{ data: { vehicles: Vehicle[] } }>("/vehicles")
+      .then((r) => r.data.vehicles.map((v) => `${v.make} ${v.model} - ${v.registration}`)),
+  });
   const [search, setSearch] = useState("");
   const [purposeFilter, setPurposeFilter] = useState("all");
   const [vehicleFilter, setVehicleFilter] = useState("all");
@@ -151,12 +154,17 @@ export default function TransportLogPage() {
   const [showNew, setShowNew] = useState(false);
 
   // ── new journey form state ─────────────────────────────────────────────────
-  const [nDate, setNDate] = useState("");
+  const [nDate, setNDate] = useState(todayStr);
   const [nDriver, setNDriver] = useState("");
   const [nVehicle, setNVehicle] = useState("");
   const [nPurpose, setNPurpose] = useState<TransportLogPurpose | "">("");
   const [nDestination, setNDestination] = useState("");
-  const [nPassengers, setNPassengers] = useState("");
+  const [nPassengers, setNPassengers] = useState<string[]>([]);
+  const [nBelted, setNBelted] = useState<string[]>([]);
+  const [nLicenceChecked, setNLicenceChecked] = useState(false);
+  const [nVehicleChecked, setNVehicleChecked] = useState(false);
+  const [nIncident, setNIncident] = useState(false);
+  const [nIncidentDetails, setNIncidentDetails] = useState("");
   const [nDepartureTime, setNDepartureTime] = useState("");
   const [nArrivalTime, setNArrivalTime] = useState("");
   const [nMileageStart, setNMileageStart] = useState("");
@@ -191,7 +199,7 @@ export default function TransportLogPage() {
       switch (sortBy) {
         case "newest": return b.date.localeCompare(a.date) || b.departure_time.localeCompare(a.departure_time);
         case "oldest": return a.date.localeCompare(b.date) || a.departure_time.localeCompare(b.departure_time);
-        case "mileage": return (b.mileage_end - b.mileage_start) - (a.mileage_end - a.mileage_start);
+        case "mileage": return (milesOf(b) ?? 0) - (milesOf(a) ?? 0);
         default: return 0;
       }
     });
@@ -200,12 +208,12 @@ export default function TransportLogPage() {
 
   // ── summary stats ──────────────────────────────────────────────────────────
   const stats = useMemo(() => {
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+    const today = todayStr();
+    const monthStart = `${today.slice(0, 7)}-01`;
     const thisMonth = records.filter(e => e.date >= monthStart);
-    const totalMileage = thisMonth.reduce((sum, e) => sum + (e.mileage_end - e.mileage_start), 0);
+    const totalMileage = thisMonth.reduce((sum, e) => sum + (milesOf(e) ?? 0), 0);
     const incidents = thisMonth.filter(e => e.incident_during_journey).length;
-    const daysInMonth = now.getDate();
+    const daysInMonth = Number(today.slice(8));
     const avgPerDay = daysInMonth > 0 ? (thisMonth.length / daysInMonth).toFixed(1) : "0";
     return {
       totalJourneys: thisMonth.length,
@@ -221,7 +229,7 @@ export default function TransportLogPage() {
     records.forEach(e => {
       const cur = map.get(e.vehicle) || { journeys: 0, mileage: 0, fuelCost: 0, lastCheck: "—" };
       cur.journeys++;
-      cur.mileage += e.mileage_end - e.mileage_start;
+      cur.mileage += milesOf(e) ?? 0;
       if (e.fuel_cost) cur.fuelCost += e.fuel_cost;
       if (e.vehicle_checked && (cur.lastCheck === "—" || e.date > cur.lastCheck)) cur.lastCheck = e.date;
       map.set(e.vehicle, cur);
@@ -232,11 +240,10 @@ export default function TransportLogPage() {
   // ── monthly mileage by vehicle ─────────────────────────────────────────────
   const monthlyMileage = useMemo(() => {
     const map = new Map<string, number>();
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+    const monthStart = `${todayStr().slice(0, 7)}-01`;
     records.filter(e => e.date >= monthStart).forEach(e => {
       const cur = map.get(e.vehicle) || 0;
-      map.set(e.vehicle, cur + (e.mileage_end - e.mileage_start));
+      map.set(e.vehicle, cur + (milesOf(e) ?? 0));
     });
     return map;
   }, [records]);
@@ -253,52 +260,54 @@ export default function TransportLogPage() {
     { header: "Departure",         accessor: (r: TransportLogRecord) => r.departure_time },
     { header: "Arrival",           accessor: (r: TransportLogRecord) => r.arrival_time },
     { header: "Return",            accessor: (r: TransportLogRecord) => r.return_time || "N/A" },
-    { header: "Mileage (Total)",   accessor: (r: TransportLogRecord) => (r.mileage_end - r.mileage_start).toFixed(1) },
-    { header: "Behaviour",         accessor: (r: TransportLogRecord) => TRANSPORT_LOG_BEHAVIOUR_LABEL[r.behaviour_during_journey] },
+    { header: "Mileage (Total)",   accessor: milesText },
+    { header: "Behaviour",         accessor: (r: TransportLogRecord) => r.behaviour_during_journey ? TRANSPORT_LOG_BEHAVIOUR_LABEL[r.behaviour_during_journey] : "Not recorded" },
     { header: "Incident",          accessor: (r: TransportLogRecord) => r.incident_during_journey ? "Yes" : "No" },
     { header: "Status",            accessor: (r: TransportLogRecord) => TRANSPORT_LOG_STATUS_LABEL[r.status] },
   ];
 
   // ── create handler ─────────────────────────────────────────────────────────
   const handleCreate = () => {
-    if (!nDriver || !nVehicle || !nPurpose || !nDestination || !nDepartureTime) return;
+    if (!nDate || !nDriver || !nVehicle.trim() || !nPurpose || !nDestination.trim() || !nDepartureTime) return;
+    if (nIncident && !nIncidentDetails.trim()) { toast.error("Please say what happened on the journey."); return; }
     createMutation.mutate({
-      date: nDate || todayStr(),
+      date: nDate,
       driver: nDriver,
-      driver_licence_checked: true,
-      vehicle: nVehicle,
-      vehicle_checked: true,
-      passengers: nPassengers
-        ? nPassengers.split(",").map(id => ({ young_person_id: id.trim(), seatbelt_worn: true, booster_seat: false }))
-        : [],
-      additional_staff: [],
-      purpose: nPurpose as TransportLogPurpose,
-      destination: nDestination,
+      driver_licence_checked: nLicenceChecked,
+      vehicle: nVehicle.trim(),
+      vehicle_checked: nVehicleChecked,
+      passengers: nPassengers.map((id) => ({ young_person_id: id, seatbelt_worn: nBelted.includes(id), booster_seat: false })),
+      purpose: nPurpose,
+      destination: nDestination.trim(),
       departure_time: nDepartureTime,
-      arrival_time: nArrivalTime || nDepartureTime,
-      return_time: null,
-      mileage_start: parseFloat(nMileageStart) || 0,
-      mileage_end: parseFloat(nMileageEnd) || 0,
+      arrival_time: nArrivalTime,
+      mileage_start: nMileageStart ? parseFloat(nMileageStart) : null,
+      mileage_end: nMileageEnd ? parseFloat(nMileageEnd) : null,
       route_taken: nRoute,
-      incident_during_journey: false,
-      incident_details: null,
-      behaviour_during_journey: (nBehaviour as TransportLogBehaviour) || "calm",
+      incident_during_journey: nIncident,
+      incident_details: nIncident ? nIncidentDetails.trim() : null,
+      behaviour_during_journey: nBehaviour,
       behaviour_notes: nBehaviourNotes,
+      notes: nNotes,
+      status: nIncident ? "incident_reported" : "completed",
+      // This form doesn't ask about these.
+      additional_staff: [],
+      return_time: null,
       fuel_added: false,
       fuel_amount: null,
       fuel_cost: null,
-      notes: nNotes,
-      status: "completed",
+    }, {
+      onSuccess: () => {
+        toast.success("Journey saved");
+        setShowNew(false);
+        setNDate(todayStr()); setNDriver(""); setNVehicle(""); setNPurpose("");
+        setNDestination(""); setNPassengers([]); setNBelted([]); setNDepartureTime("");
+        setNArrivalTime(""); setNMileageStart(""); setNMileageEnd("");
+        setNRoute(""); setNBehaviour(""); setNBehaviourNotes(""); setNNotes("");
+        setNLicenceChecked(false); setNVehicleChecked(false); setNIncident(false); setNIncidentDetails("");
+      },
     });
-    setShowNew(false);
-    setNDate(""); setNDriver(""); setNVehicle(""); setNPurpose("");
-    setNDestination(""); setNPassengers(""); setNDepartureTime("");
-    setNArrivalTime(""); setNMileageStart(""); setNMileageEnd("");
-    setNRoute(""); setNBehaviour(""); setNBehaviourNotes(""); setNNotes("");
   };
-
-  // ── helpers ────────────────────────────────────────────────────────────────
-  const mileageTotal = (e: TransportLogRecord) => (e.mileage_end - e.mileage_start).toFixed(1);
 
   if (isLoading) {
     return (
@@ -438,7 +447,6 @@ export default function TransportLogPage() {
           {filtered.map(entry => {
             const isOpen = expandedId === entry.id;
             const pm = PURPOSE_META[entry.purpose];
-            const bm = BEHAVIOUR_META[entry.behaviour_during_journey];
             const sm = STATUS_META[entry.status];
             const isIncident = entry.incident_during_journey;
             const borderColour = isIncident ? "border-l-red-500" : entry.status === "in_progress" ? "border-l-blue-400" : "border-l-green-400";
@@ -458,10 +466,10 @@ export default function TransportLogPage() {
                     <p className="font-medium text-sm">{entry.destination}</p>
                     <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1 flex-wrap">
                       <span>{entry.date}</span>
-                      <span>{entry.departure_time} — {entry.arrival_time}</span>
-                      <span className="flex items-center gap-1"><Car className="h-3 w-3" />{entry.vehicle.split(" - ")[1]}</span>
+                      <span>{entry.departure_time}{entry.arrival_time && ` — ${entry.arrival_time}`}</span>
+                      <span className="flex items-center gap-1"><Car className="h-3 w-3" />{entry.vehicle.split(" - ").pop()}</span>
                       <span>Driver: {getStaffName(entry.driver)}</span>
-                      <span>{mileageTotal(entry)} mi</span>
+                      {milesOf(entry) !== null && <span>{milesText(entry)}</span>}
                     </div>
                   </div>
                   {isOpen ? <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />}
@@ -472,6 +480,7 @@ export default function TransportLogPage() {
                     <div>
                       <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Passengers</p>
                       <div className="flex flex-wrap gap-2">
+                        {entry.passengers.length === 0 && <span className="text-xs text-muted-foreground">No children recorded</span>}
                         {entry.passengers.map((p, i) => (
                           <div key={i} className="flex items-center gap-1.5 text-xs border rounded px-2 py-1 bg-background">
                             <span className="font-medium">{getYPName(p.young_person_id)}</span>
@@ -490,29 +499,31 @@ export default function TransportLogPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
                         <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Route Taken</p>
-                        <p className="text-xs">{entry.route_taken}</p>
+                        <p className="text-xs">{entry.route_taken || "Not recorded"}</p>
                       </div>
                       <div>
                         <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Mileage</p>
                         <div className="flex items-center gap-3 text-xs">
-                          <span>Start: {entry.mileage_start.toLocaleString()}</span>
+                          <span>Start: {entry.mileage_start?.toLocaleString() ?? "Not recorded"}</span>
                           <span className="text-muted-foreground">→</span>
-                          <span>End: {entry.mileage_end.toLocaleString()}</span>
-                          <Badge variant="outline" className="text-xs font-semibold">{mileageTotal(entry)} miles</Badge>
+                          <span>End: {entry.mileage_end?.toLocaleString() ?? "Not recorded"}</span>
+                          {milesOf(entry) !== null && <Badge variant="outline" className="text-xs font-semibold">{milesText(entry)}</Badge>}
                         </div>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 gap-3">
                       <div><p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Departure</p><p className="text-xs">{entry.departure_time}</p></div>
-                      <div><p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Arrival</p><p className="text-xs">{entry.arrival_time}</p></div>
+                      <div><p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Arrival</p><p className="text-xs">{entry.arrival_time || "Not recorded"}</p></div>
                       <div><p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Return</p><p className="text-xs">{entry.return_time || "Not recorded"}</p></div>
                     </div>
 
                     <div>
                       <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Behaviour During Journey</p>
                       <div className="flex items-center gap-2 mb-1">
-                        <Badge className={cn("text-xs", bm.colour)}>{TRANSPORT_LOG_BEHAVIOUR_LABEL[entry.behaviour_during_journey]}</Badge>
+                        {entry.behaviour_during_journey
+                          ? <Badge className={cn("text-xs", BEHAVIOUR_META[entry.behaviour_during_journey].colour)}>{TRANSPORT_LOG_BEHAVIOUR_LABEL[entry.behaviour_during_journey]}</Badge>
+                          : <span className="text-xs text-muted-foreground">Not recorded</span>}
                       </div>
                       {entry.behaviour_notes && <p className="text-xs">{entry.behaviour_notes}</p>}
                     </div>
@@ -640,12 +651,8 @@ export default function TransportLogPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="21f0-vehicle" className="text-sm font-medium mb-1 block">Vehicle *</Label>
-                <Select value={nVehicle} onValueChange={setNVehicle}>
-                  <SelectTrigger id="21f0-vehicle"><SelectValue placeholder="Select vehicle" /></SelectTrigger>
-                  <SelectContent>
-                    {VEHICLES.map(v => <SelectItem key={v} value={v}>{v}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+                <Input id="21f0-vehicle" list="21f0-vehicles" placeholder="Choose, or type the registration" value={nVehicle} onChange={e => setNVehicle(e.target.value)} />
+                <datalist id="21f0-vehicles">{homeVehicles.map(v => <option key={v} value={v} />)}</datalist>
               </div>
               <div>
                 <Label htmlFor="21f0-purpose" className="text-sm font-medium mb-1 block">Purpose *</Label>
@@ -663,10 +670,14 @@ export default function TransportLogPage() {
               <Label htmlFor="21f0-destination" className="text-sm font-medium mb-1 block">Destination *</Label>
               <Input id="21f0-destination" placeholder="e.g. Broadfield Academy" value={nDestination} onChange={e => setNDestination(e.target.value)} />
             </div>
-            <div>
-              <Label htmlFor="21f0-passengers-yp-ids-comma-separated" className="text-sm font-medium mb-1 block">Passengers (YP IDs, comma separated)</Label>
-              <ChildSelect value={nPassengers} onChange={setNPassengers} />
+            <div className="space-y-2">
+              <Tick checked={nLicenceChecked} onChange={setNLicenceChecked}>Driver&apos;s licence checked</Tick>
+              <Tick checked={nVehicleChecked} onChange={setNVehicleChecked}>Vehicle checked before setting off</Tick>
             </div>
+            <ChildTicks label="Children travelling" ticked={nPassengers} onChange={setNPassengers} />
+            {nPassengers.length > 0 && (
+              <TickList label="Wearing a seat belt" options={nPassengers.map((id) => ({ id, name: getYPName(id) }))} ticked={nBelted} onChange={setNBelted} />
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label htmlFor="21f0-departure-time" className="text-sm font-medium mb-1 block">Departure Time *</Label>
@@ -708,6 +719,14 @@ export default function TransportLogPage() {
               <Label htmlFor="21f0-behaviour-notes" className="text-sm font-medium mb-1 block">Behaviour Notes</Label>
               <Textarea id="21f0-behaviour-notes" placeholder="How was the young person during the journey?" value={nBehaviourNotes} onChange={e => setNBehaviourNotes(e.target.value)} rows={2} />
             </div>
+            <Tick checked={nIncident} onChange={setNIncident}>Something happened on the journey</Tick>
+            {nIncident && (
+              <div>
+                <Label htmlFor="21f0-incident" className="text-sm font-medium mb-1 block">What happened? *</Label>
+                <Textarea id="21f0-incident" value={nIncidentDetails} onChange={e => setNIncidentDetails(e.target.value)} rows={2} />
+                <p className="mt-1 text-xs text-[--cs-risk]">Saving this doesn&apos;t alert anyone. Record it on the Incidents page as well, so your manager is told.</p>
+              </div>
+            )}
             <div>
               <Label htmlFor="21f0-notes" className="text-sm font-medium mb-1 block">Notes</Label>
               <Textarea id="21f0-notes" placeholder="Any additional notes..." value={nNotes} onChange={e => setNNotes(e.target.value)} rows={2} />
@@ -715,8 +734,8 @@ export default function TransportLogPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!nDriver || !nVehicle || !nPurpose || !nDestination || !nDepartureTime}>
-              Save Journey
+            <Button onClick={handleCreate} disabled={!nDate || !nDriver || !nVehicle.trim() || !nPurpose || !nDestination.trim() || !nDepartureTime || createMutation.isPending}>
+              {createMutation.isPending ? "Saving…" : "Save Journey"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { formatRate } from "@/lib/metrics/rate";
 type OutcomeProgressChild = {
   childId: string;
   childName: string;
@@ -187,7 +188,7 @@ export default function OutcomeProgressPage() {
           </div>
           <div>
             <p className={`text-2xl font-bold ${(improvePct ?? 0) >= 60 ? "text-green-700" : "text-amber-700"}`}>
-              {improvePct}%
+              {formatRate(improvePct)}
             </p>
             <p className="text-xs text-slate-500">Improving</p>
           </div>
@@ -268,7 +269,7 @@ export default function OutcomeProgressPage() {
           </p>
         </div>
         <div className="text-2xl font-bold text-teal-700">
-          {data.totalChildren > 0 ? Math.round((data.childrenWithVoice / data.totalChildren) * 100) : null}%
+          {formatRate(data.totalChildren > 0 ? Math.round((data.childrenWithVoice / data.totalChildren) * 100) : null)}
         </div>
       </div>
 

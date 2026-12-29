@@ -11,6 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useHomeId } from "@/lib/auth/use-home-id";
 import { api } from "@/hooks/use-api";
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -47,7 +48,7 @@ const JOB_STATUS_ORDER: JobStatus[] = ["pending", "processing", "completed", "fa
 
 export default function JobQueuePage() {
   const HOME_ID = useHomeId();
-  const { data, refetch, isFetching, isLoading } = useQuery({
+  const { data, refetch, isFetching, isLoading, error } = useQuery({
     queryKey: ["job-queue-status", HOME_ID],
     queryFn: () =>
       api.get<Response>(
@@ -69,6 +70,7 @@ export default function JobQueuePage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading queue…</p>}
+      {error && !data && <FeedError error={error} />}
 
       {q && (
         <div className="space-y-6">

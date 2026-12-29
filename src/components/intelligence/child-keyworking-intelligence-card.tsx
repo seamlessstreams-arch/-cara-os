@@ -106,7 +106,7 @@ export function ChildKeyworkingIntelligenceCard({ childId }: { childId: string }
               {ratingStyle.label}
             </span>
             {d.quality_rating !== "no_sessions" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.quality_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.quality_score)}</span>
             )}
           </CardTitle>
         </div>

@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { MissingAbscondingAnalysis, MissingEpisodeSummary, SignalColour } from "@/lib/cara-visual-toolkit/types";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { missingRiskLabel } from "@/lib/missing/risk-level";
 async function fetchMissingAbsconding(): Promise<MissingAbscondingAnalysis> {
   const res = await fetch("/api/v1/cara-toolkit/missing-absconding");
   if (!res.ok) throw new Error("Failed to fetch missing/absconding data");
@@ -53,7 +54,7 @@ function EpisodeCard({ ep }: { ep: MissingEpisodeSummary }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold text-sm text-slate-800">{ep.childInitials}</span>
         <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${riskStyle}`}>
-          {ep.riskLevel} risk
+          {missingRiskLabel(ep.riskLevel)}
         </span>
         {isCurrent && (
           <span className="rounded-full bg-red-600 text-white px-2 py-0.5 text-xs font-semibold">
@@ -173,7 +174,7 @@ export default function MissingAbscondingPage() {
                 <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
                   <div
                     className="h-2 rounded-full bg-slate-400"
-                    style={{ width: `${data.totalEpisodes > 0 ? Math.max(4, Math.round((r.count / data.totalEpisodes) * 100)) : null}%` }}
+                    style={{ width: `${(data.totalEpisodes > 0 ? Math.max(4, Math.round((r.count / data.totalEpisodes) * 100)) : null) ?? 0}%` }}
                   />
                 </div>
                 <span className="text-xs font-semibold text-slate-700 w-5 shrink-0">{r.count}</span>

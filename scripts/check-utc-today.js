@@ -29,6 +29,8 @@ const ALLOWED = new Set([
   // (new Date(y, m, 1)) is a calendar fact, identical in every zone.
   "src/app/(platform)/calendar/page.tsx",
   "src/components/calendar/calendar-month.tsx",
+  // A stand-in for the database in tests: its current_date is UTC, as Supabase's is.
+  "src/lib/test-utils/strict-supabase.ts",
 ]);
 
 const BANNED = [

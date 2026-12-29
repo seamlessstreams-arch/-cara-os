@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { safeList } from "@/lib/api/safe-list";
+import { isAbsent } from "@/lib/rota/shift-patterns";
 import { dal } from "@/lib/db/dal";
+import { knowPeople } from "@/lib/people/know-people";
+import { getStaffName, getYPName } from "@/lib/seed-data";
 import { todayStr } from "@/lib/utils";
 
 
@@ -21,7 +24,8 @@ interface FeedItem {
 // must degrade to an empty section, never 500 the whole dashboard.
 
 export async function GET(_req: NextRequest) {
-  const [allIncidents, allTasks, allDailyLog, allMars, allHandovers, allShifts, allTraining, allStaff] = await Promise.all([
+  await knowPeople();
+  const [allIncidents, allTasks, allDailyLog, allMars, allHandovers, allShifts, allTraining] = await Promise.all([
     safeList(dal.incidents.findAll()),
     safeList(dal.tasks.findAll()),
     safeList(dal.dailyLog.findAll()),
@@ -29,7 +33,6 @@ export async function GET(_req: NextRequest) {
     safeList(dal.handovers.findAll()),
     safeList(dal.shifts.findAll()),
     safeList(dal.training.findAll()),
-    safeList(dal.staff.findAll()),
   ]);
   const items: FeedItem[] = [];
 
@@ -77,7 +80,7 @@ export async function GET(_req: NextRequest) {
       action: "recorded",
       // DailyLogEntry has no child_name/summary/notes — the real content field
       // is `content` (descriptions were ALWAYS empty before).
-      title: `Daily log — ${log.child_id ?? "General"}`,
+      title: `Daily log — ${log.child_id ? getYPName(log.child_id) : "General"}`,
       description: (log.content ?? "").slice(0, 120),
       timestamp: log.created_at ?? log.date,
       actor_id: log.staff_id ?? undefined,
@@ -97,7 +100,7 @@ export async function GET(_req: NextRequest) {
       id: `feed_med_${mar.id}`,
       type: "medication",
       action: mar.status === "given" ? "administered" : mar.status === "missed" ? "missed" : mar.status,
-      title: `Medication ${mar.status} — ${mar.child_id}`,
+      title: `Medication ${mar.status} — ${getYPName(mar.child_id)}`,
       description: mar.notes?.slice(0, 120) ?? `${mar.dose_given ?? "Dose"} ${mar.status}`,
       timestamp: mar.actual_time ?? mar.scheduled_time,
       actor_id: mar.administered_by ?? undefined,
@@ -126,13 +129,13 @@ export async function GET(_req: NextRequest) {
   }
 
   // ── Shifts ─────────────────────────────────────────────────────────────────
-  const todayShifts = (allShifts).filter((s) => s.date === todayStr()).slice(0, 6);
+  const todayShifts = allShifts.filter((s) => s.date === todayStr() && !isAbsent(s)).slice(0, 6);
   for (const shift of todayShifts) {
     items.push({
       id: `feed_shift_${shift.id}`,
       type: "shift",
       action: shift.status === "in_progress" ? "on_shift" : shift.status === "completed" ? "ended" : "scheduled",
-      title: `${shift.staff_id} — ${shift.shift_type} shift`,
+      title: `${shift.staff_id ? getStaffName(shift.staff_id) : "Open shift"} — ${shift.shift_type.replace(/_/g, " ")} shift`,
       description: `${shift.start_time} – ${shift.end_time}`,
       timestamp: shift.start_time ?? shift.date,
       actor_id: shift.staff_id ?? undefined,
@@ -151,7 +154,7 @@ export async function GET(_req: NextRequest) {
       type: "training",
       action: "expired",
       title: `Training expired — ${tr.course_name}`,
-      description: `${(allStaff).find((s) => s.id === tr.staff_id)?.full_name ?? tr.staff_id} — expired ${tr.expiry_date}`,
+      description: `${getStaffName(tr.staff_id)} — expired ${tr.expiry_date}`,
       timestamp: tr.expiry_date ?? tr.created_at,
       actor_id: tr.staff_id ?? undefined,
       severity: "medium",

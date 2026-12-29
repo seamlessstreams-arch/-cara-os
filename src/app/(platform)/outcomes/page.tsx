@@ -20,9 +20,8 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useAuthContext } from "@/contexts/auth-context";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
-import { getYPName } from "@/lib/seed-data";
+import { getYPName, staffNameOrText } from "@/lib/seed-data";
 import { cn, formatDate } from "@/lib/utils";
 import type {
   OutcomeTarget, OutcomeReview, OutcomeDomain, OutcomeRating,
@@ -58,6 +57,8 @@ import {
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import { ChildSelect } from "@/components/young-people/child-select";
+import { api } from "@/hooks/use-api";
 
 // ── Inlined from former hook wrapper: use-outcomes ──────────────────────────
 
@@ -104,11 +105,7 @@ function useOutcomes(params?: UseOutcomesParams) {
 
   return useQuery<OutcomesResponse>({
     queryKey: ["outcomes", params?.childId, params?.domain],
-    queryFn: async () => {
-      const res = await fetch(`/api/v1/outcomes?${qs.toString()}`);
-      if (!res.ok) throw new Error("Failed to fetch outcomes");
-      return res.json();
-    },
+    queryFn: () => api.get<OutcomesResponse>(`/outcomes?${qs.toString()}`),
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
@@ -117,15 +114,9 @@ function useOutcomes(params?: UseOutcomesParams) {
 function useCreateOutcomeTarget() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Partial<OutcomeTarget>) => {
-      const res = await fetch("/api/v1/outcomes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create outcome target");
-      return res.json();
-    },
+    mutationFn: (data: Pick<OutcomeTarget,
+      "child_id" | "domain" | "target_description" | "success_criteria" | "baseline_rating" | "target_rating" | "yp_voice" | "notes"
+    >) => api.post("/outcomes", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["outcomes"] }),
   });
 }
@@ -133,7 +124,7 @@ function useCreateOutcomeTarget() {
 function useCreateOutcomeReview() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: {
+    mutationFn: (data: {
       target_id: string;
       new_rating: OutcomeRating;
       progress_notes: string;
@@ -141,17 +132,7 @@ function useCreateOutcomeReview() {
       yp_voice?: string;
       barriers?: string;
       next_steps?: string;
-      reviewer_id?: string;
-      reviewer_role?: string;
-    }) => {
-      const res = await fetch("/api/v1/outcomes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "review", ...data }),
-      });
-      if (!res.ok) throw new Error("Failed to create outcome review");
-      return res.json();
-    },
+    }) => api.post("/outcomes", { type: "review", ...data }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["outcomes"] }),
   });
 }
@@ -234,7 +215,6 @@ function ReviewDialog({
   open: boolean;
   onClose: () => void;
 }) {
-  const { currentUser } = useAuthContext();
   const createReview = useCreateOutcomeReview();
   const [newRating, setNewRating] = useState<OutcomeRating>(target.current_rating);
   const [notes, setNotes] = useState("");
@@ -254,8 +234,6 @@ function ReviewDialog({
         yp_voice: ypVoice.trim() || undefined,
         barriers: barriers.trim() || undefined,
         next_steps: nextSteps.trim() || undefined,
-        reviewer_id: currentUser?.id ?? "",
-        reviewer_role: "Registered Manager",
       },
       {
         onSuccess: () => {
@@ -391,15 +369,12 @@ function ReviewDialog({
 function NewTargetDialog({
   open,
   onClose,
-  childIds,
 }: {
   open: boolean;
   onClose: () => void;
-  childIds: string[];
 }) {
-  const { currentUser } = useAuthContext();
   const createTarget = useCreateOutcomeTarget();
-  const [childId, setChildId] = useState(childIds[0] ?? "");
+  const [childId, setChildId] = useState("");
   const [domain, setDomain] = useState<OutcomeDomain>("health");
   const [description, setDescription] = useState("");
   const [successCriteria, setSuccessCriteria] = useState("");
@@ -409,7 +384,7 @@ function NewTargetDialog({
   const [notes, setNotes] = useState("");
 
   const reset = () => {
-    setChildId(childIds[0] ?? "");
+    setChildId("");
     setDomain("health");
     setDescription("");
     setSuccessCriteria("");
@@ -429,9 +404,8 @@ function NewTargetDialog({
         success_criteria: successCriteria.trim(),
         baseline_rating: baselineRating,
         target_rating: targetRating,
-        yp_voice: ypVoice.trim() || undefined,
-        notes: notes.trim() || undefined,
-        set_by: currentUser?.id ?? "",
+        yp_voice: ypVoice.trim() || null,
+        notes: notes.trim() || null,
       },
       {
         onSuccess: () => {
@@ -455,18 +429,10 @@ function NewTargetDialog({
         <div className="space-y-4">
           {/* Young person selector */}
           <div>
-            <label className="text-xs font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide mb-1 block">
+            <label htmlFor="e2d2-young-person" className="text-xs font-semibold text-[var(--cs-text-muted)] uppercase tracking-wide mb-1 block">
               Young Person <span className="text-[--cs-risk]">*</span>
             </label>
-            <select
-              value={childId}
-              onChange={(e) => setChildId(e.target.value)}
-              className="w-full h-9 rounded-xl border border-[var(--cs-border)] bg-white px-3 text-sm"
-            >
-              {childIds.map((cid) => (
-                <option key={cid} value={cid}>{getYPName(cid)}</option>
-              ))}
-            </select>
+            <ChildSelect id="e2d2-young-person" value={childId} onChange={setChildId} />
           </div>
 
           {/* Domain selector */}
@@ -762,7 +728,7 @@ function TargetCard({
 
             {/* Meta */}
             <div className="flex items-center gap-4 text-[10px] text-[var(--cs-text-muted)]">
-              <span>Set by: {target.set_by.replace("staff_", "")}</span>
+              <span>Set by: {staffNameOrText(target.set_by)}</span>
               <span>Set: {formatDate(target.set_date)}</span>
               <span className={cn(reviewOverdue && "text-[--cs-risk] font-medium")}>
                 Review: {formatDate(target.review_date)}
@@ -1246,7 +1212,6 @@ export default function OutcomesPage() {
       <NewTargetDialog
         open={showNewTarget}
         onClose={() => setShowNewTarget(false)}
-        childIds={childIds}
       />
       <CareEventsPanel
         title="Care Events — Outcomes Evidence"

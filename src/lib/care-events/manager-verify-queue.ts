@@ -9,8 +9,10 @@
 // the bulk action endpoint) decide what to do.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { db } from "@/lib/db/store";
-import type { CareEvent, CareEventStatus } from "@/types/care-events";
+import { careEventsDb, db } from "@/lib/db";
+import type {
+  AnnexAEvidenceItem, CareEvent, CareEventCategory, CareEventJob, CareEventRoute, CareEventStatus, Reg45EvidenceItem,
+} from "@/types/care-events";
 
 export type ManagerVerifyPriority = "critical" | "high" | "medium" | "low";
 
@@ -19,7 +21,7 @@ export interface ManagerVerifyRow {
   home_id: string;
   child_id: string | null;
   title: string;
-  category: string;
+  category: CareEventCategory;
   status: CareEventStatus;
   staff_id: string;
   event_date: string;
@@ -64,16 +66,39 @@ function priorityFor(e: CareEvent, sensitive: boolean, ageHours: number): Manage
   return "low";
 }
 
-export function loadManagerVerifyQueue(homeId: string): ManagerVerifyQueue {
-  const events = db.careEvents.findCurrent().filter(
-    (e) => e.home_id === homeId && REVIEWABLE_STATUSES.has(e.status),
-  );
+/** What the queue is built from: the current entries, and what is unfinished about them. */
+interface QueueSources {
+  events: CareEvent[];
+  failedRoutes: CareEventRoute[];
+  failedJobs: CareEventJob[];
+  pendingReg45: Reg45EvidenceItem[];
+  pendingAnnexA: AnnexAEvidenceItem[];
+}
 
-  const allReg45 = db.caraReg45EvidenceItems.findAll(homeId);
-  const allAnnex = db.annexAEvidenceQueue.findAll();
-  const allRoutes = db.careEventRoutes.findAll();
-  const allJobs = db.careEventJobs.findAll();
+export async function loadManagerVerifyQueue(homeId: string): Promise<ManagerVerifyQueue> {
+  const [events, failedRoutes, failedJobs, pendingReg45, pendingAnnexA] = await Promise.all([
+    careEventsDb.careEvents.findCurrent(),
+    careEventsDb.careEventRoutes.findFailed(),
+    careEventsDb.careEventJobs.findFailed(),
+    careEventsDb.reg45EvidenceQueue.findPending(),
+    careEventsDb.annexAEvidenceQueue.findPending(),
+  ]);
+  return buildQueue(homeId, { events, failedRoutes, failedJobs, pendingReg45, pendingAnnexA });
+}
 
+/** From the demo's records only, for callers that cannot wait. */
+export function loadManagerVerifyQueueFromStore(homeId: string): ManagerVerifyQueue {
+  return buildQueue(homeId, {
+    events: db.careEvents.findCurrent(),
+    failedRoutes: db.careEventRoutes.findFailed(),
+    failedJobs: db.careEventJobs.findFailed(),
+    pendingReg45: db.reg45EvidenceQueue.findPending(),
+    pendingAnnexA: db.annexAEvidenceQueue.findPending(),
+  });
+}
+
+function buildQueue(homeId: string, sources: QueueSources): ManagerVerifyQueue {
+  const events = sources.events.filter((e) => e.home_id === homeId && REVIEWABLE_STATUSES.has(e.status));
   const now = Date.now();
 
   const rows: ManagerVerifyRow[] = events.map((e) => {
@@ -85,20 +110,7 @@ export function loadManagerVerifyQueue(homeId: string): ManagerVerifyQueue {
       Boolean(e.contributes_to_reg45) ||
       Boolean(e.contributes_to_annex_a);
 
-    const pending_reg45_evidence = allReg45.filter(
-      (r) => r.source_id === e.id && r.status === "ai_draft",
-    ).length;
-    const pending_annex_a_evidence = allAnnex.filter(
-      (a) => a.care_event_id === e.id && a.manager_decision === "pending",
-    ).length;
-    const failed_routes = allRoutes.filter(
-      (r) => r.care_event_id === e.id &&
-        (r.status === "failed" || r.status === "retry_required"),
-    ).length;
-    const failed_jobs = allJobs.filter(
-      (j) => j.care_event_id === e.id &&
-        (j.status === "failed" || j.status === "retry_required"),
-    ).length;
+    const aboutIt = (items: { care_event_id: string }[]) => items.filter((item) => item.care_event_id === e.id).length;
 
     return {
       care_event_id: e.id,
@@ -115,10 +127,10 @@ export function loadManagerVerifyQueue(homeId: string): ManagerVerifyQueue {
       contributes_to_reg45: Boolean(e.contributes_to_reg45),
       contributes_to_annex_a: Boolean(e.contributes_to_annex_a),
       requires_reg40_triage: Boolean(e.requires_reg40_triage),
-      pending_reg45_evidence,
-      pending_annex_a_evidence,
-      failed_routes,
-      failed_jobs,
+      pending_reg45_evidence: aboutIt(sources.pendingReg45),
+      pending_annex_a_evidence: aboutIt(sources.pendingAnnexA),
+      failed_routes: aboutIt(sources.failedRoutes),
+      failed_jobs: aboutIt(sources.failedJobs),
       priority: priorityFor(e, sensitive, age_hours),
     };
   });

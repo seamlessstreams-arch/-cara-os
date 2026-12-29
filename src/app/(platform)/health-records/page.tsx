@@ -41,6 +41,7 @@ import {
   Syringe, FileText, Activity, Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ChildSelect } from "@/components/young-people/child-select";
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -193,12 +194,13 @@ export default function HealthRecordsPage() {
         staff_id: currentUser?.id || currentUserId(),
       },
       {
-        onSuccess: () => toast.success("Health record saved"),
-        onError: () => toast.error("Failed to save record"),
+        onSuccess: () => {
+          toast.success("Health record saved");
+          setShowNew(false);
+          setNChild(""); setNType(""); setNTitle(""); setNDetails(""); setNProfessional(""); setNOutcome("");
+        },
       },
     );
-    setShowNew(false);
-    setNChild(""); setNType(""); setNTitle(""); setNDetails(""); setNProfessional(""); setNOutcome("");
   };
 
   if (isLoading) {
@@ -466,12 +468,7 @@ export default function HealthRecordsPage() {
           <div className="space-y-4 py-2">
             <div>
               <label htmlFor="hr-child" className="text-sm font-medium mb-1 block">Child *</label>
-              <Select value={nChild} onValueChange={setNChild}>
-                <SelectTrigger id="hr-child"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>
-                  {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ChildSelect id="hr-child" value={nChild} onChange={setNChild} />
             </div>
             <div>
               <label htmlFor="hr-type" className="text-sm font-medium mb-1 block">Record Type *</label>

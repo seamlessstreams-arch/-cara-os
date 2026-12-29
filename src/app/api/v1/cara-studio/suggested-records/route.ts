@@ -15,7 +15,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import {
   proposeSuggestedRecord,
@@ -34,8 +34,6 @@ import type {
   CaraSuggestedSourceRef,
 } from "@/types/cara-studio";
 import { readJsonBody } from "@/lib/http/read-json";
-
-const DEFAULT_HOME_ID = tenantHomeId();
 
 const VALID_TYPES: CaraSuggestedRecordType[] = [
   "daily_log_summary",
@@ -64,7 +62,7 @@ function storageUnavailable(where: string, err: unknown): NextResponse {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   try {
     if (searchParams.get("committed") === "1") {
       return NextResponse.json({ data: await loadCommittedRecords(homeId) });
@@ -89,7 +87,7 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const homeId = typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+  const homeId = homeFor(body.home_id);
   const recordType = body.record_type as CaraSuggestedRecordType | undefined;
   if (!recordType || !VALID_TYPES.includes(recordType)) {
     return NextResponse.json({ error: "record_type is required" }, { status: 400 });

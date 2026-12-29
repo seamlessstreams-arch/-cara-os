@@ -23,7 +23,7 @@ describe("draftRiskThemes", () => {
   });
 
   it("a single missing-from-care incident implies exactly one theme (live regression)", () => {
-    // WESLEY's one incident is type missing_from_care with a form-template
+    // A child whose one incident is type missing_from_care with a form-template
     // description; the old free-text scan produced seven themes. Type-led = one.
     expect(draftRiskThemes([{ type: "missing_from_care" }])).toEqual(["missing"]);
   });

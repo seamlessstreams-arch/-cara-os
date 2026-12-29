@@ -28,6 +28,7 @@ import type {
   LACReview,
 } from "@/types/extended";
 import type { Incident } from "@/types";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 // ── Relational vocabulary ────────────────────────────────────────────────────
 
@@ -323,7 +324,7 @@ function projectMissing(m: MissingEpisode): RelationalMoment {
     moodShift: null,
     trustedAdultPresent: false,
     repairAttempted: false,
-    riskLevel: m.risk_level ?? "high",
+    riskLevel: missingRiskForScoring(m.risk_level),
   };
 }
 

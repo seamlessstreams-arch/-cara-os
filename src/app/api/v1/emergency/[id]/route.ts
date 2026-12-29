@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSignInStaff } from "@/lib/attendance/sign-in-service";
-import { acknowledgeEmergency, resolveEmergency } from "@/lib/staffing/emergency-service";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saveFailure } from "@/lib/http/storage-error";
+import { acknowledgeEmergency, loadEmergencyAlerts, resolveEmergency } from "@/lib/staffing/emergency-service";
+import { staffNameForAlert } from "@/lib/staffing/staff-name";
 
 export const dynamic = "force-dynamic";
 
@@ -9,27 +11,26 @@ export const dynamic = "force-dynamic";
 //   body: { action: "acknowledge" | "resolve" }
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const staff = resolveSignInStaff(req.headers);
+  const identity = await getRequestIdentity(req);
+  if (identity instanceof NextResponse) return identity;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
   const now = new Date().toISOString();
 
-  let body: { action?: "acknowledge" | "resolve" };
   try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-
-  if (body.action === "acknowledge") {
-    const updated = acknowledgeEmergency(id, staff.id, staff.name, now);
-    if (!updated) return NextResponse.json({ error: "Emergency not found or already resolved" }, { status: 404 });
-    return NextResponse.json({ data: updated });
-  }
-  if (body.action === "resolve") {
-    const updated = resolveEmergency(id, staff.id, now);
-    if (!updated) return NextResponse.json({ error: "Emergency not found" }, { status: 404 });
-    return NextResponse.json({ data: updated });
+    await loadEmergencyAlerts();
+    if (parsed.data.action === "acknowledge") {
+      const updated = await acknowledgeEmergency(id, identity.userId, await staffNameForAlert(identity.userId), now);
+      if (!updated) return NextResponse.json({ error: "Emergency not found or already resolved" }, { status: 404 });
+      return NextResponse.json({ data: updated });
+    }
+    if (parsed.data.action === "resolve") {
+      const updated = await resolveEmergency(id, identity.userId, now);
+      if (!updated) return NextResponse.json({ error: "Emergency not found" }, { status: 404 });
+      return NextResponse.json({ data: updated });
+    }
+  } catch (err) {
+    return saveFailure("Your response to this emergency", err);
   }
   return NextResponse.json({ error: "action must be 'acknowledge' or 'resolve'" }, { status: 400 });
 }

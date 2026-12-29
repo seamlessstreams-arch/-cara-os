@@ -171,6 +171,7 @@ export async function PATCH(req: NextRequest) {
 
     c.updated_at = now;
     c.updated_by = identity.userId;
+    await dal.professionalChallenges.save(c);
     return NextResponse.json({ data: c });
   } catch (error: unknown) {
     console.error("[api] unhandled route error:", error);

@@ -11,6 +11,9 @@
 // The suggestion has no effect until the human decision is recorded.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { staffName } from "@/lib/staffing/staff-name";
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists, type SavedList } from "@/lib/db/saved-lists";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -26,16 +29,18 @@ import type { EscalationAgreement, EscalationLevel } from "@/lib/risk-escalation
 
 export const dynamic = "force-dynamic";
 
+const LISTS: SavedList[] = ["escalationDecisions", "ethicalIntelligenceEvents"]; // a decision here can also add to a linked learning event
+
 export async function GET(req: NextRequest) {
   const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_REPORTS);
   if (auth instanceof NextResponse) return auth;
 
   const params = req.nextUrl.searchParams;
   const status = params.get("status");
-  const data = listEscalationDecisions({
+  const data = await withSavedLists(["escalationDecisions"], () => listEscalationDecisions({
     childId: params.get("childId") ?? undefined,
     status: status === "awaiting_decision" || status === "decided" ? status : undefined,
-  });
+  }));
   return NextResponse.json({
     data,
     meta: { total: data.length },
@@ -44,6 +49,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  try {
+    return await record(req);
+  } catch (err) {
+    return saveFailure("This escalation", err);
+  }
+}
+
+async function record(req: NextRequest) {
   const parsed = await readJsonBody(req);
   if (!parsed.ok) return parsed.response;
   const body = parsed.data as Record<string, unknown>;
@@ -54,8 +67,7 @@ export async function POST(req: NextRequest) {
     const auth = await requirePermissionAsync(req, PERMISSIONS.EDIT_YOUNG_PEOPLE);
     if (auth instanceof NextResponse) return auth;
 
-    const createdBy = str(body.actor) ?? auth.userId;
-    const result = createEscalationSuggestion(createdBy, {
+    const result = await withSavedLists(LISTS, () => createEscalationSuggestion(auth.userId, {
       childId: str(body.childId),
       childName: str(body.childName),
       summary: str(body.summary) ?? "",
@@ -75,7 +87,7 @@ export async function POST(req: NextRequest) {
       recentIncidentCount30d: num(body.recentIncidentCount30d),
       notes: strArr(body.notes),
       sourceRecords: Array.isArray(body.sourceRecords) ? (body.sourceRecords as never[]) : [],
-    });
+    }));
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 422 });
     return NextResponse.json({ data: result.value }, { status: 201 });
   }
@@ -88,15 +100,16 @@ export async function POST(req: NextRequest) {
     const decisionId = str(body.decisionId);
     if (!decisionId) return NextResponse.json({ error: "decisionId is required" }, { status: 422 });
 
-    const result = recordManagerDecision(decisionId, {
-      decisionMaker: str(body.decisionMaker) ?? "",
-      decisionMakerRole: str(body.decisionMakerRole) ?? auth.role,
+    const decisionMaker = await staffName(auth.userId);
+    const result = await withSavedLists(LISTS, () => recordManagerDecision(decisionId, {
+      decisionMaker,
+      decisionMakerRole: auth.role,
       agreement: (str(body.agreement) ?? "") as EscalationAgreement,
       amendedLevel: str(body.amendedLevel) as EscalationLevel | undefined,
       reason: str(body.reason),
       evidenceUsed: strArr(body.evidenceUsed),
       ethicalEventId: str(body.ethicalEventId),
-    });
+    }));
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 422 });
     return NextResponse.json({ data: result.value }, { status: 201 });
   }

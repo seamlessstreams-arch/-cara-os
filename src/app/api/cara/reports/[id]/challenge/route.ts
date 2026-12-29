@@ -1,32 +1,17 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // API: /api/cara/reports/[id]/challenge
 //
-// GET   — Run challenge mode against a draft report. Returns an array of
-//         ChallengeItem objects highlighting evidence gaps, weak sections,
-//         safeguarding concerns, and other quality issues.
+// GET   — Challenge mode: evidence gaps, weak sections, safeguarding concerns and
+//         other things to put right in a report. Nothing here is stored.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { runChallengeMode } from "@/lib/cara/challenge/challenge-mode";
+import { reportActor } from "@/lib/cara/reports/report-actor";
+import { loading } from "@/lib/http/storage-error";
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id: reportId } = await params;
-
-    const challenges = await runChallengeMode(reportId);
-
-    return NextResponse.json({ ok: true, data: challenges });
-  } catch (err) {
-    console.error("[api/cara/reports/[id]/challenge] Error:", err);
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Internal server error",
-      },
-      { status: 500 },
-    );
-  }
-}
+export const GET = loading("The challenge checks", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
+  const who = await reportActor(req, "read");
+  if (who instanceof NextResponse) return who;
+  return NextResponse.json({ ok: true, data: await runChallengeMode((await params).id) });
+});

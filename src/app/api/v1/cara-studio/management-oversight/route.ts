@@ -14,7 +14,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
 import { loadOversightQueue } from "@/lib/cara/management-oversight";
@@ -23,8 +23,6 @@ import {
   getCommittedRecordById,
 } from "@/lib/cara/cara-committed-amendments";
 import { readJsonBody } from "@/lib/http/read-json";
-
-const DEFAULT_HOME_ID = tenantHomeId();
 
 function storageUnavailable(where: string, err: unknown): NextResponse {
   console.error(`[cara-studio/management-oversight] ${where} live error:`, err);
@@ -36,7 +34,7 @@ function storageUnavailable(where: string, err: unknown): NextResponse {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
 
   const guard = await requireCaraStudioPermission(req, {}, {
     permission: "cara.view_audit_logs",

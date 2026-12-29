@@ -21,7 +21,7 @@ import {
   Plus, ChevronDown, ChevronUp, ArrowUpDown, AlertTriangle, CheckCircle2,
   Clock, Search, Bell, FileText, Loader2,
 } from "lucide-react";
-import { cn, todayStr } from "@/lib/utils";
+import { addDays, cn, todayStr } from "@/lib/utils";
 import { getStaffName, getYPName } from "@/lib/seed-data";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -43,6 +43,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { Tick } from "@/components/forms/questions";
 function useReg35Notifications(childId?: string) {
   return useQuery<Reg35Notification[]>({
     queryKey: ["reg35-notifications", childId],
@@ -58,7 +60,7 @@ function useReg35Notifications(childId?: string) {
 function useCreateReg35Notification() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<Reg35Notification>) =>
+    mutationFn: (data: NewRecord<Reg35Notification>) =>
       api.post("/api/v1/reg35-notifications", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["reg35-notifications"] }),
   });
@@ -74,6 +76,19 @@ const RESPONSE_CLR: Record<Reg35OfstedResponse, string> = {
   awaiting_response: "bg-slate-100 text-[var(--cs-text-secondary)]",
 };
 
+const blankNotification = () => ({
+  date_of_event: todayStr(),
+  notification_type: "serious_injury" as Reg35NotificationType,
+  child_id: "",
+  ofsted: false,
+  la: false,
+  police: false,
+  date_notified: todayStr(),
+  method: "phone" as Reg35NotificationMethod,
+  ofsted_ref: "",
+  summary: "",
+});
+
 /* ── page ─────────────────────────────────────────────────────────────── */
 
 export default function Reg35NotificationsPage() {
@@ -86,16 +101,44 @@ export default function Reg35NotificationsPage() {
   const [showNew, setShowNew] = useState(false);
 
   const createNotif = useCreateReg35Notification();
-  const [r35Form, setR35Form] = useState({ date_of_event: todayStr(), notification_type: "serious_injury" as Reg35NotificationType, child_id: "", method: "phone" as Reg35NotificationMethod, ofsted_ref: "", summary: "" });
-  const setR35 = (k: keyof typeof r35Form, v: string) => setR35Form((p) => ({ ...p, [k]: v }));
+  const [r35Form, setR35Form] = useState(blankNotification);
+  const setR35 = (part: Partial<ReturnType<typeof blankNotification>>) => setR35Form((p) => ({ ...p, ...part }));
 
-  const handleLogNotification = async (e: React.FormEvent) => {
+  const handleLogNotification = (e: React.FormEvent) => {
     e.preventDefault();
+    const { ofsted, la, police } = r35Form;
     if (!r35Form.summary.trim()) { toast.error("Summary is required."); return; }
-    await createNotif.mutateAsync({ date_of_event: r35Form.date_of_event, date_notified: todayStr(), notification_type: r35Form.notification_type, notified_to_ofsted: true, notified_to_la: false, notified_to_police: false, notified_to_other: [], method: r35Form.method, ofsted_ref: r35Form.ofsted_ref.trim(), child_id: r35Form.child_id || null, summary: r35Form.summary.trim(), actions_taken: [], notified_by_id: currentUserId(), timeliness_compliant: true, ofsted_response: "awaiting_response", follow_up_required: false, follow_up_details: "", linked_records: [], notes: "" });
-    toast.success("Reg 35 notification logged.");
-    setR35Form({ date_of_event: todayStr(), notification_type: "serious_injury", child_id: "", method: "phone", ofsted_ref: "", summary: "" });
-    setShowNew(false);
+    if (!ofsted && !la && !police) { toast.error("Please tick who has been told. This page doesn't tell them for you."); return; }
+    if (!r35Form.date_notified) { toast.error("Please give the date they were told."); return; }
+    createNotif.mutate({
+      date_of_event: r35Form.date_of_event,
+      date_notified: r35Form.date_notified,
+      notification_type: r35Form.notification_type,
+      notified_to_ofsted: ofsted,
+      notified_to_la: la,
+      notified_to_police: police,
+      method: r35Form.method,
+      ofsted_ref: r35Form.ofsted_ref.trim(),
+      child_id: r35Form.child_id || null,
+      summary: r35Form.summary.trim(),
+      notified_by_id: currentUserId(),
+      // Ofsted is to be told without delay: the same day or the next.
+      timeliness_compliant: ofsted && r35Form.date_notified <= addDays(r35Form.date_of_event, 1),
+      ofsted_response: ofsted ? "awaiting_response" : "",
+      // This form doesn't ask about these.
+      notified_to_other: [],
+      actions_taken: [],
+      follow_up_required: false,
+      follow_up_details: "",
+      linked_records: [],
+      notes: "",
+    }, {
+      onSuccess: () => {
+        toast.success("Reg 35 notification logged.");
+        setR35Form(blankNotification());
+        setShowNew(false);
+      },
+    });
   };
 
   const filtered = useMemo(() => {
@@ -127,7 +170,7 @@ export default function Reg35NotificationsPage() {
     { header: "Young Person", accessor: (r) => r.child_id ? getYPName(r.child_id) : "N/A" },
     { header: "Method", accessor: (r) => REG35_NOTIFICATION_METHOD_LABEL[r.method] },
     { header: "Timely", accessor: (r) => r.timeliness_compliant ? "Yes" : "No" },
-    { header: "Ofsted Response", accessor: (r) => REG35_OFSTED_RESPONSE_LABEL[r.ofsted_response] },
+    { header: "Ofsted Response", accessor: (r) => r.ofsted_response ? REG35_OFSTED_RESPONSE_LABEL[r.ofsted_response] : "Ofsted not told" },
     { header: "Follow-Up", accessor: (r) => r.follow_up_required ? "Yes" : "No" },
   ];
 
@@ -225,8 +268,10 @@ export default function Reg35NotificationsPage() {
                     <div className="space-y-1 flex-1">
                       <CardTitle className="text-base flex items-center gap-2 flex-wrap">
                         {REG35_NOTIFICATION_TYPE_LABEL[r.notification_type]}
-                        <Badge variant="outline" className={RESPONSE_CLR[r.ofsted_response]}>{REG35_OFSTED_RESPONSE_LABEL[r.ofsted_response]}</Badge>
-                        {r.timeliness_compliant ? (
+                        {r.ofsted_response && <Badge variant="outline" className={RESPONSE_CLR[r.ofsted_response]}>{REG35_OFSTED_RESPONSE_LABEL[r.ofsted_response]}</Badge>}
+                        {!r.notified_to_ofsted ? (
+                          <Badge variant="outline" className="bg-red-100 text-red-800">Ofsted not told</Badge>
+                        ) : r.timeliness_compliant ? (
                           <Badge variant="outline" className="bg-green-100 text-green-800">Timely</Badge>
                         ) : (
                           <Badge variant="outline" className="bg-red-100 text-red-800">Late</Badge>
@@ -234,7 +279,7 @@ export default function Reg35NotificationsPage() {
                         {r.follow_up_required && <Badge variant="outline" className="bg-amber-100 text-amber-800">Follow-Up</Badge>}
                       </CardTitle>
                       <p className="text-sm text-muted-foreground">
-                        Event: {r.date_of_event} · Notified: {r.date_notified} · Ref: {r.ofsted_ref}
+                        Event: {r.date_of_event} · Notified: {r.date_notified} · Ref: {r.ofsted_ref || "None"}
                         {r.child_id && ` · ${getYPName(r.child_id)}`}
                         {" "}· By: {getStaffName(r.notified_by_id)} · {REG35_NOTIFICATION_METHOD_LABEL[r.method]}
                       </p>
@@ -262,7 +307,7 @@ export default function Reg35NotificationsPage() {
                       </div>
                     </div>
 
-                    <div>
+                    {r.actions_taken.length > 0 && <div>
                       <p className="font-medium mb-1">Actions Taken</p>
                       <ul className="space-y-1">
                         {r.actions_taken.map((a, i) => (
@@ -272,7 +317,7 @@ export default function Reg35NotificationsPage() {
                           </li>
                         ))}
                       </ul>
-                    </div>
+                    </div>}
 
                     {r.linked_records.length > 0 && (
                       <div>
@@ -294,7 +339,7 @@ export default function Reg35NotificationsPage() {
                       </div>
                     )}
 
-                    <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground text-xs">{r.notes}</p></div>
+                    {r.notes && <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground text-xs">{r.notes}</p></div>}
 
                     {r.child_id && (
                       <SmartLinkPanel sourceType="reg35_notification" sourceId={r.id} childId={r.child_id} compact />
@@ -318,10 +363,10 @@ export default function Reg35NotificationsPage() {
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Log Reg 35 Notification</DialogTitle></DialogHeader>
           <form onSubmit={handleLogNotification} className="space-y-3">
-            <div><Label htmlFor="b7da-date-of-event">Date of Event</Label><Input id="b7da-date-of-event" type="date" value={r35Form.date_of_event} onChange={(e) => setR35("date_of_event", e.target.value)} /></div>
+            <div><Label htmlFor="b7da-date-of-event">Date of Event</Label><Input id="b7da-date-of-event" type="date" value={r35Form.date_of_event} onChange={(e) => setR35({ date_of_event: e.target.value })} /></div>
             <div>
               <Label htmlFor="b7da-notification-type">Notification Type</Label>
-              <Select value={r35Form.notification_type} onValueChange={(v) => setR35("notification_type", v)}><SelectTrigger id="b7da-notification-type"><SelectValue placeholder="Select type" /></SelectTrigger>
+              <Select value={r35Form.notification_type} onValueChange={(v) => setR35({ notification_type: v as Reg35NotificationType })}><SelectTrigger id="b7da-notification-type"><SelectValue placeholder="Select type" /></SelectTrigger>
                 <SelectContent>
                   {(Object.entries(REG35_NOTIFICATION_TYPE_LABEL) as [Reg35NotificationType, string][]).map(([k, v]) => (
                     <SelectItem key={k} value={k}>{v}</SelectItem>
@@ -331,15 +376,23 @@ export default function Reg35NotificationsPage() {
             </div>
             <div>
               <Label htmlFor="b7da-related-young-person">Related Young Person</Label>
-              <Select value={r35Form.child_id} onValueChange={(v) => setR35("child_id", v)}><SelectTrigger id="b7da-related-young-person"><SelectValue placeholder="Select YP (optional)" /></SelectTrigger>
+              <Select value={r35Form.child_id} onValueChange={(v) => setR35({ child_id: v })}><SelectTrigger id="b7da-related-young-person"><SelectValue placeholder="Select YP (optional)" /></SelectTrigger>
                 <SelectContent>
                   {YOUNG_PEOPLE.filter((y) => y.status === "current").map((y) => <SelectItem key={y.id} value={y.id}>{y.preferred_name ?? y.first_name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
+            <fieldset className="space-y-1">
+              <legend className="text-sm font-medium">Who has been told? *</legend>
+              <p className="text-xs text-muted-foreground">This keeps a record. It doesn&apos;t tell anyone for you.</p>
+              <Tick checked={r35Form.ofsted} onChange={(ofsted) => setR35({ ofsted })}>Ofsted</Tick>
+              <Tick checked={r35Form.la} onChange={(la) => setR35({ la })}>Local authority</Tick>
+              <Tick checked={r35Form.police} onChange={(police) => setR35({ police })}>Police</Tick>
+            </fieldset>
+            <div><Label htmlFor="b7da-date-told">Date they were told *</Label><Input id="b7da-date-told" type="date" max={todayStr()} value={r35Form.date_notified} onChange={(e) => setR35({ date_notified: e.target.value })} /></div>
             <div>
-              <Label htmlFor="b7da-method">Method</Label>
-              <Select value={r35Form.method} onValueChange={(v) => setR35("method", v)}><SelectTrigger id="b7da-method"><SelectValue placeholder="How was Ofsted notified?" /></SelectTrigger>
+              <Label htmlFor="b7da-method">How were they told?</Label>
+              <Select value={r35Form.method} onValueChange={(v) => setR35({ method: v as Reg35NotificationMethod })}><SelectTrigger id="b7da-method"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {(Object.entries(REG35_NOTIFICATION_METHOD_LABEL) as [Reg35NotificationMethod, string][]).map(([k, v]) => (
                     <SelectItem key={k} value={k}>{v}</SelectItem>
@@ -347,8 +400,8 @@ export default function Reg35NotificationsPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div><Label htmlFor="b7da-ofsted-reference">Ofsted Reference</Label><Input id="b7da-ofsted-reference" placeholder="e.g. OFS-2025-..." value={r35Form.ofsted_ref} onChange={(e) => setR35("ofsted_ref", e.target.value)} /></div>
-            <div><Label htmlFor="b7da-summary">Summary *</Label><Textarea id="b7da-summary" placeholder="Describe the event and actions taken..." value={r35Form.summary} onChange={(e) => setR35("summary", e.target.value)} /></div>
+            <div><Label htmlFor="b7da-ofsted-reference">Ofsted Reference</Label><Input id="b7da-ofsted-reference" placeholder="e.g. OFS-2025-..." value={r35Form.ofsted_ref} onChange={(e) => setR35({ ofsted_ref: e.target.value })} /></div>
+            <div><Label htmlFor="b7da-summary">Summary *</Label><Textarea id="b7da-summary" placeholder="Describe the event and actions taken..." value={r35Form.summary} onChange={(e) => setR35({ summary: e.target.value })} /></div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
               <Button type="submit" disabled={createNotif.isPending}>{createNotif.isPending ? "Saving…" : "Log Notification"}</Button>

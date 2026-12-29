@@ -9,6 +9,7 @@ import {
   Activity, FileSignature, Eye, Wrench, Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Input } from "@/components/ui/input";
@@ -184,7 +185,7 @@ export default function PlacementDisruptionPreventionPlanPage() {
               colour: heightenedOrAcute > 0 ? "text-red-600" : "text-green-600",
             },
             { label: "Reviews Due (30d)", value: reviewsDue30, icon: Calendar, colour: "text-amber-600" },
-            { label: "Intervention Success Rate", value: `${successRate}%`, icon: TrendingUp, colour: "text-green-600" },
+            { label: "Intervention Success Rate", value: `${formatRate(successRate)}`, icon: TrendingUp, colour: "text-green-600" },
           ].map((s) => (
             <div key={s.label} className="rounded-xl border bg-white p-4 flex items-center gap-3">
               <s.icon className={cn("h-5 w-5", s.colour)} />

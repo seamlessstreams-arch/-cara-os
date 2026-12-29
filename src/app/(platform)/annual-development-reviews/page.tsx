@@ -37,14 +37,13 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 /* ── inline hooks ──────────────────────────────────────────────────────────── */
 
 const ADR_KEY = "annual-development-reviews";
 const ADR_API = "/api/v1/annual-development-reviews";
 
 /* ── helpers ───────────────────────────────────────────────────────────────── */
-
-const d = (n: number) => { const dt = new Date(); dt.setDate(dt.getDate() + n); return dt.toISOString().slice(0, 10); };
 
 const STATUS_LABEL: Record<ADRReviewStatus, string> = { completed: "Completed", scheduled: "Scheduled", overdue: "Overdue", deferred: "Deferred" };
 const STATUS_CLR: Record<ADRReviewStatus, string> = { completed: "bg-green-100 text-green-800", scheduled: "bg-blue-100 text-blue-800", overdue: "bg-red-100 text-red-800", deferred: "bg-amber-100 text-amber-800" };
@@ -63,7 +62,7 @@ export default function AnnualDevelopmentReviewsPage() {
   });
   const data = useMemo(() => res?.data ?? [], [res]);
   const createMutation = useMutation({
-    mutationFn: (data: Partial<AnnualDevelopmentReview>) =>
+    mutationFn: (data: NewRecord<AnnualDevelopmentReview>) =>
       api.post(ADR_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [ADR_KEY] }),
   });
@@ -96,10 +95,9 @@ export default function AnnualDevelopmentReviewsPage() {
     { header: "Reviewer", accessor: (r: AnnualDevelopmentReview) => getStaffName(r.reviewer_id) },
     { header: "Date", accessor: (r: AnnualDevelopmentReview) => r.review_date },
     { header: "Period", accessor: (r: AnnualDevelopmentReview) => r.period },
-    // A scheduled review has not happened, so it has no rating to report —
-    // the record carries a default the export must not print as a judgement.
-    // (The card view already gates this on status; the export did not.)
-    { header: "Rating", accessor: (r: AnnualDevelopmentReview) => (r.status === "completed" ? RATING_LABEL[r.performance_rating] : "Not yet rated") },
+    // A scheduled review has not happened, so it has no rating to report. Older
+    // records carry a default, which must not be printed as a judgement.
+    { header: "Rating", accessor: (r: AnnualDevelopmentReview) => (r.status === "completed" && r.performance_rating ? RATING_LABEL[r.performance_rating] : "Not yet rated") },
     { header: "Status", accessor: (r: AnnualDevelopmentReview) => STATUS_LABEL[r.status] },
     { header: "Objectives", accessor: (r: AnnualDevelopmentReview) => String(r.objectives_set.length) },
     { header: "Next Review", accessor: (r: AnnualDevelopmentReview) => r.next_review_date },
@@ -170,10 +168,10 @@ export default function AnnualDevelopmentReviewsPage() {
                       <CardTitle className="text-base flex items-center gap-2 flex-wrap">
                         {getStaffName(r.staff_id)}
                         <Badge variant="outline" className={STATUS_CLR[r.status]}>{STATUS_LABEL[r.status]}</Badge>
-                        {r.status === "completed" && <Badge variant="outline" className={RATING_CLR[r.performance_rating]}>{RATING_LABEL[r.performance_rating]}</Badge>}
+                        {r.status === "completed" && r.performance_rating && <Badge variant="outline" className={RATING_CLR[r.performance_rating]}>{RATING_LABEL[r.performance_rating]}</Badge>}
                       </CardTitle>
                       <p className="text-sm text-muted-foreground">
-                        Period: {r.period} · Review: {r.review_date} · Reviewer: {getStaffName(r.reviewer_id)} · Next: {r.next_review_date}
+                        {r.period && `Period: ${r.period} · `}Review: {r.review_date} · Reviewer: {getStaffName(r.reviewer_id)}{r.next_review_date && ` · Next: ${r.next_review_date}`}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -288,14 +286,19 @@ export default function AnnualDevelopmentReviewsPage() {
             onSubmit={(e) => {
               e.preventDefault();
               const fd = new FormData(e.currentTarget);
+              const reviewDate = fd.get("review_date") as string;
+              if (!formStaffId || !reviewDate) {
+                toast.error("Please choose the member of staff and the review date.");
+                return;
+              }
               createMutation.mutate(
                 {
                   staff_id: formStaffId,
                   reviewer_id: currentUserId(),
-                  review_date: (fd.get("review_date") as string) || d(0),
-                  status: "scheduled" as ADRReviewStatus,
+                  review_date: reviewDate,
+                  status: "scheduled",
                   period: (fd.get("period") as string) || "",
-                  performance_rating: "good" as ADRPerformanceRating,
+                  performance_rating: null,
                   strengths: [],
                   areas_for_development: [],
                   objectives_set: [],
@@ -314,19 +317,16 @@ export default function AnnualDevelopmentReviewsPage() {
                     setShowNew(false);
                     setFormStaffId("");
                   },
-                  onError: () => {
-                    toast.error("Failed to schedule review", { description: "Please try again." });
-                  },
                 },
               );
             }}
           >
           <div className="space-y-3">
             <div>
-              <Label htmlFor="0e3e-staff-member">Staff Member</Label>
+              <Label htmlFor="0e3e-staff-member">Staff Member *</Label>
               <StaffSelect value={formStaffId} onChange={setFormStaffId} id="0e3e-staff-member" placeholder="Select staff" />
             </div>
-            <div><Label htmlFor="0e3e-review-date">Review Date</Label><Input id="0e3e-review-date" type="date" name="review_date" /></div>
+            <div><Label htmlFor="0e3e-review-date">Review Date *</Label><Input id="0e3e-review-date" type="date" name="review_date" /></div>
             <div><Label htmlFor="0e3e-review-period">Review Period</Label><Input id="0e3e-review-period" placeholder="e.g. April 2024 – March 2025" name="period" /></div>
             <div><Label htmlFor="0e3e-preparation-notes">Preparation Notes</Label><Textarea id="0e3e-preparation-notes" placeholder="Notes for the review..." name="manager_comments" /></div>
           </div>

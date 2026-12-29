@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import { below, meanOf, rateOf } from "@/lib/metrics/rate";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { tenantHomeId } from "@/lib/supabase/tenant";
 import { todayStr } from "@/lib/utils";
 
 export async function GET(_req: NextRequest) {
@@ -12,7 +14,7 @@ export async function GET(_req: NextRequest) {
   );
 
   const allSupervisions = await dal.supervisions.findAll();
-  const allTrainingNeeds = intelligenceDb.trainingNeeds.findAll("home_oak");
+  const allTrainingNeeds = await intelligenceDal.trainingNeeds.findAll(isSupabaseEnabled() ? tenantHomeId() : "home_oak");
   const allTrainingRecords = await dal.training.findAll();
 
   const profiles = activeStaff.map((s) => {

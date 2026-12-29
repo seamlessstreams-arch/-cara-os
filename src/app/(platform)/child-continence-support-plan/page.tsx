@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -346,7 +347,7 @@ export default function ChildContinenceSupportPlanPage() {
                     </div>
 
                     <div className="text-xs text-muted-foreground border-t pt-2">
-                      Plan logged by {getStaffName("staff_darren")} · Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
+                      {!isLiveTenant() && `Plan logged by ${getStaffName("staff_darren")} · `}Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
                     </div>
 
                     <SmartLinkPanel sourceType="continence-plan" sourceId={r.id} childId={r.child_id} compact />

@@ -1,9 +1,9 @@
+import { saveFailure } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { safeList } from "@/lib/api/safe-list";
 import type { YoungPerson } from "@/types";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/store";
 import { dal } from "@/lib/db/dal";
 import { getRequestIdentity, assertHomeAccess } from "@/lib/auth-guard";
 import { generateId } from "@/lib/utils";
@@ -13,6 +13,7 @@ import {
   buildRestrictionOverview,
 } from "@/lib/rights-restriction/rights-restriction-engine";
 import type { RestrictionReview, YesNoUnknown } from "@/lib/rights-restriction/types";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ function childrenList(youngPeople: YoungPerson[]) {
  */
 export async function GET(req: NextRequest) {
   try {
+    await knowPeople();
     const identity = await getRequestIdentity(req);
     if (identity instanceof NextResponse) return identity; // 401 in activated mode without a session
     const childId = new URL(req.url).searchParams.get("child_id");
@@ -51,7 +53,7 @@ export async function GET(req: NextRequest) {
       const child = youngPeople.find((yp: { id: string }) => yp.id === childId) as { home_id?: string } | undefined;
       const denied = assertHomeAccess(identity, child?.home_id);
       if (denied) return denied;
-      const reviews = db.restrictionReviews.findByChild(childId);
+      const reviews = await dal.restrictionReviews.findByChild(childId);
       return NextResponse.json({
         data: {
           childId,
@@ -65,7 +67,7 @@ export async function GET(req: NextRequest) {
 
     const overview = buildRestrictionOverview({
       now,
-      reviews: db.restrictionReviews.findAll(),
+      reviews: await dal.restrictionReviews.findAll(),
       children: childrenList(youngPeople),
       incidents,
     });
@@ -82,8 +84,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /**
  * POST /api/v1/rights-restriction — record a restriction review through the
- * structured pathway. Mutates only the in-memory store (same class as the other
- * write routes); records the decision, never sends or acts on it externally.
+ * structured pathway. Records the decision; never sends or acts on it externally.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -104,7 +105,7 @@ export async function POST(req: NextRequest) {
     if (denied) return denied;
     // Identity + home come from the validated session in activated mode (never the
     // client body); demo mode (identity.homeId null) keeps the header/body convention.
-    const actor = identity.homeId != null ? identity.userId : String(req.headers.get("x-user-id") ?? body.created_by ?? "staff_unknown");
+    const actor = identity.userId;
     const homeId = identity.homeId ?? String(body.home_id ?? child?.home_id ?? tenantHomeId());
 
     const review: RestrictionReview = {
@@ -143,15 +144,13 @@ export async function POST(req: NextRequest) {
       updated_by: actor,
     };
 
-    db.restrictionReviews.append(review);
+    await dal.restrictionReviews.append(review);
 
     return NextResponse.json(
       { data: { review, analysis: analyseRestrictionReview(review, now) } },
       { status: 201 },
     );
-  } catch (error: unknown) {
-    console.error("[api] unhandled route error:", error);
-    const message = "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (err) {
+    return saveFailure("This restriction review", err);
   }
 }

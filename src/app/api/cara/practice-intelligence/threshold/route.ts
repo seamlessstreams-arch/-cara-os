@@ -6,9 +6,10 @@
 // Role-gated via cara.analyse_risk. Persists a consultation record (audit trail).
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { saveFailure } from "@/lib/http/storage-error";
+import { dal } from "@/lib/db";
 import { NextResponse, type NextRequest } from "next/server";
 import { analyzePractice } from "@/lib/cara-practice/cara-practice-engine";
-import { db } from "@/lib/db/store";
 import { getRequestIdentity } from "@/lib/auth-guard";
 import { appRoleToCaraRole, checkCaraAccess } from "@/lib/cara/cara-permissions";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -16,6 +17,14 @@ import { readJsonBody } from "@/lib/http/read-json";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  try {
+    return await record(req);
+  } catch (err) {
+    return saveFailure("This threshold consultation", err);
+  }
+}
+
+async function record(req: NextRequest) {
   let body: { childId?: string; concern?: string; context?: Record<string, unknown>; homeId?: string; tenantId?: string; persist?: boolean };
   try {
     const __parsed = await readJsonBody(req);
@@ -55,7 +64,7 @@ export async function POST(req: NextRequest) {
   const t = output.threshold;
   let consultationId: string | null = null;
   if (body.persist !== false && body.childId) {
-    const rec = db.caraThresholdConsultations.create({
+    const rec = await dal.caraThresholdConsultations.create({
       tenant_id: body.tenantId ?? null,
       child_id: body.childId,
       concern_type: "safeguarding",

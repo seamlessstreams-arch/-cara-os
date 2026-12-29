@@ -16,13 +16,18 @@
 
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { loadEventStoreShape } from "@/lib/event-stream/dal-store-shape";
 import { buildLiveEventStream } from "@/lib/event-stream/live-event-stream";
 import { computeEventCapture } from "@/lib/event-capture/event-capture-engine";
-import { captureEvent, type CaptureDraft } from "@/lib/event-capture/capture-event-service";
+import { buildCapturePlan, draftToEvent, type CaptureDraft, type CaptureOutcome } from "@/lib/event-capture/capture-event-service";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving } from "@/lib/http/storage-error";
+import { getRequestIdentity } from "@/lib/auth-guard";
+import { recordAnything } from "@/lib/recording/record-anything";
+import { todayStr } from "@/lib/utils";
+import type { CornerstoneEventType } from "@/types/cornerstone-event";
 
 export async function GET() {
   const events = buildLiveEventStream(await loadEventStoreShape()).events;
@@ -44,22 +49,31 @@ export async function GET() {
   return NextResponse.json({ data: result });
 }
 
-export async function POST(req: Request) {
-  let body: any;
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
+/** What each kind of event is in Record anything. */
+const RECORD_TYPE: Partial<Record<CornerstoneEventType, string>> = {
+  daily_log: "daily_log", keywork: "key_work_session", incident: "incident", safeguarding: "safeguarding_concern",
+  medication: "medication_note", education: "education_update", health: "health_update", physical_intervention: "restraint",
+};
+
+export const POST = saving("This event", async (req: NextRequest) => {
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
 
   const draft = (body?.draft ?? body) as CaptureDraft;
-  if (!draft || typeof draft.eventType !== "string") {
-    return NextResponse.json({ error: "A draft with at least an eventType is required." }, { status: 400 });
+  const recordType = draft && RECORD_TYPE[draft.eventType];
+  if (!recordType) {
+    return NextResponse.json({ error: "Please choose what kind of event this is." }, { status: 400 });
   }
 
-  const outcome = captureEvent(draft, { force: !!body?.force });
-  // 201 when a canonical event was persisted; 200 when held (validation/duplicate).
-  return NextResponse.json({ data: outcome }, { status: outcome.persisted ? 201 : 200 });
-}
+  const { events } = buildLiveEventStream(await loadEventStoreShape());
+  const candidate = draftToEvent({ ...draft, createdBy: auth.userId }, { id: "draft", now: new Date().toISOString() });
+  const { persist, capture, hold_reason } = buildCapturePlan(candidate, events, todayStr(), { force: !!body?.force });
+  // 200 when held (something missing, or it looks like a duplicate). Nothing is stored.
+  if (!persist) return NextResponse.json({ data: { persisted: false, capture, hold_reason, recorded: null } satisfies CaptureOutcome });
+
+  const recorded = await recordAnything({ record_type: recordType, child_id: draft.childId, description: draft.summary }, auth.userId);
+  return NextResponse.json({ data: { persisted: true, capture, hold_reason: null, recorded } satisfies CaptureOutcome }, { status: 201 });
+});

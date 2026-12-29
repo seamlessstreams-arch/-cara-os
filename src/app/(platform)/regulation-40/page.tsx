@@ -8,7 +8,8 @@
 import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
-import type { Task } from "@/types/index";
+import { REG40_DECISION_LABELS, type CareEvent, type Reg40Decision } from "@/types/care-events";
+import type { QueueTask } from "@/lib/care-events/compliance-queues";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -36,65 +37,42 @@ import {
   FileText,
 } from "lucide-react";
 import { cn, formatDate, todayStr } from "@/lib/utils";
-import { useAuthContext } from "@/contexts/auth-context";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { getStaffName } from "@/lib/seed-data";
+import { careToast } from "@/lib/toast";
 import { toast } from "sonner";
 import Link from "next/link";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
-// ── Inlined from (deleted) src/hooks/use-oversight-queues.ts ──────────────────
-
-interface Reg40Task extends Task {
-  care_event: {
-    id: string;
-    title: string;
-    category: string;
-    event_date: string;
-    status: string;
-    staff_id: string;
-    child_id: string | null;
-    content_excerpt: string;
-  } | null;
-}
+// ── Data ──────────────────────────────────────────────────────────────────────
 
 interface Reg40Meta {
   total: number;
   active: number;
   overdue: number;
-  care_events_pending_triage: number;
 }
 
-function useReg40Triage(params?: { status?: string; child_id?: string }) {
-  const searchParams = new URLSearchParams();
-  if (params?.status) searchParams.set("status", params.status);
-  if (params?.child_id) searchParams.set("child_id", params.child_id);
-  const qs = searchParams.toString();
-
+function useReg40Triage(status?: "active" | "completed") {
   return useQuery({
-    queryKey: ["reg40-triage", params],
+    queryKey: ["reg40-triage", { status }],
     queryFn: () =>
-      api.get<{ data: Reg40Task[]; meta: Reg40Meta }>(
-        `/reg40-triage${qs ? `?${qs}` : ""}`
-      ),
+      api.get<{ data: QueueTask[]; meta: Reg40Meta }>(`/reg40-triage${status ? `?status=${status}` : ""}`),
   });
 }
 
-function useTriageReg40Task() {
+function useDecideReg40() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: {
-      task_id: string;
-      action: "complete" | "notify_ofsted" | "no_notification_required";
-      completed_by: string;
-      evidence_note?: string;
-    }) => api.patch<{ data: Task }>("/reg40-triage", payload),
+    mutationFn: (payload: { task_id: string; action: Reg40Decision; evidence_note?: string }) =>
+      api.patch<{ data: CareEvent; not_updated: string[] }>("/reg40-triage", payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["reg40-triage"] });
-      queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      // a notify_ofsted triage queues a pending notifiable event
-      queryClient.invalidateQueries({ queryKey: ["notifiable-events"] });
-      queryClient.invalidateQueries({ queryKey: ["notifiable-events-intelligence"] });
+      // "Ofsted to be told" also queues a pending notifiable event.
+      for (const list of ["reg40-triage", "care-events", "care-event", "notifiable-events", "notifiable-events-intelligence"]) {
+        queryClient.invalidateQueries({ queryKey: [list] });
+      }
     },
   });
 }
@@ -114,20 +92,10 @@ const CATEGORY_CLR: Record<string, string> = {
 
 // ── Reg 40 task card ──────────────────────────────────────────────────────────
 
-function Reg40TaskCard({
-  task,
-  onTriage,
-}: {
-  task: Reg40Task;
-  onTriage: (task: Reg40Task) => void;
-}) {
+function Reg40TaskCard({ task, onTriage }: { task: QueueTask; onTriage: (task: QueueTask) => void }) {
   const [expanded, setExpanded] = useState(false);
-  const today = todayStr();
-  const isOverdue =
-    task.due_date &&
-    task.due_date < today &&
-    task.status !== "completed" &&
-    task.status !== "cancelled";
+  const canDecide = usePermissions().can(PERMISSIONS.MANAGE_INCIDENTS);
+  const isOverdue = task.status !== "completed" && !!task.due_date && task.due_date < todayStr();
 
   return (
     <Card
@@ -155,8 +123,15 @@ function Reg40TaskCard({
                   {task.care_event.category.replace(/_/g, " ")}
                 </Badge>
               )}
-              {task.status === "completed" && (
-                <Badge className="text-xs bg-emerald-100 text-emerald-800">TRIAGED</Badge>
+              {task.decision && (
+                <Badge
+                  className={cn(
+                    "text-xs",
+                    task.decision === "notify_ofsted" ? "bg-red-100 text-red-800" : "bg-emerald-100 text-emerald-800"
+                  )}
+                >
+                  {REG40_DECISION_LABELS[task.decision]}
+                </Badge>
               )}
               {isOverdue && <Badge className="text-xs bg-red-100 text-red-800">OVERDUE</Badge>}
             </div>
@@ -177,17 +152,23 @@ function Reg40TaskCard({
             )}
 
             <div className="flex flex-wrap gap-3 mt-2 text-xs text-slate-500">
-              {task.due_date && (
+              {task.status !== "completed" && task.due_date && (
                 <span className={cn("flex items-center gap-1", isOverdue && "text-red-600 font-medium")}>
                   <Calendar className="h-3 w-3" />
                   Due {formatDate(task.due_date)}
                 </span>
               )}
-              {task.created_at && (
+              {task.completed_by && (
                 <span className="flex items-center gap-1">
                   <Clock className="h-3 w-3" />
-                  Created {formatDate(task.created_at)}
+                  Decided by {getStaffName(task.completed_by)}
+                  {task.completed_at && ` on ${formatDate(task.completed_at)}`}
                 </span>
+              )}
+              {task.decision === "notify_ofsted" && (
+                <Link href="/notifiable-events" className="text-indigo-600 hover:underline">
+                  See the notification
+                </Link>
               )}
             </div>
           </div>
@@ -201,7 +182,7 @@ function Reg40TaskCard({
             >
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </Button>
-            {task.status !== "completed" && task.status !== "cancelled" && (
+            {canDecide && task.status !== "completed" && (
               <Button
                 size="sm"
                 className="h-7 text-xs bg-orange-600 hover:bg-orange-700"
@@ -225,7 +206,7 @@ function Reg40TaskCard({
             )}
             {task.evidence_note && (
               <div className="bg-emerald-50 rounded p-2">
-                <p className="text-xs font-medium text-emerald-700 mb-0.5">Triage decision</p>
+                <p className="text-xs font-medium text-emerald-700 mb-0.5">Reason for the decision</p>
                 <p className="text-xs text-slate-700">{task.evidence_note}</p>
               </div>
             )}
@@ -238,40 +219,33 @@ function Reg40TaskCard({
 
 // ── Triage dialog ─────────────────────────────────────────────────────────────
 
-type TriageAction = "notify_ofsted" | "no_notification_required";
-
-function TriageDialog({
-  task,
-  onClose,
-}: {
-  task: Reg40Task;
-  onClose: () => void;
-}) {
-  const { currentUser } = useAuthContext();
-  const triageMutation = useTriageReg40Task();
-  const [action, setAction] = useState<TriageAction | null>(null);
+function TriageDialog({ task, onClose }: { task: QueueTask; onClose: () => void }) {
+  const decide = useDecideReg40();
+  const [action, setAction] = useState<Reg40Decision | null>(null);
   const [note, setNote] = useState("");
+  // An inspector will ask why Ofsted was not told.
+  const reasonMissing = action === "no_notification_required" && !note.trim();
 
   const handleSubmit = () => {
     if (!action) return;
-    triageMutation.mutate(
+    if (reasonMissing) {
+      toast.error("Please say why Ofsted doesn't need to be told");
+      return;
+    }
+    decide.mutate(
+      { task_id: task.id, action, evidence_note: note || undefined },
       {
-        task_id: task.id,
-        action,
-        completed_by: currentUser?.id ?? "",
-        evidence_note: note || undefined,
-      },
-      {
-        onSuccess: () => {
-          toast.success(
-            action === "notify_ofsted"
-              ? "Regulation 40 notification recorded"
-              : "No notification required — record saved"
-          );
+        onSuccess: ({ not_updated }) => {
+          if (not_updated.length > 0) careToast.followUpIncomplete("Your decision", not_updated);
+          if (action === "notify_ofsted") {
+            toast.warning("Ofsted has NOT been told yet", {
+              description: "Cara has added a pending notification to the Notifiable Events page. Someone still has to send it to Ofsted.",
+              duration: 12_000,
+            });
+          } else if (not_updated.length === 0) {
+            toast.success("Decision recorded: Ofsted doesn't need to be told");
+          }
           onClose();
-        },
-        onError: () => {
-          toast.error("Failed to save triage decision");
         },
       }
     );
@@ -283,8 +257,8 @@ function TriageDialog({
         <DialogHeader>
           <DialogTitle>Regulation 40 Triage Decision</DialogTitle>
           <DialogDescription>
-            Review this event and determine whether a Regulation 40 notifiable event
-            notification must be made to Ofsted.
+            Decide whether Ofsted has to be told about this event. Your decision is recorded in your name.
+            Cara doesn&apos;t send anything to Ofsted.
           </DialogDescription>
         </DialogHeader>
 
@@ -320,9 +294,9 @@ function TriageDialog({
                 )}
               >
                 <Bell className={cn("h-5 w-5", action === "notify_ofsted" ? "text-red-600" : "text-slate-400")} />
-                <span className="font-medium">Notify Ofsted</span>
+                <span className="font-medium">Ofsted must be told</span>
                 <span className="text-xs text-center text-slate-500">
-                  This is a Reg 40 notifiable event
+                  Adds a pending notification for someone to send
                 </span>
               </button>
               <button
@@ -350,13 +324,14 @@ function TriageDialog({
 
           <div>
             <Label htmlFor="triage_note" className="text-sm">
-              Decision rationale <span className="text-slate-400">(recommended)</span>
+              Your reason{" "}
+              <span className="text-slate-400">{action === "no_notification_required" ? "*" : "(recommended)"}</span>
             </Label>
             <Textarea
               id="triage_note"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Record your reasoning for this triage decision..."
+              placeholder="Why Ofsted does, or doesn't, need to be told"
               rows={3}
               className="mt-1 text-sm"
             />
@@ -369,14 +344,14 @@ function TriageDialog({
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={!action || triageMutation.isPending}
+            disabled={!action || decide.isPending}
             className={cn(
               action === "notify_ofsted" && "bg-red-600 hover:bg-red-700",
               action === "no_notification_required" && "bg-emerald-600 hover:bg-emerald-700"
             )}
           >
-            {triageMutation.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-            Save Decision
+            {decide.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
+            {decide.isPending ? "Saving…" : "Save Decision"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -388,10 +363,9 @@ function TriageDialog({
 
 export default function Regulation40Page() {
   const [filter, setFilter] = useState<"active" | "all" | "completed">("active");
-  const [triagingTask, setTriagingTask] = useState<Reg40Task | null>(null);
+  const [triagingTask, setTriagingTask] = useState<QueueTask | null>(null);
 
-  const statusParam = filter === "active" ? "not_started" : filter === "completed" ? "completed" : undefined;
-  const { data, isLoading } = useReg40Triage({ status: statusParam });
+  const { data, isLoading, isError } = useReg40Triage(filter === "all" ? undefined : filter);
 
   const tasks = data?.data ?? [];
   const meta = data?.meta;
@@ -414,19 +388,19 @@ export default function Regulation40Page() {
         {[
           {
             label: "Awaiting Triage",
-            value: meta?.active ?? 0,
+            value: meta?.active ?? "–",
             icon: <Clock className="h-4 w-4 text-orange-600" />,
             colour: "bg-orange-50 border-orange-100",
           },
           {
             label: "Overdue",
-            value: meta?.overdue ?? 0,
+            value: meta?.overdue ?? "–",
             icon: <AlertTriangle className="h-4 w-4 text-red-600" />,
             colour: "bg-red-50 border-red-100",
           },
           {
-            label: "Unflagged events",
-            value: meta?.care_events_pending_triage ?? 0,
+            label: "Flagged for Reg 40",
+            value: meta?.total ?? "–",
             icon: <FileText className="h-4 w-4 text-slate-500" />,
             colour: "bg-slate-50 border-slate-100",
           },
@@ -473,15 +447,21 @@ export default function Regulation40Page() {
           <Loader2 className="h-6 w-6 animate-spin mr-2" />
           Loading triage queue...
         </div>
+      ) : isError ? (
+        <Card className="border-amber-200 bg-amber-50">
+          <CardContent className="p-6 text-sm text-amber-900">
+            The queue couldn&apos;t be loaded, so there may be events waiting that you can&apos;t see here. Refresh the page to try again.
+          </CardContent>
+        </Card>
       ) : tasks.length === 0 ? (
         <Card className="border-dashed">
           <CardContent className="p-8 text-center">
             <ShieldAlert className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-            <p className="font-medium text-slate-600">No events requiring triage</p>
+            <p className="font-medium text-slate-600">{filter === "active" ? "No events requiring triage" : "No items to show"}</p>
             <p className="text-sm text-slate-400 mt-1">
-              {filter === "active"
-                ? "No active Regulation 40 triage items — submit Care Events flagged for Reg 40 to populate this queue."
-                : "No items found for the selected filter."}
+              {filter === "completed"
+                ? "Events appear here once a manager has decided whether Ofsted has to be told."
+                : "Events appear here when staff record something Ofsted may have to be told about."}
             </p>
           </CardContent>
         </Card>

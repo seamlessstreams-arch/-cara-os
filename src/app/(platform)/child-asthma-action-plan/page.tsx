@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AsthmaPlan } from "@/types/extended";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ASTHMA_DIAGNOSIS_LABEL } from "@/types/extended";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { PageShell } from "@/components/layout/page-shell";
@@ -349,7 +350,7 @@ export default function ChildAsthmaActionPlanPage() {
                     </div>
 
                     <div className="text-xs text-muted-foreground border-t pt-2">
-                      Plan logged by {getStaffName("staff_darren")} · Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
+                      {!isLiveTenant() && `Plan logged by ${getStaffName("staff_darren")} · `}Reviewed with {getStaffName(r.key_worker)} · Next review: {r.review_date}
                     </div>
 
                     <SmartLinkPanel sourceType="asthma-plan" sourceId={r.id} childId={r.child_id} compact />

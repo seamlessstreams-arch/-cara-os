@@ -57,7 +57,6 @@ function RecordCard({ label, record, highlighted }: { label: string; record: any
       </div>
       <p className="text-xs font-medium text-[var(--cs-text-secondary)]">{record.event_type.replace(/_/g, " ")} · {when(record.occurred_at)}</p>
       <p className="text-xs text-[var(--cs-text-primary)] leading-relaxed">{record.summary}</p>
-      <p className="font-mono text-[10px] text-[var(--cs-text-muted)]">{record.event_id}</p>
     </div>
   );
 }
@@ -169,7 +168,7 @@ export default function ConflictDetectionPage() {
                       </p>
                       <p className="text-xs text-purple-900 leading-relaxed">
                         {c.cara_assessment.likely_accurate_event_id
-                          ? <>Likely more accurate: <span className="font-mono">{c.cara_assessment.likely_accurate_event_id}</span>. </>
+                          ? <>Likely more accurate: {c.cara_assessment.likely_accurate_event_id === c.event_a.event_id ? "Record A" : "Record B"}. </>
                           : <>No reliable signal as to which record is correct. </>}
                         {c.cara_assessment.reasoning}
                       </p>

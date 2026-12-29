@@ -1,127 +1,37 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // API: /api/cara/reports/[id]/actions
 //
-// GET   — Generate suggested follow-up actions for a report.
-// POST  — Accept or reject a suggested action by actionId.
+// GET   — The follow-up actions Cara suggests for a report, and what was decided.
+// POST  — Accept one, which makes a real task, or dismiss it (managers).
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { NextRequest, NextResponse } from "next/server";
-import { generateSuggestedActions } from "@/lib/cara/challenge/challenge-mode";
-import { createServerClient } from "@/lib/supabase/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { suggestedActions } from "@/lib/cara/challenge/challenge-mode";
+import { decideAction } from "@/lib/cara/reports/report-actions";
+import { reportActor } from "@/lib/cara/reports/report-actor";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { readChoice, requireText } from "@/lib/recording/read-input";
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id: reportId } = await params;
+type Params = { params: Promise<{ id: string }> };
 
-    const actions = await generateSuggestedActions(reportId);
+export const GET = loading("The suggested actions", async (req: NextRequest, { params }: Params) => {
+  const who = await reportActor(req, "read");
+  if (who instanceof NextResponse) return who;
+  return NextResponse.json({ ok: true, data: await suggestedActions((await params).id) });
+});
 
-    return NextResponse.json({ ok: true, data: actions });
-  } catch (err) {
-    console.error("[api/cara/reports/[id]/actions] GET error:", err);
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Internal server error",
-      },
-      { status: 500 },
-    );
-  }
-}
+export const POST = saving("This decision", async (req: NextRequest, { params }: Params) => {
+  const who = await reportActor(req, "decide");
+  if (who instanceof NextResponse) return who;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  try {
-    const { id: _reportId } = await params;
-
-    let body: Record<string, unknown>;
-    try {
-      const __parsed = await readJsonBody(req);
-      if (!__parsed.ok) return __parsed.response;
-      body = __parsed.data;
-    } catch {
-      return NextResponse.json(
-        { ok: false, error: "Invalid JSON body" },
-        { status: 400 },
-      );
-    }
-
-    const actionId = body.actionId as string | undefined;
-    const decision = body.decision as string | undefined;
-
-    if (!actionId) {
-      return NextResponse.json(
-        { ok: false, error: "actionId is required" },
-        { status: 400 },
-      );
-    }
-
-    if (decision !== "accept" && decision !== "reject") {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: `Invalid decision: "${decision}". Must be "accept" or "reject".`,
-        },
-        { status: 400 },
-      );
-    }
-
-    const newStatus = decision === "accept" ? "accepted" : "dismissed";
-    const now = new Date().toISOString();
-
-    const sb = createServerClient();
-
-    if (!sb) {
-      // Demo mode — return a synthetic updated action
-      return NextResponse.json({
-        ok: true,
-        data: {
-          id: actionId,
-          status: newStatus,
-          updated_at: now,
-        },
-      });
-    }
-
-
-    const updatePayload: Record<string, unknown> = {
-      status: newStatus,
-      updated_at: now,
-    };
-
-    if (decision === "reject" && body.rejectionReason) {
-      updatePayload.action_description =
-        `[Dismissed: ${body.rejectionReason}]`;
-    }
-
-    const { data, error } = await sb.from("child_report_actions")
-      // updatePayload's keys are built above from the action contract
-      .update(updatePayload as import("@/lib/supabase/types").Database["public"]["Tables"]["child_report_actions"]["Update"])
-      .eq("id", actionId)
-      .select("*")
-      .single();
-
-    if (error || !data) {
-      return NextResponse.json(
-        { ok: false, error: "Action not found or update failed" },
-        { status: 404 },
-      );
-    }
-
-    return NextResponse.json({ ok: true, data });
-  } catch (err) {
-    console.error("[api/cara/reports/[id]/actions] POST error:", err);
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Internal server error",
-      },
-      { status: 500 },
-    );
-  }
-}
+  const actionId = requireText(body.actionId, "The action");
+  const decision = readChoice(body.decision, ["accept", "reject"] as const, "decision");
+  const data = await decideAction((await params).id, actionId, decision, who);
+  return data
+    ? NextResponse.json({ ok: true, data })
+    : NextResponse.json({ ok: false, error: "That action isn't on this report." }, { status: 404 });
+});

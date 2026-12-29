@@ -105,7 +105,7 @@ export function HomeSafeguardingIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.safeguarding_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.safeguarding_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.safeguarding_score)}</span>
             )}
           </CardTitle>
         </div>

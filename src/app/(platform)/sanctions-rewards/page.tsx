@@ -21,7 +21,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { cn, formatDate, todayStr, londonDayDiff } from "@/lib/utils";
+import { cn, formatDate, londonTimeStr, todayStr, londonDayDiff } from "@/lib/utils";
 import { useAuthContext } from "@/contexts/auth-context";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
@@ -54,6 +54,9 @@ import type { SanctionRewardEntry, SRDirection, SRRewardType, SRSanctionType } f
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { WritingAssistantInline } from "@/components/writing-assistant/writing-assistant-inline";
+import { ChildSelect } from "@/components/young-people/child-select";
+import type { NewRecord } from "@/types/new-record";
+import { YesNoSelect } from "@/components/forms/questions";
 
 type ListResponse = { data: SanctionRewardEntry[]; meta: { total: number } };
 type SingleResponse = { data: SanctionRewardEntry };
@@ -74,7 +77,7 @@ function useSanctionRewards(params?: { childId?: string; direction?: string }) {
 function useCreateSanctionReward() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<SanctionRewardEntry>) =>
+    mutationFn: (data: NewRecord<SanctionRewardEntry>) =>
       api.post<SingleResponse>("/sanction-rewards", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sanction-rewards"] });
@@ -121,6 +124,7 @@ export default function SanctionsRewardsPage() {
   const [nContext, setNContext] = useState("");
   const [nChildResp, setNChildResp] = useState("");
   const [nOutcome, setNOutcome] = useState("");
+  const [nProportionate, setNProportionate] = useState<boolean | null>(null);
 
   const childIds = useMemo(() => [...new Set(entries.map(e => e.child_id))], [entries]);
 
@@ -191,36 +195,36 @@ export default function SanctionsRewardsPage() {
     { header: "Context", accessor: r => r.context },
     { header: "Child Response", accessor: r => r.child_response },
     { header: "Outcome", accessor: r => r.outcome },
-    { header: "Proportionate", accessor: r => r.proportionate ? "Yes" : "No" },
+    { header: "Proportionate", accessor: r => r.direction === "reward" ? "" : r.proportionate ? "Yes" : "No" },
     { header: "Recorded By", accessor: r => getStaffName(r.recorded_by) },
   ];
 
   /* ── create ─────────────────────────────────────────────────────────────── */
   const handleCreate = () => {
     if (!nChild || !nDir || !nTitle || !nDesc) return;
+    if (nDir === "sanction" && nProportionate === null) { toast.error("Please say whether the sanction was in proportion."); return; }
     createSR.mutate({
       child_id: nChild,
       date: todayStr(),
-      time: new Date().toTimeString().slice(0, 5),
-      direction: nDir as SRDirection,
-      reward_type: nDir === "reward" && nRewardType ? (nRewardType as SRRewardType) : null,
-      sanction_type: nDir === "sanction" && nSanctionType ? (nSanctionType as SRSanctionType) : null,
+      time: londonTimeStr(),
+      direction: nDir,
+      reward_type: nDir === "reward" && nRewardType ? nRewardType : null,
+      sanction_type: nDir === "sanction" && nSanctionType ? nSanctionType : null,
       title: nTitle,
       description: nDesc,
       context: nContext,
       child_response: nChildResp,
       outcome: nOutcome,
-      proportionate: true,
+      proportionate: nDir === "reward" || nProportionate === true,
       recorded_by: currentUser?.id || currentUserId(),
-      created_at: new Date().toISOString(),
-    } as Partial<SanctionRewardEntry>, {
+    }, {
       onSuccess: () => {
         toast.success("Entry saved");
         setShowNew(false);
         setNChild(""); setNDir(""); setNRewardType(""); setNSanctionType("");
         setNTitle(""); setNDesc(""); setNContext(""); setNChildResp(""); setNOutcome("");
+        setNProportionate(null);
       },
-      onError: () => toast.error("Failed to save entry"),
     });
   };
 
@@ -464,12 +468,7 @@ export default function SanctionsRewardsPage() {
           <div className="space-y-4 py-2">
             <div>
               <label htmlFor="sr-child" className="text-sm font-medium mb-1 block">Child *</label>
-              <Select value={nChild} onValueChange={setNChild}>
-                <SelectTrigger id="sr-child"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>
-                  {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ChildSelect id="sr-child" value={nChild} onChange={setNChild} />
             </div>
             <div>
               <label htmlFor="sr-direction" className="text-sm font-medium mb-1 block">Type *</label>
@@ -505,6 +504,8 @@ export default function SanctionsRewardsPage() {
                     ))}
                   </SelectContent>
                 </Select>
+                <label htmlFor="sr-proportionate" className="text-sm font-medium mt-4 mb-1 block">Was it in proportion to what happened? *</label>
+                <YesNoSelect id="sr-proportionate" value={nProportionate} onChange={setNProportionate} />
               </div>
             )}
             <div>

@@ -34,7 +34,7 @@ import {
 import { Loader2 } from "lucide-react";
 import { api } from "@/hooks/use-api";
 import { ilFetch } from "@/lib/intelligence/il-fetch";
-import { todayStr } from "@/lib/utils";
+import { toastSuccess } from "@/lib/toast";
 import { SUPERVISION_TYPES, SUPERVISION_TYPE_LABELS, type SupervisionType } from "@/lib/constants";
 
 export interface RosterStaff { id: string; full_name: string }
@@ -165,15 +165,13 @@ const COMMON_RESTRICTIONS = [
 ];
 
 export function RestrictDutyDialog({
-  open, onOpenChange, passportStaffId, staffLabel, existing, appliedBy, homeId = "oak-house",
+  open, onOpenChange, passportStaffId, staffLabel, existing,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   passportStaffId: string;
   staffLabel: string;
   existing: ExistingRestriction[];
-  appliedBy: string;
-  homeId?: string;
 }) {
   const uid = useId();
   const qc = useQueryClient();
@@ -184,27 +182,13 @@ export function RestrictDutyDialog({
     mutationFn: () =>
       ilFetch("/competence", {
         method: "POST",
-        body: JSON.stringify({
-          staffId: passportStaffId,
-          homeId,
-          // Existing restrictions are carried forward explicitly. The upsert
-          // writes the column it is given, so sending only the new one would
-          // delete every restriction already in force.
-          restrictions: [
-            ...existing,
-            {
-              id: `r_${existing.length + 1}_${todayStr()}`,
-              restriction: restriction.trim(),
-              reason: reason.trim(),
-              appliedDate: todayStr(),
-              appliedBy,
-            },
-          ],
-        }),
+        // The server adds this to the ones already in force, dated today and in the signed-in person's name.
+        body: JSON.stringify({ staffId: passportStaffId, restriction: { restriction, reason } }),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["il", "competence"] });
       setRestriction(""); setReason("");
+      toastSuccess("Restriction recorded", staffLabel);
       onOpenChange(false);
     },
   });

@@ -767,6 +767,7 @@ import type { EnergyRecordInput as EnergyRecordInput__washing_machine_dryer_main
 import type { ActivityEntryInput as ActivityEntryInput__wellbeing } from "@/lib/engines/home-wellbeing-intelligence-engine";
 import type { InductionInput as InductionInput__workforce_planning, VacancyInput as VacancyInput__workforce_planning } from "@/lib/engines/home-workforce-planning-intelligence-engine";
 import type { DailyLogEntryInput as DailyLogEntryInput__young_person_daily_wellbeing } from "@/lib/engines/home-young-person-daily-wellbeing-intelligence-engine";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 /** Read a collection the generator referenced but the store never declared.
  *  Returns [] when the property is absent — exactly the runtime behaviour these
@@ -3531,12 +3532,12 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
     const room_searches: RoomSearchInput[] = ((store.roomSearchRecords)).map((r) => ({
       id: r.id, child_id: r.child_id ?? "",
       date: (r.date ?? "").toString().slice(0, 10),
-      child_informed: !!(r.child_informed),
-      child_present: !!(r.child_present),
+      child_informed: r.child_informed ?? null,
+      child_present: r.child_present ?? null,
       items_found: !r.nothing_found && (r.items_found?.length ?? 0) > 0,
       follow_up_required: !!(r.follow_up_required),
       follow_up_completed: r.follow_up_actions?.every?.((a) => a.status === "completed") ?? false,
-      child_distress_level: r.child_distress_level ?? "none",
+      child_distress_level: r.child_distress_level ?? "",
     }));
   
     const fire_risk_items: FireRiskInput[] = ((store.fireRiskItems)).map((f) => ({
@@ -9500,7 +9501,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
       id: d.id ?? "",
       drill_type: d.drill_type ?? "fire_drill",
       result: d.result ?? "not_completed",
-      all_present: !!(d.all_present),
+      all_present: d.all_present ?? null,
       children_present_count: (d.children_present ?? []).length,
       staff_present_count: (d.staff_present ?? []).length,
       evacuation_time_seconds: d.evacuation_time_seconds ?? null,
@@ -9651,7 +9652,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
       evacuation_time_seconds:
         typeof d.evacuation_time_seconds === "number" ? d.evacuation_time_seconds : null,
       result: (d.result ?? "not_completed").toString(),
-      all_present: !!(d.all_present),
+      all_present: d.all_present ?? null,
       children_present: Array.isArray(d.children_present) ? d.children_present : [],
       staff_present: Array.isArray(d.staff_present) ? d.staff_present : [],
       issues: (d.issues ?? "").toString(),
@@ -12493,7 +12494,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
       id: t.id ?? "",
       staff_id: t.staff_id ?? "",
       training_type: t.competency_type ?? "general",
-      completed: t.status === "competent" || !!(t.practical_assessment && t.written_assessment),
+      completed: t.status === "competent",
       expiry_date: (t.expiry_date ?? "").toString().slice(0, 10),
     }));
   
@@ -13176,7 +13177,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
         id: s.id ?? "",
         child_id: s.child_id ?? "",
         session_date: (s.session_date ?? "").toString().slice(0, 10),
-        duration_minutes: typeof s.duration_minutes === "number" ? s.duration_minutes : 0,
+        duration_minutes: s.duration_minutes ?? null,
         child_chose_format: !!(s.child_chose_format),
         themes_count: Array.isArray(s.themes_covered) ? s.themes_covered.length : 0,
         // These are 1-5 ratings now. The old parseMood ran parseInt over what
@@ -14160,9 +14161,9 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
             ? "action_required"
             : (x.result ?? "pass")) as "pass" | "fail" | "action_required",
       discrepancy: typeof x.discrepancy === "number" ? x.discrepancy : 0,
-      storage_correct: !!(x.storage_correct),
-      temperature_ok: !!(x.temperature_ok),
-      labelling_correct: !!(x.labelling_correct),
+      storage_correct: x.storage_correct ?? null,
+      temperature_ok: x.temperature_ok ?? null,
+      labelling_correct: x.labelling_correct ?? null,
       follow_up_required: !!(x.follow_up_required),
     }));
   
@@ -14376,7 +14377,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
         discrepancies_found: a.discrepancy ? 1 : 0,
         discrepancies_resolved: 0, // resolution is not tracked on the audit row
         controlled_drugs_checked: a.audit_type === "controlled_drug_check",
-        mar_charts_correct: !!a.labelling_correct,
+        mar_charts_correct: a.labelling_correct ?? null,
         created_at: (a.created_at ?? today).toString(),
       }));
   
@@ -14847,7 +14848,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
           date_missing: dateMissing,
           date_returned: dateReturned,
           duration_hours: typeof r.duration_hours === "number" ? r.duration_hours : 0,
-          risk_level: r.risk_level || "medium",
+          risk_level: missingRiskForScoring(r.risk_level),
           reported_to_police: !!r.reported_to_police,
           reported_to_la: !!r.reported_to_la,
           return_interview_completed: !!r.return_interview_completed,
@@ -14884,7 +14885,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
         child_id: e.child_id ?? "",
         date_missing: (e.date_missing ?? today).toString().slice(0, 10),
         duration_hours: typeof e.duration_hours === "number" ? e.duration_hours : 0,
-        risk_level: e.risk_level ?? "low",
+        risk_level: missingRiskForScoring(e.risk_level),
         reported_to_police: !!e.reported_to_police,
         reported_to_la: !!e.reported_to_la,
         return_interview_completed: !!e.return_interview_completed,
@@ -15660,7 +15661,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
       sleep_status: x.sleep_status ?? "sleeping",
       check_type: x.check_type ?? "scheduled",
       concern_raised: !!(x.concern_raised),
-      room_temp_ok: !!(x.room_temp_ok),
+      room_temp_ok: x.room_temp_ok ?? null,
     }));
   
     // ── Night Staff Handovers ─────────────────────────────────────────
@@ -18228,7 +18229,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
       .map((ep) => ({
         child_id: ep.child_id ?? "",
         date: (ep.date_missing ?? "").toString().slice(0, 10),
-        risk_level: (ep.risk_level ?? "low").toString(),
+        risk_level: missingRiskForScoring(ep.risk_level),
         duration_hours: typeof ep.duration_hours === "number" ? ep.duration_hours : 0,
         return_interview_completed: !!(ep.return_interview_completed),
         contextual_safeguarding_risk: !!(ep.contextual_safeguarding_risk),
@@ -26746,7 +26747,7 @@ const HOME_HANDLERS: Record<string, HomeHandler> = {
         journey_purpose: l.purpose ?? "",
         start_mileage: l.mileage_start ?? 0,
         end_mileage: l.mileage_end ?? 0,
-        seatbelts_checked: !!l.vehicle_checked,
+        seatbelts_checked: (l.passengers ?? []).every((p) => p.seatbelt_worn),
         incidents_recorded: !!l.incident_during_journey,
         created_at: (l.date ?? today).toString(),
       }));

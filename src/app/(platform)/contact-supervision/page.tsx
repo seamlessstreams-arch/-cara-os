@@ -2,6 +2,8 @@
 
 import { api } from "@/hooks/use-api";
 import { ChildSelect, useChildren } from "@/components/young-people/child-select";
+import { StaffSelect } from "@/components/staff/staff-select";
+import type { NewRecord } from "@/types/new-record";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
 
@@ -53,7 +55,7 @@ import { PageShell } from "@/components/layout/page-shell";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
-import { cn }           from "@/lib/utils";
+import { cn, todayStr } from "@/lib/utils";
 import { getYPName, getStaffName } from "@/lib/seed-data";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -132,7 +134,7 @@ export default function ContactSupervisionPage() {
   const sessions = data?.data ?? [];
   const qc = useQueryClient();
   const createSession = useMutation({
-    mutationFn: (data: Partial<ContactSupervisionSession>) =>
+    mutationFn: (data: NewRecord<ContactSupervisionSession>) =>
       api.post("/api/v1/contact-supervision-sessions", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["contact-supervision-sessions"] }),
   });
@@ -145,20 +147,34 @@ export default function ContactSupervisionPage() {
 
   /* ── dialog form state ───────────────────────────────────────────── */
   const [formChildId, setFormChildId] = useState("");
+  const [formDate, setFormDate] = useState(todayStr());
+  const [formStart, setFormStart] = useState("");
+  const [formEnd, setFormEnd] = useState("");
+  const [formLevel, setFormLevel] = useState("");
+  const [formStaff, setFormStaff] = useState("");
   const [formContactType, setFormContactType] = useState("");
   const [formContactPersonName, setFormContactPersonName] = useState("");
   const [formContactPerson, setFormContactPerson] = useState("");
   const [formVenue, setFormVenue] = useState("");
   const [formOutcome, setFormOutcome] = useState("");
+  const [formConcern, setFormConcern] = useState(false);
+  const [formConcernDetails, setFormConcernDetails] = useState("");
   const [formNotes, setFormNotes] = useState("");
 
   const resetForm = () => {
     setFormChildId("");
+    setFormDate(todayStr());
+    setFormStart("");
+    setFormEnd("");
+    setFormLevel("");
+    setFormStaff("");
     setFormContactType("");
     setFormContactPersonName("");
     setFormContactPerson("");
     setFormVenue("");
     setFormOutcome("");
+    setFormConcern(false);
+    setFormConcernDetails("");
     setFormNotes("");
   };
 
@@ -199,13 +215,13 @@ export default function ContactSupervisionPage() {
   const exportData: FlatRow[] = sessions.map((s) => ({
     youngPerson: getYPName(s.child_id),
     date: s.date,
-    time: `${s.start_time}–${s.end_time}`,
+    time: [s.start_time, s.end_time].filter(Boolean).join("–"),
     contactType: CONTACT_SESSION_TYPE_LABEL[s.contact_type],
     supervisionLevel: SUPERVISION_LEVEL_LABEL[s.supervision_level],
     contactPerson: CONTACT_SESSION_PERSON_LABEL[s.contact_person],
     contactName: s.contact_person_name,
     venue: s.venue,
-    supervisedBy: getStaffName(s.supervising_staff),
+    supervisedBy: s.supervising_staff ? getStaffName(s.supervising_staff) : "",
     outcome: CONTACT_SESSION_OUTCOME_LABEL[s.outcome],
     concerns: (s.concerns ?? []).join("; "),
     positives: s.positives.join("; "),
@@ -215,21 +231,51 @@ export default function ContactSupervisionPage() {
 
   /* ── save handler ─────────────────────────────────────────────────── */
   const handleSave = () => {
+    if (!formChildId || !formContactType || !formContactPersonName.trim() || !formContactPerson || !formDate || !formLevel || !formOutcome) {
+      toast.error("Please fill in the young person, contact type, who the contact was with, the date, how it was supervised and the outcome.");
+      return;
+    }
+    if (formLevel !== "unsupervised" && !formStaff) {
+      toast.error("Please choose who supervised this contact.");
+      return;
+    }
+    if (formConcern && !formConcernDetails.trim()) {
+      toast.error("Please describe the safeguarding concern.");
+      return;
+    }
     createSession.mutate({
       child_id: formChildId,
+      date: formDate,
+      start_time: formStart,
+      end_time: formEnd,
       contact_type: formContactType as ContactSessionType,
-      contact_person_name: formContactPersonName,
+      supervision_level: formLevel as SupervisionLevel,
+      supervising_staff: formLevel === "unsupervised" ? "" : formStaff,
+      contact_person_name: formContactPersonName.trim(),
       contact_person: formContactPerson as ContactSessionPerson,
-      venue: formVenue,
+      venue: formVenue.trim(),
       outcome: formOutcome as ContactSessionOutcome,
-      notes: formNotes,
-    } as Partial<ContactSupervisionSession>, {
+      safeguarding_concerns: formConcern,
+      safeguarding_details: formConcern ? formConcernDetails.trim() : "",
+      notes: formNotes.trim(),
+      child_presentation_before: "",
+      child_presentation_during: "",
+      child_presentation_after: "",
+      interaction_quality: "",
+      concerns: [],
+      positives: [],
+      child_views: "",
+      gifts_brought: "",
+      agreement_breaches: [],
+      court_order_ref: "",
+      next_contact_date: "",
+      social_worker_notified: false,
+    }, {
       onSuccess: () => {
         toast.success("Contact session saved");
         setDialogOpen(false);
         resetForm();
       },
-      onError: () => toast.error("Failed to save session"),
     });
   };
 
@@ -331,7 +377,7 @@ export default function ContactSupervisionPage() {
                     <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium", OUTCOME_COLOURS[s.outcome])}>{CONTACT_SESSION_OUTCOME_LABEL[s.outcome]}</span>
                     <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium", LEVEL_COLOURS[s.supervision_level])}>{SUPERVISION_LEVEL_LABEL[s.supervision_level]}</span>
                   </div>
-                  <p className="text-xs text-gray-500 mt-1">{s.date} · {s.start_time}–{s.end_time} · {CONTACT_SESSION_TYPE_LABEL[s.contact_type]} · {s.venue}</p>
+                  <p className="text-xs text-gray-500 mt-1">{[s.date, [s.start_time, s.end_time].filter(Boolean).join("–"), CONTACT_SESSION_TYPE_LABEL[s.contact_type], s.venue].filter(Boolean).join(" · ")}</p>
                 </div>
                 {open ? <ChevronUp className="h-5 w-5 text-gray-400" /> : <ChevronDown className="h-5 w-5 text-gray-400" />}
               </button>
@@ -341,29 +387,31 @@ export default function ContactSupervisionPage() {
                   {/* key details */}
                   <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                     <div><span className="text-gray-500">Contact:</span> <span className="font-medium">{CONTACT_SESSION_PERSON_LABEL[s.contact_person]}</span></div>
-                    <div><span className="text-gray-500">Supervised by:</span> <span className="font-medium">{getStaffName(s.supervising_staff)}</span></div>
+                    {s.supervising_staff && <div><span className="text-gray-500">Supervised by:</span> <span className="font-medium">{getStaffName(s.supervising_staff)}</span></div>}
                     {s.court_order_ref && <div><span className="text-gray-500">Court Ref:</span> <span className="font-medium">{s.court_order_ref}</span></div>}
-                    <div><span className="text-gray-500">Next Contact:</span> <span className="font-medium">{s.next_contact_date}</span></div>
+                    {s.next_contact_date && <div><span className="text-gray-500">Next Contact:</span> <span className="font-medium">{s.next_contact_date}</span></div>}
                   </div>
 
                   {/* child presentation — before/during/after */}
-                  <div>
-                    <h4 className="text-xs font-semibold text-gray-500 mb-2">Child Presentation</h4>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      <div className="rounded-md bg-gray-50 p-3">
-                        <p className="text-xs font-medium text-gray-600 mb-1">Before</p>
-                        <p className="text-sm">{s.child_presentation_before}</p>
-                      </div>
-                      <div className="rounded-md bg-gray-50 p-3">
-                        <p className="text-xs font-medium text-gray-600 mb-1">During</p>
-                        <p className="text-sm">{s.child_presentation_during}</p>
-                      </div>
-                      <div className="rounded-md bg-gray-50 p-3">
-                        <p className="text-xs font-medium text-gray-600 mb-1">After</p>
-                        <p className="text-sm">{s.child_presentation_after}</p>
+                  {(s.child_presentation_before || s.child_presentation_during || s.child_presentation_after) && (
+                    <div>
+                      <h4 className="text-xs font-semibold text-gray-500 mb-2">Child Presentation</h4>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="rounded-md bg-gray-50 p-3">
+                          <p className="text-xs font-medium text-gray-600 mb-1">Before</p>
+                          <p className="text-sm">{s.child_presentation_before || "Not recorded"}</p>
+                        </div>
+                        <div className="rounded-md bg-gray-50 p-3">
+                          <p className="text-xs font-medium text-gray-600 mb-1">During</p>
+                          <p className="text-sm">{s.child_presentation_during || "Not recorded"}</p>
+                        </div>
+                        <div className="rounded-md bg-gray-50 p-3">
+                          <p className="text-xs font-medium text-gray-600 mb-1">After</p>
+                          <p className="text-sm">{s.child_presentation_after || "Not recorded"}</p>
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* interaction quality */}
                   {s.interaction_quality && (
@@ -448,16 +496,16 @@ export default function ContactSupervisionPage() {
 
       {/* ── dialog ─────────────────────────────────────────────────── */}
       <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) resetForm(); }}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Record Contact Session</DialogTitle></DialogHeader>
           <div className="space-y-3 py-2">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="bc07-young-person" className="text-sm font-medium">Young Person</label>
-                <ChildSelect value={formChildId} onChange={setFormChildId} />
+                <label htmlFor="bc07-young-person" className="text-sm font-medium">Young Person *</label>
+                <ChildSelect id="bc07-young-person" value={formChildId} onChange={setFormChildId} />
               </div>
               <div>
-                <label htmlFor="bc07-contact-type" className="text-sm font-medium">Contact Type</label>
+                <label htmlFor="bc07-contact-type" className="text-sm font-medium">Contact Type *</label>
                 <Select value={formContactType} onValueChange={setFormContactType}><SelectTrigger id="bc07-contact-type" className="mt-1"><SelectValue placeholder="Select" /></SelectTrigger>
                   <SelectContent>{Object.entries(CONTACT_SESSION_TYPE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
                 </Select>
@@ -465,25 +513,65 @@ export default function ContactSupervisionPage() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="bc07-contact-person-name" className="text-sm font-medium">Contact Person Name</label>
+                <label htmlFor="bc07-contact-person-name" className="text-sm font-medium">Contact Person Name *</label>
                 <input id="bc07-contact-person-name" value={formContactPersonName} onChange={(e) => setFormContactPersonName(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" placeholder="e.g. Michelle Thompson" />
               </div>
               <div>
-                <label htmlFor="bc07-relationship" className="text-sm font-medium">Relationship</label>
+                <label htmlFor="bc07-relationship" className="text-sm font-medium">Relationship *</label>
                 <Select value={formContactPerson} onValueChange={setFormContactPerson}><SelectTrigger id="bc07-relationship" className="mt-1"><SelectValue placeholder="Select" /></SelectTrigger>
                   <SelectContent>{Object.entries(CONTACT_SESSION_PERSON_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="bc07-date" className="text-sm font-medium">Date *</label>
+                <input id="bc07-date" type="date" max={todayStr()} value={formDate} onChange={(e) => setFormDate(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="bc07-start" className="text-sm font-medium">Started</label>
+                <input id="bc07-start" type="time" value={formStart} onChange={(e) => setFormStart(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="bc07-end" className="text-sm font-medium">Ended</label>
+                <input id="bc07-end" type="time" value={formEnd} onChange={(e) => setFormEnd(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="bc07-level" className="text-sm font-medium">How was it supervised? *</label>
+                <Select value={formLevel} onValueChange={setFormLevel}><SelectTrigger id="bc07-level" className="mt-1"><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{Object.entries(SUPERVISION_LEVEL_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              {formLevel !== "unsupervised" && (
+                <div>
+                  <label htmlFor="bc07-supervised-by" className="text-sm font-medium">Supervised by *</label>
+                  <StaffSelect id="bc07-supervised-by" value={formStaff} onChange={setFormStaff} />
+                </div>
+              )}
             </div>
             <div>
               <label htmlFor="bc07-venue" className="text-sm font-medium">Venue</label>
               <input id="bc07-venue" value={formVenue} onChange={(e) => setFormVenue(e.target.value)} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" placeholder={`e.g. Contact Centre, ${homeName}`} />
             </div>
             <div>
-              <label htmlFor="bc07-outcome" className="text-sm font-medium">Outcome</label>
+              <label htmlFor="bc07-outcome" className="text-sm font-medium">Outcome *</label>
               <Select value={formOutcome} onValueChange={setFormOutcome}><SelectTrigger id="bc07-outcome" className="mt-1"><SelectValue placeholder="Select" /></SelectTrigger>
                 <SelectContent>{Object.entries(CONTACT_SESSION_OUTCOME_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
               </Select>
+            </div>
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={formConcern} onChange={(e) => setFormConcern(e.target.checked)} className="rounded border" />
+                A safeguarding concern came up
+              </label>
+              {formConcern && (
+                <>
+                  <textarea aria-label="What was the concern?" rows={2} value={formConcernDetails} onChange={(e) => setFormConcernDetails(e.target.value)} className="w-full rounded-md border px-3 py-2 text-sm" placeholder="What was the concern?" />
+                  <p className="text-xs text-red-700">Saving this doesn&apos;t alert anyone. Log the concern on the Safeguarding page as well, so your manager is told.</p>
+                </>
+              )}
             </div>
             <div>
               <label htmlFor="bc07-notes" className="text-sm font-medium">Notes</label>

@@ -11,6 +11,8 @@
 import type { NextRequest } from "next/server";
 import { db } from "@/lib/db/store";
 import { writeAuditLog } from "@/lib/supabase/audit";
+import { logRecordingFailure } from "@/lib/supabase/recording";
+import { loadCurrentShifts } from "@/lib/attendance/clocking";
 import { isStaffOnShift } from "@/lib/attendance/sign-in-service";
 import type { CommsUser } from "./comms-access";
 
@@ -60,6 +62,9 @@ export async function resolveCommsUser(req: NextRequest): Promise<CommsUser> {
     userId = session.userId;
     role = session.role;
     home_id = session.homeId;
+    // On-shift channels follow the clock-ins. If they can't be read just now, go by
+    // the last ones that were, rather than closing every channel.
+    await loadCurrentShifts().catch((err) => logRecordingFailure("shifts for message channels not read", err));
   } else {
     // Demo mode: X-User-Id header → staff record.
     userId = req.headers.get("x-user-id") || DEFAULT_USER_ID;

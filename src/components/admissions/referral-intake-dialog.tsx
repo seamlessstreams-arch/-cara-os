@@ -25,6 +25,8 @@ import type { AdmissionReferral, AdmissionReferralSource, AdmissionGender } from
 import { Sparkles, Loader2, Info } from "lucide-react";
 import { toast } from "sonner";
 import { todayStr } from "@/lib/utils";
+import { computeAge } from "@/lib/engines/placement-stability-engine";
+import type { NewRecord } from "@/types/new-record";
 
 interface ReferralExtractionResponse {
   data: ReferralExtraction;
@@ -59,15 +61,15 @@ function splitLines(s: string): string[] {
     .filter(Boolean);
 }
 
+/** Shown only while it is open, so closing it is what clears it: what was typed
+ *  stays put until the referral has been saved. */
 export function ReferralIntakeDialog({
-  open,
-  onOpenChange,
+  onClose,
   onSubmit,
   isSubmitting,
 }: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-  onSubmit: (payload: Partial<AdmissionReferral>) => void;
+  onClose: () => void;
+  onSubmit: (payload: NewRecord<AdmissionReferral>) => void;
   isSubmitting: boolean;
 }) {
   const extract = useReferralExtraction();
@@ -81,17 +83,6 @@ export function ReferralIntakeDialog({
   const [needs, setNeeds] = useState("");
   const [risks, setRisks] = useState("");
   const [note, setNote] = useState<string | null>(null);
-
-  function reset() {
-    setPaste(""); setName(""); setDob(""); setGender(""); setReferredBy("");
-    setLa(""); setSource(""); setNeeds(""); setRisks(""); setNote(null);
-    extract.reset();
-  }
-
-  function handleOpenChange(v: boolean) {
-    if (!v) reset();
-    onOpenChange(v);
-  }
 
   function runExtract() {
     if (paste.trim().length < 20) {
@@ -124,23 +115,33 @@ export function ReferralIntakeDialog({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     onSubmit({
-      child_name: name.trim() || "New Referral",
-      date_of_birth: dob || undefined,
-      gender: (gender || undefined) as AdmissionGender | undefined,
-      referred_by: referredBy.trim() || undefined,
-      local_authority: la.trim() || undefined,
-      referral_source: (source || undefined) as AdmissionReferralSource | undefined,
+      child_name: name.trim(),
+      date_of_birth: dob,
+      age: dob ? computeAge(dob, todayStr()) : null,
+      gender,
+      ethnicity: "",
+      referred_by: referredBy.trim(),
+      local_authority: la.trim(),
+      referral_source: source,
       presenting_needs: splitLines(needs),
       risk_factors: splitLines(risks),
+      placement_history: "",
+      impact_assessment_complete: false,
+      impact_assessment_notes: "",
+      matching_considerations: "",
+      decision_date: "",
+      decision_by: "",
+      decision_reason: "",
+      estimated_placement_date: "",
+      notes: "",
       status: "new",
       referral_date: todayStr(),
       staff_id: currentUserId(),
     });
-    reset();
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>New Referral</DialogTitle></DialogHeader>
 
@@ -172,12 +173,12 @@ export function ReferralIntakeDialog({
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
             <label htmlFor="ref-name" className="text-sm font-medium">Child&apos;s Name / Reference</label>
-            <Input id="ref-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Child name or anonymised reference" />
+            <Input id="ref-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Child name or anonymised reference" />
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label htmlFor="ref-dob" className="text-sm font-medium">Date of Birth</label>
-              <Input id="ref-dob" type="date" value={dob} onChange={(e) => setDob(e.target.value)} />
+              <Input id="ref-dob" type="date" max={todayStr()} value={dob} onChange={(e) => setDob(e.target.value)} />
             </div>
             <div>
               <label htmlFor="ref-gender" className="text-sm font-medium">Gender</label>
@@ -220,7 +221,7 @@ export function ReferralIntakeDialog({
             <Textarea id="ref-risks" value={risks} onChange={(e) => setRisks(e.target.value)} placeholder="Known risk factors (one per line)" rows={2} />
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={isSubmitting}>
               {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Saving…</> : "Log Referral"}
             </Button>

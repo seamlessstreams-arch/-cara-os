@@ -11,6 +11,8 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { createServerClient } from "@/lib/supabase/server";
+import { knowPeople } from "@/lib/people/know-people";
+import { staffNameOrText } from "@/lib/seed-data";
 import type { NormalisedEvidence } from "@/types/cara-reports";
 
 import { seedDay } from "@/lib/seed-date";
@@ -35,7 +37,13 @@ interface ChildProfile {
   keyWorker: string | null;
 }
 
-// ── Evidence type → table mapping ──────────────────────────────────────────
+/** What a query found. A refused read is an error: a report written without some of
+ *  the records would say there is no evidence when nobody could look. */
+async function rows<T>(query: PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data ?? [];
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // MAIN RETRIEVAL
@@ -49,6 +57,11 @@ export async function retrieveEvidence(
   const sb = createServerClient();
   if (!sb) return getDemoEvidence(childId, dateRangeStart, dateRangeEnd);
 
+  // Everything here is about this child and nobody else. The report may go to their
+  // family, their social worker or the child, so the home's other incidents, tasks
+  // and documents, and what staff said in supervision, stay out of it.
+  const throughEndOf = `${dateRangeEnd}T23:59:59.999Z`;
+
   // Determine which fetchers to run — if types filter is provided, only run those
   const fetchers: Array<() => Promise<NormalisedEvidence[]>> = [];
 
@@ -57,15 +70,15 @@ export async function retrieveEvidence(
   // ── Daily logs ───────────────────────────────────────────────────────────
   if (shouldFetch("daily_log")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("daily_log_entries")
+      const data = await rows(sb.from("daily_log_entries")
         .select("id, child_id, date, time, entry_type, content, mood_score, staff_id, is_significant")
         .eq("child_id", childId)
         .gte("date", dateRangeStart)
         .lte("date", dateRangeEnd)
         .order("date", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
+      return data.map((r) => ({
         id: `daily_log_entries::${r.id}`,
         sourceTable: "daily_log_entries",
         sourceRecordId: r.id as string,
@@ -88,15 +101,15 @@ export async function retrieveEvidence(
   // ── Incidents ────────────────────────────────────────────────────────────
   if (shouldFetch("incident")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("incidents")
+      const data = await rows(sb.from("incidents")
         .select("id, home_id, child_id, reference, type, severity, date, description, immediate_action, status")
-        .or(`child_id.eq.${childId},home_id.eq.${homeId}`)
+        .eq("child_id", childId)
         .gte("date", dateRangeStart)
         .lte("date", dateRangeEnd)
         .order("date", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
+      return data.map((r) => ({
         id: `incidents::${r.id}`,
         sourceTable: "incidents",
         sourceRecordId: r.id as string,
@@ -115,15 +128,15 @@ export async function retrieveEvidence(
   // ── Missing episodes ─────────────────────────────────────────────────────
   if (shouldFetch("missing_episode")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("missing_episodes")
+      const data = await rows(sb.from("missing_episodes")
         .select("id, child_id, reference, date_missing, date_returned, duration_hours, risk_level, location_last_seen, status, return_interview_completed")
         .eq("child_id", childId)
         .gte("date_missing", dateRangeStart)
         .lte("date_missing", dateRangeEnd)
         .order("date_missing", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
+      return data.map((r) => ({
         id: `missing_episodes::${r.id}`,
         sourceTable: "missing_episodes",
         sourceRecordId: r.id as string,
@@ -145,15 +158,15 @@ export async function retrieveEvidence(
   // ── Generic records ──────────────────────────────────────────────────────
   if (shouldFetch("generic_record")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("generic_records")
+      const data = await rows(sb.from("generic_records")
         .select("id, home_id, record_type, data, child_id, staff_id, created_at")
         .eq("child_id", childId)
         .gte("created_at", dateRangeStart)
-        .lte("created_at", dateRangeEnd)
+        .lte("created_at", throughEndOf)
         .order("created_at", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => {
+      return data.map((r) => {
         const parsed = (r.data ?? {}) as Record<string, unknown>;
         return {
           id: `generic_records::${r.id}`,
@@ -172,45 +185,50 @@ export async function retrieveEvidence(
     });
   }
 
-  // ── Handovers ────────────────────────────────────────────────────────────
+  // ── Handovers: only what was handed over about this child ─────────────────
   if (shouldFetch("handover")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("handovers")
-        .select("id, home_id, shift_date, shift_from, shift_to, general_notes, flags, created_at")
+      const data = await rows(sb.from("handovers")
+        .select("id, shift_date, shift_from, shift_to, child_updates")
         .eq("home_id", homeId)
         .gte("shift_date", dateRangeStart)
         .lte("shift_date", dateRangeEnd)
         .order("shift_date", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
-        id: `handovers::${r.id}`,
-        sourceTable: "handovers",
-        sourceRecordId: r.id as string,
-        title: `Handover — ${r.shift_from} to ${r.shift_to}`,
-        date: r.shift_date as string,
-        type: "handover",
-        summary: truncate(r.general_notes as string, 300),
-        childId: null,
-        staffId: null,
-        riskLevel: null,
-        tags: [...((r.flags as string[]) ?? [])],
-      }));
+      return data.flatMap((r) => {
+        const about = (Array.isArray(r.child_updates) ? r.child_updates : [])
+          .map((u) => (u ?? {}) as Record<string, unknown>).find((u) => u.child_id === childId);
+        if (!about) return [];
+        return [{
+          id: `handovers::${r.id}`,
+          sourceTable: "handovers",
+          sourceRecordId: r.id as string,
+          title: `Handover — ${r.shift_from} to ${r.shift_to}`,
+          date: r.shift_date as string,
+          type: "handover",
+          summary: truncate(typeof about.key_notes === "string" ? about.key_notes : "", 300),
+          childId,
+          staffId: null,
+          riskLevel: null,
+          tags: [],
+        }];
+      });
     });
   }
 
   // ── Tasks ────────────────────────────────────────────────────────────────
   if (shouldFetch("task")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("tasks")
+      const data = await rows(sb.from("tasks")
         .select("id, home_id, title, description, category, priority, status, assigned_to, due_date, linked_child_id, created_at")
-        .or(`linked_child_id.eq.${childId},home_id.eq.${homeId}`)
+        .eq("linked_child_id", childId)
         .gte("created_at", dateRangeStart)
-        .lte("created_at", dateRangeEnd)
+        .lte("created_at", throughEndOf)
         .order("created_at", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
+      return data.map((r) => ({
         id: `tasks::${r.id}`,
         sourceTable: "tasks",
         sourceRecordId: r.id as string,
@@ -229,15 +247,15 @@ export async function retrieveEvidence(
   // ── Care forms ───────────────────────────────────────────────────────────
   if (shouldFetch("care_form")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("care_forms")
+      const data = await rows(sb.from("care_forms")
         .select("id, home_id, title, form_type, status, description, linked_child_id, submitted_at, created_at")
         .eq("linked_child_id", childId)
         .gte("created_at", dateRangeStart)
-        .lte("created_at", dateRangeEnd)
+        .lte("created_at", throughEndOf)
         .order("created_at", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
+      return data.map((r) => ({
         id: `care_forms::${r.id}`,
         sourceTable: "care_forms",
         sourceRecordId: r.id as string,
@@ -256,15 +274,15 @@ export async function retrieveEvidence(
   // ── Chronology entries ───────────────────────────────────────────────────
   if (shouldFetch("chronology")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("chronology_entries")
+      const data = await rows(sb.from("chronology_entries")
         .select("id, child_id, date, category, title, description, significance, recorded_by")
         .eq("child_id", childId)
         .gte("date", dateRangeStart)
         .lte("date", dateRangeEnd)
         .order("date", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
+      return data.map((r) => ({
         id: `chronology_entries::${r.id}`,
         sourceTable: "chronology_entries",
         sourceRecordId: r.id as string,
@@ -283,21 +301,21 @@ export async function retrieveEvidence(
   // ── Medications ──────────────────────────────────────────────────────────
   if (shouldFetch("medication")) {
     fetchers.push(async () => {
-      const { data: meds } = await sb.from("medications")
+      const meds = await rows(sb.from("medications")
         .select("id, child_id, name, type, dosage, frequency, start_date, end_date, is_active, special_instructions")
         .eq("child_id", childId)
         .eq("is_active", true)
-        .limit(limit);
+        .limit(limit));
 
-      const { data: admins } = await sb.from("medication_administrations")
+      const admins = await rows(sb.from("medication_administrations")
         .select("id, child_id, medication_id, scheduled_time, actual_time, status, administered_by, dose_given, notes")
         .eq("child_id", childId)
         .gte("scheduled_time", dateRangeStart)
-        .lte("scheduled_time", dateRangeEnd)
+        .lte("scheduled_time", throughEndOf)
         .order("scheduled_time", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      const medItems = (meds ?? []).map((r) => ({
+      const medItems = meds.map((r) => ({
         id: `medications::${r.id}`,
         sourceTable: "medications",
         sourceRecordId: r.id as string,
@@ -311,7 +329,7 @@ export async function retrieveEvidence(
         tags: [r.type as string, r.is_active ? "active" : "discontinued"].filter(Boolean),
       }));
 
-      const adminItems = (admins ?? []).map((r) => ({
+      const adminItems = admins.map((r) => ({
         id: `medication_administrations::${r.id}`,
         sourceTable: "medication_administrations",
         sourceRecordId: r.id as string,
@@ -329,45 +347,18 @@ export async function retrieveEvidence(
     });
   }
 
-  // ── Supervisions ─────────────────────────────────────────────────────────
-  if (shouldFetch("supervision")) {
-    fetchers.push(async () => {
-      const { data } = await sb.from("supervisions")
-        .select("id, home_id, staff_id, supervisor_id, type, scheduled_date, actual_date, status, discussion_points")
-        .eq("home_id", homeId)
-        .gte("scheduled_date", dateRangeStart)
-        .lte("scheduled_date", dateRangeEnd)
-        .order("scheduled_date", { ascending: false })
-        .limit(limit);
-
-      return (data ?? []).map((r) => ({
-        id: `supervisions::${r.id}`,
-        sourceTable: "supervisions",
-        sourceRecordId: r.id as string,
-        title: `Supervision — ${r.type}`,
-        date: (r.actual_date ?? r.scheduled_date) as string,
-        type: "supervision",
-        summary: truncate(r.discussion_points as string, 300),
-        childId: null,
-        staffId: r.staff_id as string | null,
-        riskLevel: null,
-        tags: [r.type as string, r.status as string].filter(Boolean),
-      }));
-    });
-  }
-
   // ── Documents ────────────────────────────────────────────────────────────
   if (shouldFetch("document")) {
     fetchers.push(async () => {
-      const { data } = await sb.from("documents")
+      const data = await rows(sb.from("documents")
         .select("id, home_id, title, category, description, file_name, linked_child_id, linked_staff_id, tags, created_at")
-        .eq("home_id", homeId)
+        .eq("linked_child_id", childId)
         .gte("created_at", dateRangeStart)
-        .lte("created_at", dateRangeEnd)
+        .lte("created_at", throughEndOf)
         .order("created_at", { ascending: false })
-        .limit(limit);
+        .limit(limit));
 
-      return (data ?? []).map((r) => ({
+      return data.map((r) => ({
         id: `documents::${r.id}`,
         sourceTable: "documents",
         sourceRecordId: r.id as string,
@@ -385,10 +376,7 @@ export async function retrieveEvidence(
 
   // ── Execute all fetchers in parallel ─────────────────────────────────────
 
-  const results = await Promise.all(fetchers.map((fn) => fn().catch((err) => {
-    console.error("[cara-evidence] Fetcher failed:", err);
-    return [] as NormalisedEvidence[];
-  })));
+  const results = await Promise.all(fetchers.map((fn) => fn()));
 
   const all = results.flat();
 
@@ -423,9 +411,11 @@ export async function retrieveChildProfile(
     .select("id, first_name, last_name, date_of_birth, status, placement_start, key_worker_id")
     .eq("id", childId)
     .eq("home_id", homeId)
-    .single();
+    .maybeSingle();
 
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
+  await knowPeople();
 
   return {
     id: data.id,
@@ -434,7 +424,7 @@ export async function retrieveChildProfile(
     dateOfBirth: data.date_of_birth ?? null,
     status: data.status,
     placementStart: data.placement_start ?? null,
-    keyWorker: data.key_worker_id ?? null,
+    keyWorker: staffNameOrText(data.key_worker_id ?? "") || null,
   };
 }
 

@@ -220,7 +220,8 @@ function NewActivityDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onSave: (data: Partial<Activity>) => void;
+  /** `done` clears and closes the form: call it once the activity is saved. */
+  onSave: (data: Partial<Activity>, done: () => void) => void;
 }) {
   const [form, setForm] = useState({
     // Was "yp_alex", a seeded child. The picker below is the answer; a
@@ -240,16 +241,17 @@ function NewActivityDialog({
   });
 
   const handleSave = () => {
-    if (!form.title.trim() || !form.description.trim()) return;
+    if (!form.child_id || !form.title.trim() || !form.description.trim()) return;
     onSave({
       ...form,
       yp_feedback: form.yp_feedback || null,
       outcome_notes: form.outcome_notes || null,
       photos_taken: false,
       linked_outcome_domain: null,
+    }, () => {
+      onClose();
+      setForm((p) => ({ ...p, title: "", description: "", location: "", yp_feedback: "", outcome_notes: "" }));
     });
-    onClose();
-    setForm((p) => ({ ...p, title: "", description: "", location: "", yp_feedback: "", outcome_notes: "" }));
   };
 
   return (
@@ -264,7 +266,7 @@ function NewActivityDialog({
         <div className="space-y-3 text-sm">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="4350-young-person" className="text-xs text-slate-500 font-medium mb-1 block">Young person</label>
+              <label htmlFor="4350-young-person" className="text-xs text-slate-500 font-medium mb-1 block">Young person <span className="text-red-500">*</span></label>
               <ChildSelect id="4350-young-person" value={form.child_id} onChange={(v) => setForm((p) => ({ ...p, child_id: v }))} />
             </div>
             <div>
@@ -341,7 +343,7 @@ function NewActivityDialog({
         </div>
         <DialogFooter className="gap-2">
           <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" onClick={handleSave} disabled={!form.title.trim() || !form.description.trim()} className="bg-violet-600 hover:bg-violet-700 text-white">
+          <Button size="sm" onClick={handleSave} disabled={!form.child_id || !form.title.trim() || !form.description.trim()} className="bg-violet-600 hover:bg-violet-700 text-white">
             Log Activity
           </Button>
         </DialogFooter>
@@ -428,11 +430,11 @@ export default function ActivitiesPage() {
     return list;
   }, [activities, childFilter, categoryFilter, search, sortBy]);
 
-  const handleAddActivity = (data: Partial<Activity>) => {
+  const handleAddActivity = (data: Partial<Activity>, done: () => void) => {
     createActivity.mutate(data, {
       onSuccess: () => {
         toast.success("Activity recorded");
-        setShowNew(false);
+        done();
       },
     });
   };

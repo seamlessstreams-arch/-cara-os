@@ -15,10 +15,10 @@
 
 export const dynamic = "force-dynamic";
 
-import { persistRestorativeConversation, persistPostIncidentReflection } from "@/lib/supabase/incident-persist";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { dal } from "@/lib/db";
-import { generateId } from "@/lib/utils";
+import { generateId, todayStr } from "@/lib/utils";
 import { invokeAiGateway } from "@/lib/cara/ai-gateway";
 import {
   RESTORATIVE_QUESTIONS, RESTORATIVE_READINESS_CHECKS, RESTORATIVE_DISCLAIMER,
@@ -28,7 +28,9 @@ import {
   POST_INCIDENT_AI_SYSTEM_PROMPT,
   type RestorativeConversationRecord, type PostIncidentReflectionRecord,
 } from "@/lib/cara-incident/post-incident-engine";
-import { findSession, addTimelineEntry, currentUserId, logIncidentAudit, childName } from "@/lib/cara-incident/incident-service";
+import { changeSession, findSession, logIncidentAudit, peopleNames } from "@/lib/cara-incident/incident-service";
+import { saving } from "@/lib/http/storage-error";
+import { logRecordingFailure, recordingFailureReason } from "@/lib/supabase/recording";
 import { readJsonBody } from "@/lib/http/read-json";
 
 async function recordsFor(sessionId: string) {
@@ -44,8 +46,7 @@ async function recordsFor(sessionId: string) {
 
 export async function GET(_req: Request, ctx: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = await ctx.params;
-  const session = findSession(sessionId);
-  if (!session) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
+  if (!(await findSession(sessionId))) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
   return NextResponse.json({
     data: {
       ...(await recordsFor(sessionId)),
@@ -72,15 +73,18 @@ async function aiSummaryFor(kind: string, factualSummary: string): Promise<strin
   return result.llmUsed && result.output?.trim() ? result.output.trim() : null;
 }
 
-export async function POST(req: Request, ctx: { params: Promise<{ sessionId: string }> }) {
+export const POST = saving("This record", async (req: NextRequest, ctx: { params: Promise<{ sessionId: string }> }) => {
   const { sessionId } = await ctx.params;
-  const session = findSession(sessionId);
-  if (!session) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
+  const found = await findSession(sessionId);
+  if (!found) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
+  const { session } = found;
 
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = (__parsed.data);
-  const user_id = currentUserId(req);
+  const user_id = auth.userId;
   const now = new Date().toISOString();
   const kind = String(body.kind ?? "");
   const s = (v: unknown) => String(v ?? "").trim();
@@ -93,7 +97,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
       child_id: session.child_id,
       incident_session_id: session.id,
       completed_by_user_id: user_id,
-      conversation_date: now.slice(0, 10),
+      conversation_date: todayStr(),
       child_ready_to_engage: ready,
       child_voice: s(body.child_voice),
       what_happened: s(body.what_happened),
@@ -111,21 +115,22 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
       return NextResponse.json({ ok: false, error: "Record what happened or the child's voice — or mark the child as not ready yet." }, { status: 400 });
     }
     rec.manager_review_required = restorativeManagerReview(rec);
-    const factual = buildRestorativeSummary(rec, childName(session.child_id));
+    const factual = buildRestorativeSummary(rec, (await peopleNames()).child(session.child_id));
     rec.ai_summary = await aiSummaryFor("restorative conversation", factual);
 
     await dal.caraRestorativeConversations.create(rec);
-    void persistRestorativeConversation(rec as unknown as Record<string, unknown>);
-    addTimelineEntry({
-      session,
-      entry_type: "restorative_action",
-      raw_text: ready
+    // The conversation itself is stored. If the timeline can't be updated, say so.
+    const not_updated: string[] = [];
+    try {
+      await changeSession(sessionId, user_id, (_session, note) => note("restorative_action", ready
         ? "Restorative conversation completed — see restorative record for this incident."
-        : "Restorative conversation offered; the child was not ready. Decision respected — staff will revisit.",
-      user_id,
-    });
-    logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id: session.child_id, source_id: session.id, note: `restorative=${rec.id}`, approval_status: rec.manager_review_required ? "pending_manager_review" : "recorded" });
-    return NextResponse.json({ ok: true, data: rec }, { status: 201 });
+        : "Restorative conversation offered; the child was not ready. Decision respected — staff will revisit."));
+    } catch (err) {
+      logRecordingFailure(`timeline note for restorative conversation ${rec.id}`, err);
+      not_updated.push(`A note on the incident's timeline: ${recordingFailureReason(err)}`);
+    }
+    await logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id: session.child_id, source_id: session.id, note: `restorative=${rec.id}`, approval_status: rec.manager_review_required ? "pending_manager_review" : "recorded" });
+    return NextResponse.json({ ok: true, data: rec, not_updated }, { status: 201 });
   }
 
   if (kind === "reflection") {
@@ -158,10 +163,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
     rec.ai_reflective_summary = await aiSummaryFor("post-incident reflection", buildReflectionSummary(rec));
 
     await dal.caraPostIncidentReflections.create(rec);
-    void persistPostIncidentReflection(rec as unknown as Record<string, unknown>);
-    logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id: session.child_id, source_id: session.id, note: `reflection=${rec.id}`, approval_status: rec.manager_review_required ? "pending_manager_review" : "recorded" });
+    await logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id: session.child_id, source_id: session.id, note: `reflection=${rec.id}`, approval_status: rec.manager_review_required ? "pending_manager_review" : "recorded" });
     return NextResponse.json({ ok: true, data: rec }, { status: 201 });
   }
 
   return NextResponse.json({ ok: false, error: "Unknown kind." }, { status: 400 });
-}
+});

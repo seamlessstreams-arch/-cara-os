@@ -21,7 +21,7 @@ import {
   ChevronDown, ChevronUp, AlertTriangle,
   CheckCircle2, Clock, Eye, Loader2,
 } from "lucide-react";
-import { cn, todayStr }                          from "@/lib/utils";
+import { cn, londonTimeStr, todayStr }           from "@/lib/utils";
 import { getStaffName, getYPName }     from "@/lib/seed-data";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { FlatList, FlatListRow, FlatListRowDetail, type RowSeverity } from "@/components/ui/list-row";
@@ -35,6 +35,10 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { YesNoSelect, yesNo } from "@/components/forms/questions";
+import { StaffSelect } from "@/components/staff/staff-select";
 function useRoomSearchRecords(childId?: string) {
   return useQuery<RoomSearchRecord[]>({
     queryKey: ["room-search-records", childId],
@@ -52,15 +56,7 @@ function useRoomSearchRecords(childId?: string) {
 function useCreateRoomSearchRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Partial<RoomSearchRecord>) => {
-      const res = await fetch("/api/v1/room-search-records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create room search record");
-      return res.json();
-    },
+    mutationFn: (data: NewRecord<RoomSearchRecord>) => api.post("/room-search-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["room-search-records"] }),
   });
 }
@@ -107,6 +103,23 @@ const AREA_OPTIONS = [
   "Bookshelf", "Window sill", "Behind furniture", "Mattress", "Bags",
 ];
 
+const blankSearch = () => ({
+  child_id: "",
+  search_type: "routine" as RoomSearchType,
+  date: todayStr(),
+  time: londonTimeStr(),
+  reason: "",
+  areas: [] as string[],
+  witnessed_by: "",
+  child_present: null as boolean | null,
+  child_informed: null as boolean | null,
+  found: null as boolean | null,
+  items: "",
+  distress: "" as RoomSearchDistressLevel | "",
+  child_response: "",
+  notes: "",
+});
+
 /* ── page ────────────────────────────────────────────────────────────── */
 
 export default function RoomSearchesPage() {
@@ -119,17 +132,47 @@ export default function RoomSearchesPage() {
   const [showDialog, setShowDialog] = useState(false);
 
   const createSearch = useCreateRoomSearchRecord();
-  const [rsForm, setRsForm] = useState({ child_id: "", search_type: "routine" as RoomSearchType, date: todayStr(), time: new Date().toTimeString().slice(0, 5), reason: "", areas: [] as string[], child_response: "", notes: "" });
+  const [rsForm, setRsForm] = useState(blankSearch);
   const setRS = (k: string, v: unknown) => setRsForm((p) => ({ ...p, [k]: v }));
 
-  const handleSaveSearch = async (e: React.FormEvent) => {
+  const handleSaveSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    const items = rsForm.items.split("\n").map((line) => line.trim()).filter(Boolean);
     if (!rsForm.child_id) { toast.error("Please select a young person."); return; }
     if (!rsForm.reason.trim()) { toast.error("Reason for search is required."); return; }
-    await createSearch.mutateAsync({ child_id: rsForm.child_id, date: rsForm.date, time: rsForm.time, search_type: rsForm.search_type, reason: rsForm.reason.trim(), conducted_by: currentUserId(), witnessed_by: "", child_present: true, child_informed: true, areas_searched: rsForm.areas, items_found: [], nothing_found: true, child_response: rsForm.child_response.trim(), child_distress_level: "none", follow_up_required: false, follow_up_actions: [], social_worker_notified: false, parent_notified: false, manager_approval: "", notes: rsForm.notes.trim(), status: "completed", linked_incident: null });
-    toast.success("Room search recorded.");
-    setRsForm({ child_id: "", search_type: "routine", date: todayStr(), time: new Date().toTimeString().slice(0, 5), reason: "", areas: [], child_response: "", notes: "" });
-    setShowDialog(false);
+    if (rsForm.found === null) { toast.error("Please say whether anything was found."); return; }
+    if (rsForm.found && items.length === 0) { toast.error("Please write what was found."); return; }
+    createSearch.mutate({
+      child_id: rsForm.child_id,
+      date: rsForm.date,
+      time: rsForm.time,
+      search_type: rsForm.search_type,
+      reason: rsForm.reason.trim(),
+      conducted_by: currentUserId(),
+      witnessed_by: rsForm.witnessed_by,
+      child_present: rsForm.child_present,
+      child_informed: rsForm.child_informed,
+      areas_searched: rsForm.areas,
+      items_found: rsForm.found ? items.map((item) => ({ item, description: "", action_taken: "", retained: null, photo_taken: null })) : [],
+      nothing_found: !rsForm.found,
+      child_response: rsForm.child_response.trim(),
+      child_distress_level: rsForm.distress,
+      notes: rsForm.notes.trim(),
+      status: "completed",
+      // This form doesn't ask about these.
+      follow_up_required: false,
+      follow_up_actions: [],
+      social_worker_notified: false,
+      parent_notified: false,
+      manager_approval: "",
+      linked_incident: null,
+    }, {
+      onSuccess: () => {
+        toast.success("Room search recorded.");
+        setRsForm(blankSearch());
+        setShowDialog(false);
+      },
+    });
   };
 
   const stats = useMemo(() => {
@@ -207,10 +250,10 @@ export default function RoomSearchesPage() {
     { header: "Search Type",       accessor: (r) => ROOM_SEARCH_TYPE_LABEL[r.search_type] },
     { header: "Reason",            accessor: (r) => r.reason },
     { header: "Conducted By",      accessor: (r) => getStaffName(r.conducted_by) },
-    { header: "Witnessed By",      accessor: (r) => getStaffName(r.witnessed_by) },
-    { header: "Child Present",     accessor: (r) => r.child_present ? "Yes" : "No" },
+    { header: "Witnessed By",      accessor: (r) => r.witnessed_by ? getStaffName(r.witnessed_by) : "" },
+    { header: "Child Present",     accessor: (r) => yesNo(r.child_present) },
     { header: "Items Found",       accessor: (r) => r.nothing_found ? "None" : r.items_found.map((i) => i.item).join("; ") },
-    { header: "Distress Level",    accessor: (r) => ROOM_SEARCH_DISTRESS_LEVEL_LABEL[r.child_distress_level] },
+    { header: "Distress Level",    accessor: (r) => r.child_distress_level ? ROOM_SEARCH_DISTRESS_LEVEL_LABEL[r.child_distress_level] : "Not recorded" },
     { header: "Status",            accessor: (r) => ROOM_SEARCH_STATUS_LABEL[r.status] },
     { header: "Notes",             accessor: (r) => r.notes },
   ];
@@ -374,7 +417,7 @@ export default function RoomSearchesPage() {
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Conducted by {getStaffName(rs.conducted_by)} &middot; Witnessed by {getStaffName(rs.witnessed_by)}
+                      Conducted by {getStaffName(rs.conducted_by)} &middot; {rs.witnessed_by ? `Witnessed by ${getStaffName(rs.witnessed_by)}` : "No witness recorded"}
                     </p>
                   </div>
                 </div>
@@ -386,9 +429,9 @@ export default function RoomSearchesPage() {
                 <FlatListRowDetail>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                     <div><span className="text-muted-foreground">Conducted by:</span> {getStaffName(rs.conducted_by)}</div>
-                    <div><span className="text-muted-foreground">Witnessed by:</span> {getStaffName(rs.witnessed_by)}</div>
-                    <div><span className="text-muted-foreground">Child present:</span> {rs.child_present ? "Yes" : "No"}</div>
-                    <div><span className="text-muted-foreground">Child informed:</span> {rs.child_informed ? "Yes" : "No"}</div>
+                    <div><span className="text-muted-foreground">Witnessed by:</span> {rs.witnessed_by ? getStaffName(rs.witnessed_by) : "Nobody recorded"}</div>
+                    <div><span className="text-muted-foreground">Child present:</span> {yesNo(rs.child_present)}</div>
+                    <div><span className="text-muted-foreground">Child informed:</span> {yesNo(rs.child_informed)}</div>
                   </div>
 
                   <div className="rounded-lg bg-[--cs-warning-bg] border border-[--cs-warning-soft] p-3">
@@ -399,6 +442,7 @@ export default function RoomSearchesPage() {
                   <div>
                     <h4 className="text-sm font-semibold mb-2">Areas Searched</h4>
                     <div className="flex flex-wrap gap-1.5">
+                      {rs.areas_searched.length === 0 && <span className="text-xs text-muted-foreground">Not recorded</span>}
                       {rs.areas_searched.map((area) => (
                         <span key={area} className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">
                           {area}
@@ -430,20 +474,20 @@ export default function RoomSearchesPage() {
                             {rs.items_found.map((item, idx) => (
                               <tr key={idx} className="border-b last:border-0">
                                 <td className="py-2 pr-3 font-medium whitespace-nowrap">{item.item}</td>
-                                <td className="py-2 pr-3 text-xs text-muted-foreground">{item.description}</td>
-                                <td className="py-2 pr-3 text-xs">{item.action_taken}</td>
+                                <td className="py-2 pr-3 text-xs text-muted-foreground">{item.description || "—"}</td>
+                                <td className="py-2 pr-3 text-xs">{item.action_taken || "—"}</td>
                                 <td className="py-2 pr-3">
                                   <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium",
                                     item.retained ? "bg-[--cs-risk-bg] text-[--cs-risk]" : "bg-gray-100 text-gray-700"
                                   )}>
-                                    {item.retained ? "Yes" : "No"}
+                                    {yesNo(item.retained)}
                                   </span>
                                 </td>
                                 <td className="py-2">
                                   <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium",
                                     item.photo_taken ? "bg-blue-100 text-blue-700" : "bg-gray-100 text-gray-700"
                                   )}>
-                                    {item.photo_taken ? "Yes" : "No"}
+                                    {yesNo(item.photo_taken)}
                                   </span>
                                 </td>
                               </tr>
@@ -457,11 +501,11 @@ export default function RoomSearchesPage() {
                   <div className="rounded-lg bg-pink-50 border border-pink-200 p-3">
                     <div className="flex items-center justify-between mb-1">
                       <h4 className="text-sm font-semibold text-pink-800">Child&apos;s Response</h4>
-                      <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", DISTRESS_META[rs.child_distress_level].colour)}>
-                        Distress: {ROOM_SEARCH_DISTRESS_LEVEL_LABEL[rs.child_distress_level]}
+                      <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", rs.child_distress_level && DISTRESS_META[rs.child_distress_level].colour)}>
+                        Distress: {rs.child_distress_level ? ROOM_SEARCH_DISTRESS_LEVEL_LABEL[rs.child_distress_level] : "Not recorded"}
                       </span>
                     </div>
-                    <p className="text-sm text-pink-900">{rs.child_response}</p>
+                    <p className="text-sm text-pink-900">{rs.child_response || "Not recorded"}</p>
                   </div>
 
                   <div>
@@ -488,8 +532,14 @@ export default function RoomSearchesPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <CheckCircle2 className="h-4 w-4 text-[--cs-success]" />
-                        <span className="font-medium">Manager ({getStaffName(rs.manager_approval)})</span>
+                        {rs.manager_approval ? (
+                          <CheckCircle2 className="h-4 w-4 text-[--cs-success]" />
+                        ) : (
+                          <span className="h-4 w-4 rounded-full border-2 border-gray-300 inline-block" />
+                        )}
+                        <span className={rs.manager_approval ? "font-medium" : "text-muted-foreground"}>
+                          {rs.manager_approval ? `Manager (${getStaffName(rs.manager_approval)})` : "Manager"}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -624,13 +674,50 @@ export default function RoomSearchesPage() {
                 ))}
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="b2c0-found" className="text-sm font-medium mb-1 block">Was anything found? *</label>
+                <YesNoSelect id="b2c0-found" value={rsForm.found} onChange={(v) => setRS("found", v)} />
+              </div>
+              <div>
+                <label htmlFor="b2c0-witness" className="text-sm font-medium mb-1 block">Witness (if there was one)</label>
+                <StaffSelect id="b2c0-witness" value={rsForm.witnessed_by} onChange={(v) => setRS("witnessed_by", v)} />
+              </div>
+            </div>
+            {rsForm.found && (
+              <div>
+                <label htmlFor="b2c0-items" className="text-sm font-medium mb-1 block">What was found? One thing on each line *</label>
+                <Textarea id="b2c0-items" rows={2} value={rsForm.items} onChange={(e) => setRS("items", e.target.value)} />
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="b2c0-present" className="text-sm font-medium mb-1 block">Was the child there?</label>
+                <YesNoSelect id="b2c0-present" value={rsForm.child_present} onChange={(v) => setRS("child_present", v)} />
+              </div>
+              <div>
+                <label htmlFor="b2c0-informed" className="text-sm font-medium mb-1 block">Were they told first?</label>
+                <YesNoSelect id="b2c0-informed" value={rsForm.child_informed} onChange={(v) => setRS("child_informed", v)} />
+              </div>
+              <div>
+                <label htmlFor="b2c0-distress" className="text-sm font-medium mb-1 block">How upset were they?</label>
+                <Select value={rsForm.distress} onValueChange={(v) => setRS("distress", v)}>
+                  <SelectTrigger id="b2c0-distress"><SelectValue placeholder="Not recorded" /></SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(ROOM_SEARCH_DISTRESS_LEVEL_LABEL) as RoomSearchDistressLevel[]).map((k) => (
+                      <SelectItem key={k} value={k}>{ROOM_SEARCH_DISTRESS_LEVEL_LABEL[k]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
             <div>
               <label htmlFor="b2c0-child-apos-s-response" className="text-sm font-medium mb-1 block">Child&apos;s Response</label>
               <Textarea id="b2c0-child-apos-s-response" placeholder="How did the child respond?" rows={2} value={rsForm.child_response} onChange={(e) => setRS("child_response", e.target.value)} />
             </div>
             <div>
               <label htmlFor="b2c0-notes" className="text-sm font-medium mb-1 block">Notes</label>
-              <Textarea id="b2c0-notes" placeholder="Additional notes, linked incidents, items found details..." rows={3} value={rsForm.notes} onChange={(e) => setRS("notes", e.target.value)} />
+              <Textarea id="b2c0-notes" placeholder="Anything else, such as what happened to the things found" rows={3} value={rsForm.notes} onChange={(e) => setRS("notes", e.target.value)} />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowDialog(false)}>Cancel</Button>

@@ -1,6 +1,8 @@
 "use client";
 
 import { api } from "@/hooks/use-api";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { formatRate } from "@/lib/metrics/rate";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
 
@@ -147,9 +149,9 @@ export default function StaffSaferCaringPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           {[
             { label: "Plans in Place", value: totalPlans, icon: Shield, clr: "text-blue-600" },
-            { label: "Current", value: `${currentCount} (${currentPct}%)`, icon: CheckCircle2, clr: "text-green-600" },
+            { label: "Current", value: `${currentCount} (${formatRate(currentPct)})`, icon: CheckCircle2, clr: "text-green-600" },
             { label: "Review Due", value: reviewDueCount, icon: Clock, clr: "text-amber-600" },
-            { label: "Children Covered", value: 3, icon: Users, clr: "text-purple-600" },
+            ...(isLiveTenant() ? [] : [{ label: "Children Covered", value: 3, icon: Users, clr: "text-purple-600" }]),
           ].map((s) => (
             <Card key={s.label}><CardContent className="pt-4 pb-3 text-center"><s.icon className={cn("h-5 w-5 mx-auto mb-1", s.clr)} /><p className="text-2xl font-bold">{s.value}</p><p className="text-xs text-muted-foreground">{s.label}</p></CardContent></Card>
           ))}

@@ -67,8 +67,10 @@ import {
   Car,
   ArrowUpDown,
 } from "lucide-react";
-import { cn, formatDate, todayStr, londonDayDiff } from "@/lib/utils";
-import { useAuthContext } from "@/contexts/auth-context";
+import { addDays, cn, formatDate, todayStr, londonDayDiff } from "@/lib/utils";
+import { careToast, toastSuccess } from "@/lib/toast";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
 import { ExportButton, type ExportColumn } from "@/components/common/export-button";
@@ -102,12 +104,12 @@ interface Building {
   type: string;
   address: string;
   areas: string[];
-  gas_cert_expiry: string;
-  electrical_cert_expiry: string;
-  fire_risk_assessment_date: string;
-  epc_rating: string;
-  last_full_inspection: string;
-  next_inspection_due: string;
+  gas_cert_expiry: string | null;
+  electrical_cert_expiry: string | null;
+  fire_risk_assessment_date: string | null;
+  epc_rating: string | null;
+  last_full_inspection: string | null;
+  next_inspection_due: string | null;
   status: string;
 }
 
@@ -272,19 +274,22 @@ const CERT_STATUS_CFG = {
   ok: { color: "text-[--cs-success]", bg: "bg-[--cs-success-bg]", border: "border-[--cs-success-soft]", dot: "bg-[--cs-success]", label: "Valid" },
   warning: { color: "text-[--cs-warning]", bg: "bg-[--cs-warning-bg]", border: "border-[--cs-warning-soft]", dot: "bg-[--cs-warning]", label: "Expiring Soon" },
   expired: { color: "text-[--cs-risk]", bg: "bg-[--cs-risk-bg]", border: "border-[--cs-risk-soft]", dot: "bg-[--cs-risk]", label: "Expired / Overdue" },
+  unknown: { color: "text-slate-500", bg: "bg-slate-100", border: "border-slate-200", dot: "bg-slate-300", label: "Not recorded" },
 };
 
 // ── Add Check Form ────────────────────────────────────────────────────────────
 
-function AddCheckForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: (data: Record<string, string>) => void }) {
-  const { currentUser } = useAuthContext();
+function AddCheckForm({ checkType, saving, onClose, onSubmit }: {
+  checkType: string;
+  saving: boolean;
+  onClose: () => void;
+  onSubmit: (data: Record<string, string>) => void;
+}) {
   const [form, setForm] = useState({
-    check_type: "daily_walkround",
+    check_type: checkType,
     area: "main_building",
     check_date: todayStr(),
-    responsible_person: currentUser?.id ?? "",
-    status: "completed",
-    result: "pass",
+    result: "",
     risk_level: "",
     notes: "",
     action_required: "",
@@ -327,8 +332,9 @@ function AddCheckForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: (d
               <input id="aa93-date" type="date" value={form.check_date} onChange={(e) => set("check_date", e.target.value)} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm" />
             </div>
             <div>
-              <label htmlFor="aa93-result" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Result</label>
+              <label htmlFor="aa93-result" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Result *</label>
               <select id="aa93-result" value={form.result} onChange={(e) => set("result", e.target.value)} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                <option value="">Choose the result</option>
                 <option value="pass">Pass</option>
                 <option value="fail">Fail</option>
                 <option value="advisory">Advisory</option>
@@ -339,7 +345,7 @@ function AddCheckForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: (d
             <div className="rounded-xl bg-[--cs-risk-bg] border border-[--cs-risk-soft] p-3 space-y-3">
               <div className="text-xs font-semibold text-[--cs-risk] flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5" />Non-pass result — additional details required</div>
               <div>
-                <label htmlFor="aa93-risk-level" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Risk Level</label>
+                <label htmlFor="aa93-risk-level" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Risk Level *</label>
                 <select id="aa93-risk-level" value={form.risk_level} onChange={(e) => set("risk_level", e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
                   <option value="">Select risk level</option>
                   <option value="low">Low</option>
@@ -349,7 +355,7 @@ function AddCheckForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: (d
                 </select>
               </div>
               <div>
-                <label htmlFor="aa93-action-required" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Action Required</label>
+                <label htmlFor="aa93-action-required" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide block mb-1">Action Required *</label>
                 <input id="aa93-action-required" value={form.action_required} onChange={(e) => set("action_required", e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" placeholder="Describe action needed..." />
               </div>
               <div>
@@ -357,7 +363,7 @@ function AddCheckForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: (d
                 <input id="aa93-action-due-by" type="date" value={form.action_due} onChange={(e) => set("action_due", e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" />
               </div>
               <div className="rounded-lg bg-[--cs-warning-bg] border border-[--cs-warning-soft] px-3 py-2 text-xs text-[--cs-warning]">
-                Submitting will automatically create a maintenance task and notify the manager.
+                The manager will be alerted. A high or critical risk also creates an urgent task.
               </div>
             </div>
           )}
@@ -368,8 +374,8 @@ function AddCheckForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: (d
         </div>
         <div className="px-6 py-4 border-t bg-slate-50 flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" onClick={() => onSubmit(form)} className="bg-slate-900 hover:bg-slate-800">
-            <CheckCircle2 className="h-3.5 w-3.5 mr-1" />Record Check
+          <Button size="sm" onClick={() => onSubmit(form)} disabled={saving || !form.result} className="bg-slate-900 hover:bg-slate-800">
+            <CheckCircle2 className="h-3.5 w-3.5 mr-1" />{saving ? "Saving…" : "Record Check"}
           </Button>
         </div>
       </div>
@@ -379,7 +385,7 @@ function AddCheckForm({ onClose, onSubmit }: { onClose: () => void; onSubmit: (d
 
 // ── Tab: Dashboard (Home Operations Hub) ─────────────────────────────────────
 
-function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: () => void }) {
+function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (checkType: string) => void }) {
   const { checks = [], summary, overdue = [], failed = [] } = data;
   const today = todayStr();
   const completedToday = checks.filter((c) => c.check_date === today && c.status === "completed").length;
@@ -393,11 +399,7 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
 
   const vehicleQuery = useQuery({
     queryKey: ["vehicles-summary"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/vehicles");
-      if (!res.ok) return null;
-      return res.json() as Promise<{ data: { vehicles: Array<{ id: string; registration: string; status: string }>; defects: Array<{ id: string }> } }>;
-    },
+    queryFn: () => api.get<{ data: { vehicles: Array<{ id: string; registration: string; status: string }>; defects: Array<{ id: string }> } }>("/vehicles"),
   });
   const vehicleSummary = vehicleQuery.data?.data;
   const vehicleDefects = vehicleSummary?.defects?.length ?? 0;
@@ -405,9 +407,7 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
   const vehiclesAvailable = vehicleSummary?.vehicles?.filter((v) => v.status === "available").length ?? 0;
 
   const getCheckStatus = (checkKey: string) => {
-    const recent = [...checks]
-      .filter((c) => c.check_type === checkKey)
-      .sort((a, b) => b.check_date.localeCompare(a.check_date))[0];
+    const recent = checks.find((c) => c.check_type === checkKey); // newest first
     if (!recent) return { lastDone: null, status: "never", result: null };
     return { lastDone: recent.check_date, status: recent.status, result: recent.result };
   };
@@ -431,9 +431,11 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
               {overdue.length > 0 && failed.length > 0 && " — "}
               {failed.length > 0 && `${failed.length} failed check${failed.length > 1 ? "s" : ""} requiring action`}
             </div>
-            <div className="text-xs text-[--cs-risk] mt-0.5">
-              {overdue.map((c) => CHECK_TYPE_LABELS[c.check_type] || c.check_type).join(", ")} must be completed immediately.
-            </div>
+            {overdue.length > 0 && (
+              <div className="text-xs text-[--cs-risk] mt-0.5">
+                {overdue.map((c) => CHECK_TYPE_LABELS[c.check_type] || c.check_type).join(", ")} must be completed immediately.
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -443,23 +445,23 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
         {/* Buildings domain */}
         <div className={cn(
           "rounded-2xl border p-5 space-y-3",
-          hasAlerts ? "border-[--cs-risk-soft] bg-[--cs-risk-bg]" : "border-[--cs-success-soft] bg-[--cs-success-bg]"
+          hasAlerts ? "border-[--cs-risk-soft] bg-[--cs-risk-bg]" : allDailyDone ? "border-[--cs-success-soft] bg-[--cs-success-bg]" : "border-slate-200 bg-slate-50"
         )}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className={cn("p-2 rounded-xl bg-white shadow-sm", hasAlerts ? "border border-[--cs-risk-soft]" : "border border-[--cs-success-soft]")}>
-                <Building2 className={cn("h-4 w-4", hasAlerts ? "text-[--cs-risk]" : "text-[--cs-success]")} />
+              <div className={cn("p-2 rounded-xl bg-white shadow-sm border", hasAlerts ? "border-[--cs-risk-soft]" : allDailyDone ? "border-[--cs-success-soft]" : "border-slate-100")}>
+                <Building2 className={cn("h-4 w-4", hasAlerts ? "text-[--cs-risk]" : allDailyDone ? "text-[--cs-success]" : "text-slate-600")} />
               </div>
               <span className="text-xs font-semibold text-slate-700">Buildings</span>
             </div>
             {hasAlerts
               ? <AlertTriangle className="h-4 w-4 text-[--cs-risk]" />
-              : <CheckCircle2 className="h-4 w-4 text-[--cs-success]" />
+              : allDailyDone && <CheckCircle2 className="h-4 w-4 text-[--cs-success]" />
             }
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div className="text-center">
-              <div className={cn("text-2xl font-bold tabular-nums", hasAlerts ? "text-[--cs-risk]" : "text-[--cs-success]")}>{completedToday}</div>
+              <div className={cn("text-2xl font-bold tabular-nums", hasAlerts ? "text-[--cs-risk]" : allDailyDone ? "text-[--cs-success]" : "text-slate-600")}>{completedToday}</div>
               <div className="text-[10px] text-slate-500">Done today</div>
             </div>
             <div className="text-center">
@@ -488,16 +490,16 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
             </div>
             {vehicleDefects > 0
               ? <AlertTriangle className="h-4 w-4 text-[--cs-warning]" />
-              : <CheckCircle2 className="h-4 w-4 text-slate-400" />
+              : vehicleSummary && <CheckCircle2 className="h-4 w-4 text-slate-400" />
             }
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div className="text-center">
-              <div className="text-2xl font-bold tabular-nums text-slate-800">{vehiclesAvailable}</div>
+              <div className="text-2xl font-bold tabular-nums text-slate-800">{vehicleSummary ? vehiclesAvailable : "—"}</div>
               <div className="text-[10px] text-slate-500">Available</div>
             </div>
             <div className="text-center">
-              <div className={cn("text-2xl font-bold tabular-nums", vehicleDefects > 0 ? "text-[--cs-warning]" : "text-slate-500")}>{vehicleDefects}</div>
+              <div className={cn("text-2xl font-bold tabular-nums", vehicleDefects > 0 ? "text-[--cs-warning]" : "text-slate-500")}>{vehicleSummary ? vehicleDefects : "—"}</div>
               <div className="text-[10px] text-slate-500">Defects</div>
             </div>
           </div>
@@ -527,7 +529,7 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
             </div>
             {urgentMaint.length > 0
               ? <AlertTriangle className="h-4 w-4 text-orange-500" />
-              : <CheckCircle2 className="h-4 w-4 text-slate-400" />
+              : maintMeta && <CheckCircle2 className="h-4 w-4 text-slate-400" />
             }
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -536,7 +538,7 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
               <div className="text-[10px] text-slate-500">Open jobs</div>
             </div>
             <div className="text-center">
-              <div className={cn("text-2xl font-bold tabular-nums", urgentMaint.length > 0 ? "text-[--cs-risk]" : "text-slate-500")}>{urgentMaint.length}</div>
+              <div className={cn("text-2xl font-bold tabular-nums", urgentMaint.length > 0 ? "text-[--cs-risk]" : "text-slate-500")}>{maintMeta ? urgentMaint.length : "—"}</div>
               <div className="text-[10px] text-slate-500">Urgent</div>
             </div>
           </div>
@@ -585,7 +587,7 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
                       <span className="text-[10px] text-[--cs-success] font-medium">Done</span>
                     </>
                   ) : (
-                    <Button size="sm" variant="outline" className="h-7 text-xs border-[--cs-warning-soft] text-[--cs-warning] hover:bg-[--cs-warning-bg]" onClick={onAddCheck}>
+                    <Button size="sm" variant="outline" className="h-7 text-xs border-[--cs-warning-soft] text-[--cs-warning] hover:bg-[--cs-warning-bg]" onClick={() => onAddCheck(key)}>
                       <Plus className="h-3 w-3 mr-0.5" />Record
                     </Button>
                   )}
@@ -645,7 +647,7 @@ function DashboardTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (
                           {isOverdue && <Badge className="text-[9px] rounded-full bg-[--cs-risk-bg] text-[--cs-risk] border-0">Overdue</Badge>}
                           {isDue && <Badge className="text-[9px] rounded-full bg-[--cs-info-bg] text-[--cs-info] border-0">Due</Badge>}
                         </div>
-                        <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={onAddCheck}>
+                        <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={() => onAddCheck(key)}>
                           <Plus className="h-3 w-3 mr-0.5" />Record
                         </Button>
                       </div>
@@ -691,8 +693,7 @@ function CheckHistoryTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck
 
     switch (sortBy) {
       case "date":
-        list.sort((a, b) => b.check_date.localeCompare(a.check_date));
-        break;
+        break; // they arrive newest first
       case "type":
         list.sort((a, b) => (CHECK_TYPE_LABELS[a.check_type] ?? a.check_type).localeCompare(CHECK_TYPE_LABELS[b.check_type] ?? b.check_type));
         break;
@@ -767,12 +768,12 @@ function CheckHistoryTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck
                       {CHECK_TYPE_LABELS[check.check_type] || check.check_type}
                     </span>
                     {check.result && (
-                      <Badge className={cn("text-[9px] rounded-full border-0", RESULT_CFG[check.result].bg, RESULT_CFG[check.result].color)}>
-                        {RESULT_CFG[check.result].label}
+                      <Badge className={cn("text-[9px] rounded-full border-0", RESULT_CFG[check.result]?.bg, RESULT_CFG[check.result]?.color)}>
+                        {RESULT_CFG[check.result]?.label ?? check.result}
                       </Badge>
                     )}
                     {check.risk_level && (
-                      <Badge className={cn("text-[9px] rounded-full border-0", RISK_CFG[check.risk_level].bg, RISK_CFG[check.risk_level].color)}>
+                      <Badge className={cn("text-[9px] rounded-full border-0", RISK_CFG[check.risk_level]?.bg, RISK_CFG[check.risk_level]?.color)}>
                         {check.risk_level} risk
                       </Badge>
                     )}
@@ -808,8 +809,10 @@ function CheckHistoryTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck
 // ── Tab: Certificates & Compliance ────────────────────────────────────────────
 
 function CertificatesTab({ data }: { data: BuildingsData }) {
+  const urn = useHomeProfile().data?.home?.ofsted_urn;
   const building = data.buildings?.[0];
-  if (!building) return null;
+  if (!building) return <EmptyState compact title="No building has been set up for this home yet, so there are no certificates to show." />;
+  const fireAssessed = building.fire_risk_assessment_date;
 
   const certs = [
     {
@@ -829,8 +832,8 @@ function CertificatesTab({ data }: { data: BuildingsData }) {
     {
       label: "Fire Risk Assessment",
       icon: Flame,
-      expiry: null,
-      lastDone: building.fire_risk_assessment_date,
+      expiry: fireAssessed && addDays(fireAssessed.slice(0, 10), 365),
+      lastDone: fireAssessed,
       description: "Review and update at least annually or after significant change",
       required_by: "Regulatory Reform (Fire Safety) Order 2005",
     },
@@ -850,8 +853,7 @@ function CertificatesTab({ data }: { data: BuildingsData }) {
       lastDone: null,
       description: "Children's Home registration with Ofsted",
       required_by: "Children's Homes (England) Regulations 2015",
-      status_override: "ok",
-      note: "URN: SC123456 — Registration active",
+      note: urn && `URN: ${urn}`,
     },
     {
       label: "Full Building Inspection",
@@ -880,9 +882,10 @@ function CertificatesTab({ data }: { data: BuildingsData }) {
       )}
 
       <div className="grid gap-4">
-        {certs.map(({ label, icon: Icon, expiry, lastDone, rating, description, required_by, status_override, note }) => {
-          const status = status_override as "ok" | "warning" | "expired" || (expiry ? certStatus(expiry) : "ok");
-          const cfg = CERT_STATUS_CFG[status];
+        {certs.map(({ label, icon: Icon, expiry, lastDone, rating, description, required_by, note }) => {
+          const cfg = CERT_STATUS_CFG[expiry ? certStatus(expiry) : "unknown"];
+          // Something on file, but no date to judge it by: show it without a verdict.
+          const undated = !expiry && !!(lastDone || rating || note);
           const days = expiry ? daysUntil(expiry) : null;
 
           return (
@@ -896,8 +899,12 @@ function CertificatesTab({ data }: { data: BuildingsData }) {
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-bold text-slate-900">{label}</span>
-                        <div className={cn("h-2 w-2 rounded-full", cfg.dot)} />
-                        <Badge className={cn("text-[9px] rounded-full border-0", cfg.bg, cfg.color)}>{cfg.label}</Badge>
+                        {!undated && (
+                          <>
+                            <div className={cn("h-2 w-2 rounded-full", cfg.dot)} />
+                            <Badge className={cn("text-[9px] rounded-full border-0", cfg.bg, cfg.color)}>{cfg.label}</Badge>
+                          </>
+                        )}
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5">{description}</div>
                     </div>
@@ -910,7 +917,7 @@ function CertificatesTab({ data }: { data: BuildingsData }) {
                           <div className="text-xs text-slate-400">{formatDate(expiry)}</div>
                         </>
                       )}
-                      {lastDone && !expiry && <div className="text-xs text-slate-400">Last: {formatDate(lastDone)}</div>}
+                      {lastDone && <div className="text-xs text-slate-400">Last: {formatDate(lastDone)}</div>}
                       {rating && <div className="text-xl font-black text-[--cs-success]">{rating}</div>}
                       {note && <div className="text-xs text-slate-500 mt-0.5">{note}</div>}
                     </div>
@@ -939,18 +946,19 @@ function CertificatesTab({ data }: { data: BuildingsData }) {
 
 // ── Tab: Hazards & Maintenance ────────────────────────────────────────────────
 
-function HazardsTab({ data }: { data: BuildingsData }) {
+function HazardsTab({ data, onAddCheck }: { data: BuildingsData; onAddCheck: (checkType: string) => void }) {
   const homeName = useHomeName();
-  const [resolvedIds, setResolvedIds] = useState<Set<string>>(new Set());
+  const { can } = usePermissions();
+  const queryClient = useQueryClient();
+  const resolve = useMutation({
+    mutationFn: (id: string) => api.patch("/buildings", { check_id: id, action: "resolve" }),
+    onSuccess: () => {
+      toastSuccess("Marked as put right", "Your name and today's date are on the record.");
+      queryClient.invalidateQueries({ queryKey: ["buildings"] });
+    },
+  });
 
-  const openHazards = [...(data.failed ?? []), ...(data.overdue ?? [])].filter((c) =>
-    c.action_required || c.status === "overdue"
-  );
-
-  // Deduplicate
-  const hazards = openHazards
-    .filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i)
-    .filter((c) => !resolvedIds.has(c.id));
+  const hazards = [...(data.failed ?? []), ...(data.overdue ?? [])];
 
   const caraSrc = hazards
     .map((h) => `• ${CHECK_TYPE_LABELS[h.check_type] || h.check_type} (${h.area}): ${h.action_required || "Overdue check"} — Risk: ${h.risk_level || "unknown"}`)
@@ -962,12 +970,12 @@ function HazardsTab({ data }: { data: BuildingsData }) {
         <div className="rounded-2xl border border-[--cs-success-soft] bg-[--cs-success-bg] p-8 text-center">
           <CheckCircle2 className="h-8 w-8 text-[--cs-success] mx-auto mb-2" />
           <div className="text-sm font-semibold text-[--cs-success]">No open hazards</div>
-          <div className="text-xs text-[--cs-success] mt-1">All checks are up to date and no actions are outstanding.</div>
+          <div className="text-xs text-[--cs-success] mt-1">No failed or overdue checks are on record.</div>
         </div>
       ) : (
         <div className="space-y-3">
           {hazards.map((hazard) => {
-            const riskCfg = hazard.risk_level ? RISK_CFG[hazard.risk_level] : RISK_CFG.low;
+            const riskCfg = RISK_CFG[hazard.risk_level ?? "low"] ?? RISK_CFG.low;
             const isCritical = hazard.risk_level === "critical" || hazard.risk_level === "high";
             return (
               <div key={hazard.id} className={cn(
@@ -1027,13 +1035,20 @@ function HazardsTab({ data }: { data: BuildingsData }) {
                           <Wrench className="h-3 w-3 mr-1" />View Maintenance
                         </Button>
                       </a>
-                      <Button
-                        size="sm"
-                        className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700"
-                        onClick={() => setResolvedIds((prev) => new Set([...prev, hazard.id]))}
-                      >
-                        <CheckCircle2 className="h-3 w-3 mr-1" />Mark Resolved
-                      </Button>
+                      {hazard.status === "overdue" ? (
+                        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onAddCheck(hazard.check_type)}>
+                          <Plus className="h-3 w-3 mr-1" />Record this check
+                        </Button>
+                      ) : can(PERMISSIONS.MANAGE_BUILDINGS) && (
+                        <Button
+                          size="sm"
+                          className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700"
+                          disabled={resolve.isPending}
+                          onClick={() => resolve.mutate(hazard.id)}
+                        >
+                          <CheckCircle2 className="h-3 w-3 mr-1" />Mark Resolved
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1076,32 +1091,23 @@ const CHECK_EXPORT_COLS: ExportColumn<BuildingCheck>[] = [
 
 export default function BuildingsPage() {
   const [tab, setTab] = useState<"dashboard" | "history" | "certificates" | "hazards">("dashboard");
-  const [showAddCheck, setShowAddCheck] = useState(false);
+  const [recording, setRecording] = useState<string | null>(null); // the kind of check being recorded
   const queryClient = useQueryClient();
 
   const { data: raw, isLoading, error } = useQuery({
     queryKey: ["buildings"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/buildings");
-      if (!res.ok) throw new Error("Failed to fetch buildings data");
-      const json = await res.json();
-      return json.data as BuildingsData;
-    },
+    queryFn: () => api.get<{ data: BuildingsData }>("/buildings").then((r) => r.data),
   });
 
   const addCheck = useMutation({
     mutationFn: (body: Record<string, string>) =>
-      api.post<{ linked_updates?: unknown[] }>("/api/v1/buildings", {
-          ...body,
-          building_id: "bld_oak_main",
-          status: body.result === "pass" ? "completed" : body.result === "fail" ? "failed" : "completed",
-        }),
-    onSuccess: (data) => {
+      api.post<{ data: BuildingCheck; linked_updates: string[]; not_updated: string[] }>("/buildings", body),
+    onSuccess: ({ data, linked_updates, not_updated }) => {
       queryClient.invalidateQueries({ queryKey: ["buildings"] });
-      setShowAddCheck(false);
-      if (data.linked_updates?.length) {
-        setTab("hazards");
-      }
+      setRecording(null);
+      if (not_updated.length > 0) careToast.followUpIncomplete("The check", not_updated);
+      else toastSuccess("Check recorded", linked_updates.join(" · ") || undefined);
+      if (data.status === "failed") setTab("hazards");
     },
   });
 
@@ -1130,7 +1136,7 @@ export default function BuildingsPage() {
           />
           <PrintButton title="Buildings & Safety" subtitle="Building Safety & Compliance" targetId="buildings-content" />
           <SmartUploadButton variant="inline" label="Upload Certificate" uploadContext="Buildings — safety certificate/inspection report upload" />
-          <Button size="sm" onClick={() => setShowAddCheck(true)}>
+          <Button size="sm" onClick={() => setRecording("daily_walkround")}>
             <Plus className="h-3.5 w-3.5 mr-1" />Record Check
           </Button>
           <CaraStudioQuickActionButton context={{ record_type: "management_oversight" }} />
@@ -1173,23 +1179,25 @@ export default function BuildingsPage() {
 
         {error && (
           <div className="rounded-2xl bg-[--cs-risk-bg] border border-[--cs-risk-soft] p-4 text-sm text-[--cs-risk]">
-            Failed to load buildings data. Please refresh.
+            {error.message}
           </div>
         )}
 
         {raw && (
           <>
-            {tab === "dashboard" && <DashboardTab data={raw} onAddCheck={() => setShowAddCheck(true)} />}
-            {tab === "history" && <CheckHistoryTab data={raw} onAddCheck={() => setShowAddCheck(true)} />}
+            {tab === "dashboard" && <DashboardTab data={raw} onAddCheck={setRecording} />}
+            {tab === "history" && <CheckHistoryTab data={raw} onAddCheck={() => setRecording("daily_walkround")} />}
             {tab === "certificates" && <CertificatesTab data={raw} />}
-            {tab === "hazards" && <HazardsTab data={raw} />}
+            {tab === "hazards" && <HazardsTab data={raw} onAddCheck={setRecording} />}
           </>
         )}
       </div>
 
-      {showAddCheck && (
+      {recording && (
         <AddCheckForm
-          onClose={() => setShowAddCheck(false)}
+          checkType={recording}
+          saving={addCheck.isPending}
+          onClose={() => setRecording(null)}
           onSubmit={(data) => addCheck.mutate(data)}
         />
       )}

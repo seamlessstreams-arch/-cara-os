@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
+import { careToast } from "@/lib/toast";
 import type { ReferralExtraction } from "@/lib/referral-extraction/referral-extraction-engine";
 import type { YoungPerson } from "@/types";
 import { YoungPersonEditDialog } from "@/components/young-people/young-person-edit-dialog";
@@ -96,8 +97,9 @@ interface AdmitChildResult {
 function useAdmitChild() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: AdmitChildPayload) => api.post<{ data: AdmitChildResult }>("/admissions/admit", data),
-    onSuccess: () => {
+    mutationFn: (data: AdmitChildPayload) => api.post<{ data: AdmitChildResult; not_updated: string[] }>("/admissions/admit", data),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("The child's record", not_updated);
       qc.invalidateQueries({ queryKey: ["young-people"] });
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["doc-intelligence"] });
@@ -421,7 +423,7 @@ export default function NewYoungPersonPage() {
         </label>
 
         {admit.isError && (
-          <p className="text-sm text-[var(--cs-red)]">Couldn&rsquo;t admit the child. Please try again.</p>
+          <p className="text-sm text-[var(--cs-red)]">{(admit.error as Error).message}</p>
         )}
 
         <div className="flex items-center gap-2 pt-2">

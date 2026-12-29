@@ -78,7 +78,6 @@ function DecisionRow({ decision }: { decision: EscalationDecision }) {
     mutationFn: (input: Record<string, unknown>) => postJson<{ data: EscalationDecision }>({ kind: "decide", ...input }),
     onSuccess: () => qc.invalidateQueries({ queryKey: [KEY] }),
   });
-  const [decisionMaker, setDecisionMaker] = useState("");
   const [agreement, setAgreement] = useState<"confirmed" | "amended" | "rejected">("confirmed");
   const [amendedLevel, setAmendedLevel] = useState<EscalationLevel>("high_concern");
   const [reason, setReason] = useState("");
@@ -146,12 +145,6 @@ function DecisionRow({ decision }: { decision: EscalationDecision }) {
                 }}
               />
               <p className="text-xs font-semibold uppercase tracking-wide opacity-70">Manager decision</p>
-              <input
-                value={decisionMaker}
-                onChange={(e) => setDecisionMaker(e.target.value)}
-                placeholder="Your name (the decision maker)"
-                className="w-full rounded-md border border-[var(--cs-border,#e2e8ec)] px-2 py-1.5 text-sm"
-              />
               <div className="flex flex-wrap gap-3 text-sm">
                 {(["confirmed", "amended", "rejected"] as const).map((a) => (
                   <label key={a} className="flex items-center gap-1.5">
@@ -188,7 +181,6 @@ function DecisionRow({ decision }: { decision: EscalationDecision }) {
                 onClick={() =>
                   decide.mutate({
                     decisionId: decision.id,
-                    decisionMaker,
                     agreement,
                     amendedLevel: agreement === "amended" ? amendedLevel : undefined,
                     reason: reason || undefined,
@@ -198,6 +190,7 @@ function DecisionRow({ decision }: { decision: EscalationDecision }) {
               >
                 {decide.isPending ? "Recording…" : "Record decision"}
               </button>
+              <p className="text-[11px] opacity-70">This is recorded in your name.</p>
             </div>
           )}
 

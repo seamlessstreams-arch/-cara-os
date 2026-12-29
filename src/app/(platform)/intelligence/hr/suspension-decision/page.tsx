@@ -24,6 +24,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { SignedInAs, useHrActor } from "@/components/hr/hr-work";
+import { StaffSelect } from "@/components/staff/staff-select";
+import { api } from "@/hooks/use-api";
+import { errorMessage } from "@/lib/http/error-message";
 import { cn } from "@/lib/utils";
 import {
   Sparkles,
@@ -80,15 +84,6 @@ const ALTERNATIVES = [
   { value: "remote_or_admin_only", label: "Remote or admin-only work" },
   { value: "training_or_mentoring_first", label: "Training or mentoring first" },
   { value: "no_change_required", label: "No change required" },
-];
-
-const HR_ROLES = [
-  { value: "rm", label: "Registered Manager" },
-  { value: "ri", label: "Responsible Individual" },
-  { value: "deputy", label: "Deputy Manager" },
-  { value: "hr_admin", label: "HR Admin" },
-  { value: "hr_caseworker", label: "HR Caseworker" },
-  { value: "safeguarding", label: "Designated Safeguarding Lead" },
 ];
 
 type ProposedDecision = "suspend" | "do_not_suspend" | "alternative_arrangement";
@@ -152,18 +147,16 @@ const PRIORITY_COLOUR: Record<string, string> = {
 };
 
 export default function SuspensionDecisionPage() {
-  // Identity
-  const [actorUserId, setActorUserId] = useState("manager_demo_user");
-  const [actorRole, setActorRole] = useState<string>("rm");
+  const actor = useHrActor();
   const [staffId, setStaffId] = useState("");
   const [caseId, setCaseId] = useState("");
 
   // Concern
   const [concernSummary, setConcernSummary] = useState("");
 
-  // Risk factors
-  const [riskFactors, setRiskFactors] = useState<Record<string, { rating: RiskRating; rationale: string }>>(
-    Object.fromEntries(RISK_FACTORS.map((f) => [f.key, { rating: "low" as RiskRating, rationale: "" }])),
+  // Risk factors. Nothing starts rated: "low" has to be somebody's judgement.
+  const [riskFactors, setRiskFactors] = useState<Record<string, { rating: RiskRating | ""; rationale: string }>>(
+    Object.fromEntries(RISK_FACTORS.map((f) => [f.key, { rating: "", rationale: "" }])),
   );
 
   // Alternatives
@@ -188,7 +181,7 @@ export default function SuspensionDecisionPage() {
   const [firstReviewDate, setFirstReviewDate] = useState("");
 
   // Decision
-  const [proposedDecision, setProposedDecision] = useState<ProposedDecision>("suspend");
+  const [proposedDecision, setProposedDecision] = useState<ProposedDecision | "">("");
   const [alternativeArrangementDescription, setAlternativeArrangementDescription] = useState("");
   const [effectiveFromDate, setEffectiveFromDate] = useState("");
 
@@ -198,8 +191,9 @@ export default function SuspensionDecisionPage() {
   const [error, setError] = useState<string | null>(null);
 
   const canSubmit = useMemo(
-    () => staffId.trim().length > 0 && concernSummary.trim().length >= 10,
-    [staffId, concernSummary],
+    () => staffId.length > 0 && concernSummary.trim().length >= 10 && proposedDecision !== ""
+      && Object.values(riskFactors).every((factor) => factor.rating !== ""),
+    [staffId, concernSummary, proposedDecision, riskFactors],
   );
 
   function toggleAlternative(value: string) {
@@ -215,44 +209,33 @@ export default function SuspensionDecisionPage() {
         .split(/\n+/)
         .map((s) => s.trim())
         .filter(Boolean);
-      const res = await fetch("/api/hr/suspension-decision", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actorUserId,
-          actorRole,
-          staffId: staffId.trim(),
-          caseId: caseId.trim() || undefined,
-          concernSummary: concernSummary.trim(),
-          riskFactors,
-          alternativesConsidered: alternatives,
-          alternativeRejectionRationale,
-          hrAdviceSought,
-          hrAdviceSummary: hrAdviceSummary.trim() || undefined,
-          riAdviceSought,
-          riAdviceSummary: riAdviceSummary.trim() || undefined,
-          ladoAdviceSought,
-          ladoAdviceSummary: ladoAdviceSummary.trim() || undefined,
-          ladoAdviceDate: ladoAdviceDate || undefined,
-          policeOrSocialWorkerInvolved: policeOrSwInvolved,
-          policeOrSocialWorkerNotes: policeOrSwNotes.trim() || undefined,
-          welfareSinglePointOfContact: welfareSinglePointOfContact.trim(),
-          welfareSupportOffered,
-          welfareReviewIntervalDays,
-          firstReviewDate,
-          proposedDecision,
-          alternativeArrangementDescription: alternativeArrangementDescription.trim() || undefined,
-          effectiveFromDate: effectiveFromDate || undefined,
-        }),
+      const { data } = await api.post<{ data: { analysis: Analysis } }>("/api/hr/suspension-decision", {
+        staffId,
+        caseId: caseId.trim() || undefined,
+        concernSummary: concernSummary.trim(),
+        riskFactors,
+        alternativesConsidered: alternatives,
+        alternativeRejectionRationale,
+        hrAdviceSought,
+        hrAdviceSummary: hrAdviceSummary.trim() || undefined,
+        riAdviceSought,
+        riAdviceSummary: riAdviceSummary.trim() || undefined,
+        ladoAdviceSought,
+        ladoAdviceSummary: ladoAdviceSummary.trim() || undefined,
+        ladoAdviceDate: ladoAdviceDate || undefined,
+        policeOrSocialWorkerInvolved: policeOrSwInvolved,
+        policeOrSocialWorkerNotes: policeOrSwNotes.trim() || undefined,
+        welfareSinglePointOfContact: welfareSinglePointOfContact.trim(),
+        welfareSupportOffered,
+        welfareReviewIntervalDays,
+        firstReviewDate,
+        proposedDecision,
+        alternativeArrangementDescription: alternativeArrangementDescription.trim() || undefined,
+        effectiveFromDate: effectiveFromDate || undefined,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Engine error");
-      } else {
-        setAnalysis(data.data.analysis);
-      }
+      setAnalysis(data.analysis);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setAnalysing(false);
     }
@@ -270,6 +253,7 @@ export default function SuspensionDecisionPage() {
             suggested draft of written reasons. The Registered Manager remains the decision-maker. The suspension
             letter itself should be drafted separately and run through the HR Process Guardian before sending.
           </p>
+          <p className="mt-1 font-medium">Nothing on this page is saved. Copy anything you want to keep into the case file before you leave.</p>
         </div>
       </div>
 
@@ -277,37 +261,23 @@ export default function SuspensionDecisionPage() {
       <Card className="mb-6">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldCheck className="h-4 w-4 text-[var(--cs-cara-gold)]" /> Identity and concern
+            <ShieldCheck className="h-4 w-4 text-[var(--cs-cara-gold)]" /> Person and concern
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <SignedInAs needs="case.update" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="6d96-acting-as" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Acting as</label>
-              <Select value={actorRole} onValueChange={setActorRole}>
-                <SelectTrigger id="6d96-acting-as"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {HR_ROLES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <label htmlFor="6d96-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Member of staff *</label>
+              <StaffSelect id="6d96-staff-id" value={staffId} onChange={setStaffId} includeFormer />
             </div>
             <div>
-              <label htmlFor="6d96-actor-user-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Actor user id</label>
-              <Input id="6d96-actor-user-id" value={actorUserId} onChange={(e) => setActorUserId(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="6d96-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Staff id</label>
-              <Input id="6d96-staff-id" value={staffId} onChange={(e) => setStaffId(e.target.value)} placeholder="e.g. staff_123" />
-            </div>
-            <div>
-              <label htmlFor="6d96-case-id-optional" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Case id (optional)</label>
+              <label htmlFor="6d96-case-id-optional" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Case reference (optional)</label>
               <Input id="6d96-case-id-optional" value={caseId} onChange={(e) => setCaseId(e.target.value)} />
             </div>
           </div>
           <div>
-            <label htmlFor="6d96-concern-summary" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Concern summary</label>
+            <label htmlFor="6d96-concern-summary" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Concern summary *</label>
             <Textarea id="6d96-concern-summary"
               value={concernSummary}
               onChange={(e) => setConcernSummary(e.target.value)}
@@ -322,7 +292,7 @@ export default function SuspensionDecisionPage() {
       <Card className="mb-6">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <AlertTriangle className="h-4 w-4 text-amber-500" /> Risk factors
+            <AlertTriangle className="h-4 w-4 text-amber-500" /> Risk factors *
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -338,7 +308,7 @@ export default function SuspensionDecisionPage() {
                   setRiskFactors((curr) => ({ ...curr, [f.key]: { ...curr[f.key], rating: v as RiskRating } }))
                 }
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label={f.label}><SelectValue placeholder="Choose a rating" /></SelectTrigger>
                 <SelectContent>
                   {RISK_OPTIONS.map((r) => (
                     <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
@@ -416,7 +386,7 @@ export default function SuspensionDecisionPage() {
               <input type="checkbox" className="h-4 w-4" checked={ladoAdviceSought} onChange={(e) => setLadoAdviceSought(e.target.checked)} />
               <span>LADO consulted</span>
             </label>
-            <Input type="date" value={ladoAdviceDate} onChange={(e) => setLadoAdviceDate(e.target.value)} placeholder="LADO advice date" />
+            <Input type="date" aria-label="LADO advice date" value={ladoAdviceDate} onChange={(e) => setLadoAdviceDate(e.target.value)} />
             <Textarea
               value={ladoAdviceSummary}
               onChange={(e) => setLadoAdviceSummary(e.target.value)}
@@ -459,9 +429,12 @@ export default function SuspensionDecisionPage() {
               max={90}
               value={welfareReviewIntervalDays}
               onChange={(e) => setWelfareReviewIntervalDays(Math.max(1, parseInt(e.target.value || "14", 10)))}
-              placeholder="Review interval (days)"
+              aria-label="Review interval (days)"
             />
-            <Input type="date" value={firstReviewDate} onChange={(e) => setFirstReviewDate(e.target.value)} placeholder="First review date" />
+            <label className="flex items-center gap-2 text-xs text-[var(--cs-text-muted)]">
+              First review
+              <Input type="date" value={firstReviewDate} onChange={(e) => setFirstReviewDate(e.target.value)} />
+            </label>
           </div>
           <div>
             <label htmlFor="6d96-welfare-support-offered-one-per-li" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Welfare support offered (one per line)</label>
@@ -480,12 +453,12 @@ export default function SuspensionDecisionPage() {
       {/* Decision */}
       <Card className="mb-6">
         <CardHeader>
-          <CardTitle className="text-base">Proposed decision</CardTitle>
+          <CardTitle className="text-base">Proposed decision *</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Select value={proposedDecision} onValueChange={(v) => setProposedDecision(v as ProposedDecision)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="Proposed decision"><SelectValue placeholder="Choose a decision" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="suspend">Suspend (neutral act)</SelectItem>
                 <SelectItem value="alternative_arrangement">Alternative arrangement</SelectItem>
@@ -493,7 +466,10 @@ export default function SuspensionDecisionPage() {
               </SelectContent>
             </Select>
             {proposedDecision === "suspend" ? (
-              <Input type="date" value={effectiveFromDate} onChange={(e) => setEffectiveFromDate(e.target.value)} placeholder="Effective from" />
+              <label className="flex items-center gap-2 text-xs text-[var(--cs-text-muted)]">
+                Effective from
+                <Input type="date" value={effectiveFromDate} onChange={(e) => setEffectiveFromDate(e.target.value)} />
+              </label>
             ) : null}
           </div>
           {proposedDecision === "alternative_arrangement" ? (
@@ -509,7 +485,7 @@ export default function SuspensionDecisionPage() {
           ) : null}
 
           <div className="flex items-center justify-end gap-2">
-            <Button onClick={handleAnalyse} disabled={!canSubmit || analysing} className="gap-2">
+            <Button onClick={handleAnalyse} disabled={!canSubmit || analysing || !actor.can("case.update")} className="gap-2">
               {analysing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
               {analysing ? "Analysing..." : "Run suspension decision tool"}
             </Button>

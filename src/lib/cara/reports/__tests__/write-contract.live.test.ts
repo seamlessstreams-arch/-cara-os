@@ -28,6 +28,9 @@ vi.mock("@/lib/supabase/server", async () => {
       title: "Weekly summary", status: "pending_review", version: 1,
       requested_by: "st-1", created_at: "2026-09-01T10:00:00Z", updated_at: "2026-09-01T10:00:00Z",
     }],
+    // Read for evidence. One that can't be read stops the report, so each is here.
+    care_forms: [], chronology_entries: [], daily_log_entries: [], documents: [], generic_records: [], handovers: [],
+    incidents: [], medication_administrations: [], medications: [], missing_episodes: [], staff_members: [], tasks: [],
     cara_agent_runs: [],
     child_report_sections: [],
     child_report_evidence: [],

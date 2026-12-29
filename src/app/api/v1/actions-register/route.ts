@@ -18,8 +18,12 @@ import { dal } from "@/lib/db";
 import { getStaffName } from "@/lib/seed-data";
 import { computeActionsRegister, type ActionInput } from "@/lib/engines/actions-register-engine";
 import { todayStr } from "@/lib/utils";
+import { knowPeople } from "@/lib/people/know-people";
+import { idOrNull } from "@/lib/supabase/recording";
+import { registeredManagerId } from "@/lib/db/home-roles";
 
 export async function GET() {
+  await knowPeople();
   const [houseMeetingsList, keyWorkingSessionsList, lacReviewsList, medicationErrorsList, multiAgencyMeetingsList, qaAuditRecordsList, reg44VisitReportsList, supervisionsList, youngPeopleList] = await Promise.all([dal.houseMeetings.findAll(), dal.keyWorkingSessions.findAll(), dal.lacReviews.findAll(), dal.medicationErrors.findAll(), dal.multiAgencyMeetings.findAll(), dal.qaAuditRecords.findAll(), dal.reg44VisitReports.findAll(), dal.supervisions.findAll(), dal.youngPeople.findAll()]);
   const today = todayStr();
 
@@ -32,7 +36,7 @@ export async function GET() {
   // Resolve a staff_id → name; pass non-staff_id owner strings (roles/names) through verbatim.
   const ownerName = (v?: string | null): string | undefined => {
     if (!v) return undefined;
-    return typeof v === "string" && v.startsWith("staff_") ? getStaffName(v) : v;
+    return typeof v === "string" && (idOrNull(v) || v.startsWith("staff_")) ? getStaffName(v) : v;
   };
   const iso = (v: unknown): string | undefined => (v ? String(v).slice(0, 10) : undefined);
   const arr = (v: any): any[] => (Array.isArray(v) ? v : []);
@@ -87,7 +91,8 @@ export async function GET() {
   }
 
   // 5. Reg 44 visit reports → recommendations[] (owner = RM, due = completed_at)
-  const rmName = getStaffName("staff_darren");
+  const managerId = await registeredManagerId();
+  const rmName = managerId ? getStaffName(managerId) : "Registered Manager";
   for (const v of arr(reg44VisitReportsList)) {
     arr(v.recommendations).forEach((a, i: number) => {
       actions.push({

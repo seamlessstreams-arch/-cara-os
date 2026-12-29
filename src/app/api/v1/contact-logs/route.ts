@@ -1,11 +1,14 @@
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 import { getRequestIdentity } from "@/lib/auth-guard";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
 import type { ContactLog, ContactPerson } from "@/types/extended";
+import { homeFor } from "@/lib/supabase/tenant";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 
 /** A log as GET returns it: the stored row plus its contact-person join. */
 export type ContactLogEnriched = ContactLog & { contact_person: ContactPerson | null };
@@ -17,25 +20,23 @@ export type ContactLogsResponse = {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId         = searchParams.get("home_id");
   const childId        = searchParams.get("child_id");
   const arrangementId  = searchParams.get("arrangement_id");
 
   let records;
   if (arrangementId) {
-    records = intelligenceDb.contactLogs.findByArrangement(arrangementId);
+    records = await intelligenceDal.contactLogs.findByArrangement(arrangementId);
   } else if (childId) {
-    records = intelligenceDb.contactLogs.findByChild(childId);
-  } else if (homeId) {
-    records = intelligenceDb.contactLogs.findAll(homeId);
+    records = await intelligenceDal.contactLogs.findByChild(childId);
   } else {
-    return NextResponse.json({ error: "home_id, child_id, or arrangement_id required" }, { status: 400 });
+    records = await intelligenceDal.contactLogs.findAll(homeFor(searchParams.get("home_id")));
   }
 
+  const people = new Map((await intelligenceDal.contactPersons.findAll()).map((person) => [person.id, person]));
   // Enrich with contact person
   const enriched: ContactLogEnriched[] = records.map((log) => ({
     ...log,
-    contact_person: intelligenceDb.contactPersons.findById(log.contact_person_id),
+    contact_person: people.get(log.contact_person_id) ?? null,
   }));
 
   // Summary meta
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This contact record", async (req: NextRequest) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.EDIT_YOUNG_PEOPLE);
   if (auth instanceof NextResponse) return auth;
 
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
     "child_id", "outcome", "concerns_identified", "safeguarding_concern",
   ]);
   if (missing) return missing;
-  const record = intelligenceDb.contactLogs.create({
+  const record = await intelligenceDal.contactLogs.create({
     ...body,
     created_by: recordedBy,
     status:     body.status     ?? "completed",
@@ -84,5 +85,6 @@ export async function POST(req: NextRequest) {
     gifts_received: body.gifts_received ?? false,
     cara_analysis: null,
   });
+  auditFromRequest(req, { entityType: "contact_log", entityId: record.id, action: "create", performedBy: auth.userId, after: { ...record } });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

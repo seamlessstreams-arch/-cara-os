@@ -24,11 +24,16 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { cn, todayStr } from "@/lib/utils";
+import { cn, formatDate, todayStr } from "@/lib/utils";
 import { getStaffName, getYPName, STAFF, YOUNG_PEOPLE } from "@/lib/seed-data";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { FlatList, FlatListRow, FlatListRowDetail, type RowSeverity } from "@/components/ui/list-row";
-import type { NotifiableEventType, NotifiableStatus, NotifiableEvent } from "@/types/extended";
+import {
+  NOTIFIABLE_EVENT_LABELS as EVENT_LABELS, NOTIFIABLE_EVENT_TYPES as EVENT_TYPES, NOTIFIED_PARTY_LABELS,
+  type NotifiableEvent, type NotifiableEventType, type NotifiableNotification, type NotifiableStatus, type NotifiedParty,
+} from "@/types/extended";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { toast } from "sonner";
 
@@ -49,13 +54,46 @@ function useNotifiableEvents(childId?: string) {
 function useCreateNotifiableEvent() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<NotifiableEvent>) =>
+    mutationFn: (data: Omit<NotifiableEvent, "id" | "ofsted_status">) =>
       api.post(NOTIFIABLE_EVENTS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [NOTIFIABLE_EVENTS_KEY] }),
   });
 }
 
+function useRecordNotified(eventId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { party: NotifiedParty; notified_date: string; method: string; reference: string }) =>
+      api.patch<{ data: NotifiableEvent }>(`${NOTIFIABLE_EVENTS_API}/${eventId}`, data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [NOTIFIABLE_EVENTS_KEY] }),
+  });
+}
+
+const METHODS = ["Phone", "Email", "Portal", "Letter", "In person"];
+
 /* ── create form ─────────────────────────────────────────────────────── */
+
+const EMPTY_FORM = (reportedBy = "") => ({
+  date: todayStr(),
+  event_type: "" as NotifiableEventType | "",
+  child_id: "none",
+  summary: "",
+  detail: "",
+  immediate_action: "",
+  reported_by: reportedBy,
+  follow_up: "",
+  lesson_learned: "",
+  ofsted_notified: false,
+  ofsted_date: "",
+  ofsted_method: "",
+  ofsted_reference: "",
+  la_notified: false,
+  la_date: "",
+  la_method: "",
+  placing_notified: false,
+  placing_date: "",
+  placing_method: "",
+});
 
 function CreateNotifiableEventDialog({
   open,
@@ -70,95 +108,53 @@ function CreateNotifiableEventDialog({
   const { currentUser, identityUnresolved } = useAuthContext();
   const today = todayStr();
 
-  const [form, setForm] = useState({
-    date: today,
-    event_type: "" as NotifiableEventType | "",
-    child_id: "none",
-    summary: "",
-    detail: "",
-    immediate_action: "",
-    reported_by: "",
-    follow_up: "",
-    lesson_learned: "",
-    ofsted_notified: false,
-    ofsted_date: "",
-    ofsted_method: "Phone",
-    ofsted_reference: "",
-    la_notified: false,
-    la_date: "",
-    la_method: "Phone",
-    placing_notified: false,
-    placing_date: "",
-    placing_method: "Phone",
-  });
+  const [form, setForm] = useState(() => EMPTY_FORM(currentUser?.id));
 
   const set = (k: keyof typeof form, v: string | boolean) =>
     setForm((p) => ({ ...p, [k]: v }));
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.event_type || !form.summary.trim() || !form.detail.trim() || !form.immediate_action.trim()) {
       toast.error("Please fill in all required fields.");
       return;
     }
+    const halfFilled = [
+      form.ofsted_notified && !(form.ofsted_date && form.ofsted_method) && "Ofsted",
+      form.la_notified && !(form.la_date && form.la_method) && "the local authority",
+      form.placing_notified && !(form.placing_date && form.placing_method) && "the placing authority",
+    ].filter(Boolean);
+    if (halfFilled.length > 0) {
+      toast.error(`Please say when and how ${halfFilled.join(" and ")} was told.`);
+      return;
+    }
 
-    const ofstedStatus: NotifiableStatus =
-      form.ofsted_notified ? "notified_within_24h" : "pending";
+    // Whether Ofsted was told in time is worked out from these dates when it is saved.
+    const told = (notified: boolean, date: string, method: string, reference: string): NotifiableNotification =>
+      notified
+        ? { body: form.detail.trim(), notified_date: date, method, reference: reference.trim() || null }
+        : { body: "", notified_date: null, method: "", reference: null };
 
-    await createMutation.mutateAsync({
+    createMutation.mutate({
       date: form.date,
-      event_type: form.event_type as NotifiableEventType,
+      event_type: form.event_type,
       child_id: form.child_id === "none" ? null : form.child_id,
       summary: form.summary.trim(),
       detail: form.detail.trim(),
       immediate_action: form.immediate_action.trim(),
       reported_by: form.reported_by || currentUser?.id || "",
-      ofsted_status: ofstedStatus,
-      ofsted: {
-        body: form.detail.trim(),
-        notified_date: form.ofsted_notified ? form.ofsted_date || today : null,
-        method: form.ofsted_method,
-        reference: form.ofsted_reference || null,
-      },
-      local_authority: {
-        body: form.detail.trim(),
-        notified_date: form.la_notified ? form.la_date || today : null,
-        method: form.la_method,
-        reference: null,
-      },
-      placing: {
-        body: form.detail.trim(),
-        notified_date: form.placing_notified ? form.placing_date || today : null,
-        method: form.placing_method,
-        reference: null,
-      },
+      ofsted: told(form.ofsted_notified, form.ofsted_date, form.ofsted_method, form.ofsted_reference),
+      local_authority: told(form.la_notified, form.la_date, form.la_method, ""),
+      placing: told(form.placing_notified, form.placing_date, form.placing_method, ""),
       follow_up: form.follow_up.trim(),
       lesson_learned: form.lesson_learned.trim(),
+    }, {
+      onSuccess: () => {
+        toast.success(form.ofsted_notified ? "Notifiable event recorded" : "Notifiable event recorded. Ofsted still has to be told.");
+        setForm(EMPTY_FORM(currentUser?.id));
+        onClose();
+      },
     });
-
-    toast.success("Notifiable event recorded. Notification tracking updated.");
-    setForm({
-      date: today,
-      event_type: "",
-      child_id: "none",
-      summary: "",
-      detail: "",
-      immediate_action: "",
-      reported_by: currentUser?.id ?? "",
-      follow_up: "",
-      lesson_learned: "",
-      ofsted_notified: false,
-      ofsted_date: "",
-      ofsted_method: "Phone",
-      ofsted_reference: "",
-      la_notified: false,
-      la_date: "",
-      la_method: "Phone",
-      placing_notified: false,
-      placing_date: "",
-      placing_method: "Phone",
-    });
-    onClose();
   };
 
   return (
@@ -336,7 +332,7 @@ function CreateNotifiableEventDialog({
                 {n.notified && (
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <div className="space-y-1">
-                      <Label htmlFor="7dd1-date-notified" className="text-xs">Date notified</Label>
+                      <Label htmlFor="7dd1-date-notified" className="text-xs">Date notified *</Label>
                       <Input id="7dd1-date-notified"
                         type="date"
                         value={n.date}
@@ -346,13 +342,13 @@ function CreateNotifiableEventDialog({
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label htmlFor="7dd1-method" className="text-xs">Method</Label>
+                      <Label htmlFor="7dd1-method" className="text-xs">Method *</Label>
                       <Select value={n.method} onValueChange={n.setMethod}>
                         <SelectTrigger id="7dd1-method" className="h-8 text-xs">
-                          <SelectValue />
+                          <SelectValue placeholder="How?" />
                         </SelectTrigger>
                         <SelectContent>
-                          {["Phone", "Email", "Portal", "Letter", "In person"].map((m) => (
+                          {METHODS.map((m) => (
                             <SelectItem key={m} value={m} className="text-xs">{m}</SelectItem>
                           ))}
                         </SelectContent>
@@ -415,21 +411,80 @@ function CreateNotifiableEventDialog({
     </Dialog>
   );
 }
-const EVENT_TYPES = [
-  "death", "serious_illness", "serious_injury", "serious_incident",
-  "child_protection", "police_involvement", "absconding",
-  "allegation_against_staff", "restraint", "exclusion_from_school",
-  "fire", "outbreak", "significant_complaint", "ofsted_referral",
-] as const;
-const EVENT_LABELS: Record<NotifiableEventType, string> = {
-  death: "Death of a Child", serious_illness: "Serious Illness",
-  serious_injury: "Serious Injury", serious_incident: "Serious Incident",
-  child_protection: "Child Protection Issue", police_involvement: "Police Involvement",
-  absconding: "Child Absconding", allegation_against_staff: "Allegation Against Staff",
-  restraint: "Use of Restraint", exclusion_from_school: "School Exclusion",
-  fire: "Fire at the Home", outbreak: "Infectious Disease Outbreak",
-  significant_complaint: "Significant Complaint", ofsted_referral: "Ofsted Referral",
-};
+
+/* ── who has been told ───────────────────────────────────────────────── */
+
+function NotifiedCard({ event, party }: { event: NotifiableEvent; party: NotifiedParty }) {
+  const canRecord = usePermissions().can(PERMISSIONS.MANAGE_INCIDENTS);
+  const record = useRecordNotified(event.id);
+  const [open, setOpen] = useState(false);
+  const [told, setTold] = useState({ notified_date: "", method: "", reference: "" });
+  const { notified_date, method, reference } = event[party];
+  const field = `${event.id}-${party}`;
+
+  const save = () => {
+    if (!told.notified_date || !told.method) {
+      toast.error("Please say when and how they were told.");
+      return;
+    }
+    record.mutate({ party, ...told }, {
+      onSuccess: () => {
+        toast.success(`Recorded: ${NOTIFIED_PARTY_LABELS[party]} was told on ${formatDate(told.notified_date)}`);
+        setOpen(false);
+      },
+    });
+  };
+
+  return (
+    <div className={cn("rounded-lg border p-2.5 text-sm",
+      notified_date ? "bg-[--cs-success-bg] border-[--cs-success-soft]" : "bg-[--cs-risk-bg] border-[--cs-risk-soft]"
+    )}>
+      <div className="flex items-center gap-1 mb-1">
+        {notified_date ? <Send className="h-3 w-3 text-[--cs-success]" /> : <Clock className="h-3 w-3 text-[--cs-risk]" />}
+        <span className="font-medium">{NOTIFIED_PARTY_LABELS[party]}</span>
+      </div>
+      {notified_date ? (
+        <div className="text-xs text-muted-foreground">
+          <p>Notified: {formatDate(notified_date)}</p>
+          <p>Method: {method || "Not recorded"}</p>
+          {reference && <p>Ref: {reference}</p>}
+        </div>
+      ) : open ? (
+        <div className="space-y-1.5">
+          <Label htmlFor={`${field}-date`} className="text-xs">Date they were told *</Label>
+          <Input
+            id={`${field}-date`} type="date" className="h-8 text-xs bg-white"
+            min={event.date} max={todayStr()} value={told.notified_date}
+            onChange={(e) => setTold({ ...told, notified_date: e.target.value })}
+          />
+          <Label htmlFor={`${field}-method`} className="text-xs">How *</Label>
+          <Select value={told.method} onValueChange={(v) => setTold({ ...told, method: v })}>
+            <SelectTrigger id={`${field}-method`} className="h-8 text-xs bg-white"><SelectValue placeholder="Select…" /></SelectTrigger>
+            <SelectContent>
+              {METHODS.map((m) => <SelectItem key={m} value={m} className="text-xs">{m}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Label htmlFor={`${field}-reference`} className="text-xs">Reference (optional)</Label>
+          <Input
+            id={`${field}-reference`} className="h-8 text-xs bg-white"
+            value={told.reference} onChange={(e) => setTold({ ...told, reference: e.target.value })}
+          />
+          <div className="flex gap-2 pt-1">
+            <Button size="sm" className="h-7 text-xs" onClick={save} disabled={record.isPending}>{record.isPending ? "Saving…" : "Save"}</Button>
+            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setOpen(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <p className="text-xs text-[--cs-risk] font-medium">Not recorded as told</p>
+          {canRecord && (
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setOpen(true)}>Record that they were told</Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const NOTIFICATION_STATUS = ["pending", "notified_within_24h", "notified_late", "not_required"] as const;
 const STATUS_ROW: Record<NotifiableStatus, RowSeverity> = {
@@ -494,9 +549,9 @@ export default function NotifiableEventsPage() {
     { header: "Summary", accessor: (r: NotifiableEvent) => r.summary },
     { header: "Ofsted Status", accessor: (r: NotifiableEvent) => STATUS_LABELS[r.ofsted_status] },
     { header: "Ofsted Ref", accessor: (r: NotifiableEvent) => r.ofsted.reference ?? "" },
-    { header: "Ofsted Notified", accessor: (r: NotifiableEvent) => r.ofsted.notified_date ?? "Pending" },
-    { header: "LA Notified", accessor: (r: NotifiableEvent) => r.local_authority.notified_date ?? "Pending" },
-    { header: "SW Notified", accessor: (r: NotifiableEvent) => r.placing.notified_date ?? "Pending" },
+    { header: "Ofsted Notified", accessor: (r: NotifiableEvent) => r.ofsted.notified_date?.slice(0, 10) ?? "Not recorded" },
+    { header: "LA Notified", accessor: (r: NotifiableEvent) => r.local_authority.notified_date?.slice(0, 10) ?? "Not recorded" },
+    { header: "SW Notified", accessor: (r: NotifiableEvent) => r.placing.notified_date?.slice(0, 10) ?? "Not recorded" },
     { header: "Immediate Action", accessor: (r: NotifiableEvent) => r.immediate_action },
     { header: "Follow-Up", accessor: (r: NotifiableEvent) => r.follow_up },
     { header: "Lessons Learned", accessor: (r: NotifiableEvent) => r.lesson_learned },
@@ -619,7 +674,7 @@ export default function NotifiableEventsPage() {
                     <div className="min-w-0">
                       <p className="font-medium truncate">{EVENT_LABELS[evt.event_type]}</p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {evt.date} · {evt.child_id ? getYPName(evt.child_id) : "General"} · {getStaffName(evt.reported_by)}
+                        {formatDate(evt.date)} · {evt.child_id ? getYPName(evt.child_id) : "General"} · {getStaffName(evt.reported_by)}
                       </p>
                     </div>
                   </div>
@@ -644,46 +699,22 @@ export default function NotifiableEventsPage() {
                     </div>
                     <div className="rounded-lg bg-[--cs-info-bg] border border-[--cs-info-soft] p-3">
                       <p className="text-xs font-medium text-[--cs-info] mb-1">Immediate Action Taken</p>
-                      <p className="text-sm">{evt.immediate_action}</p>
+                      <p className="text-sm">{evt.immediate_action || "Not recorded"}</p>
                     </div>
 
                     {/* notification tracker */}
                     <div>
                       <p className="text-sm font-medium mb-2">Notification Tracker</p>
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                        {[
-                          { label: "Ofsted", data: evt.ofsted },
-                          { label: "Local Authority / LADO", data: evt.local_authority },
-                          { label: "Placing Authority / SW", data: evt.placing },
-                        ].map((n) => (
-                          <div key={n.label} className={cn("rounded-lg border p-2.5 text-sm",
-                            n.data.notified_date ? "bg-[--cs-success-bg] border-[--cs-success-soft]" : "bg-[--cs-risk-bg] border-[--cs-risk-soft]"
-                          )}>
-                            <div className="flex items-center gap-1 mb-1">
-                              {n.data.notified_date ? (
-                                <Send className="h-3 w-3 text-[--cs-success]" />
-                              ) : (
-                                <Clock className="h-3 w-3 text-[--cs-risk]" />
-                              )}
-                              <span className="font-medium">{n.label}</span>
-                            </div>
-                            {n.data.notified_date ? (
-                              <div className="text-xs text-muted-foreground">
-                                <p>Notified: {n.data.notified_date}</p>
-                                <p>Method: {n.data.method}</p>
-                                {n.data.reference && <p>Ref: {n.data.reference}</p>}
-                              </div>
-                            ) : (
-                              <p className="text-xs text-[--cs-risk] font-medium">Pending</p>
-                            )}
-                          </div>
+                        {(["ofsted", "local_authority", "placing"] as const).map((party) => (
+                          <NotifiedCard key={party} event={evt} party={party} />
                         ))}
                       </div>
                     </div>
 
                     <div className="rounded-lg bg-[--cs-warning-bg] border border-[--cs-warning-soft] p-3">
                       <p className="text-xs font-medium text-[--cs-warning] mb-1">Follow-Up Actions</p>
-                      <p className="text-sm">{evt.follow_up}</p>
+                      <p className="text-sm">{evt.follow_up || "None recorded"}</p>
                     </div>
 
                     <div className="rounded-lg bg-[--cs-success-bg] border border-[--cs-success-soft] p-3">
@@ -691,7 +722,7 @@ export default function NotifiableEventsPage() {
                         <FileText className="h-4 w-4 text-[--cs-success]" />
                         <p className="text-xs font-medium text-[--cs-success]">Lessons Learned</p>
                       </div>
-                      <p className="text-sm">{evt.lesson_learned}</p>
+                      <p className="text-sm">{evt.lesson_learned || "None recorded"}</p>
                     </div>
 
                     {evt.child_id && <SmartLinkPanel sourceType="notifiable_event" sourceId={evt.id} childId={evt.child_id} compact />}

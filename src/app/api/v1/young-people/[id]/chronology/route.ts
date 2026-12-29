@@ -4,8 +4,13 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
+import { careEventsDb, dal } from "@/lib/db";
 import { db } from "@/lib/db/store";
+import { loading } from "@/lib/http/storage-error";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
 import { withShiftAccess } from "@/lib/permissions/with-shift-access";
+import { readGenericRecords } from "@/lib/supabase/recording";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +56,23 @@ function severityFromBehaviour(dir: string): "routine" | "significant" | "critic
   return dir === "negative" ? "significant" : "routine";
 }
 
+/** Entries that have been submitted, each in its latest version. Drafts go first:
+ *  a half-finished amendment must not hide the entry it has not yet replaced. */
+async function submittedCareEvents(childId: string) {
+  const submitted = (await careEventsDb.careEvents.findByChild(childId)).filter((e) => e.status !== "draft");
+  const replaced = new Set(submitted.map((e) => e.previous_version_id));
+  return submitted.filter((e) => !replaced.has(e.id));
+}
+
+/** What these pages save on a live home. The dal reads some of them from other
+ *  tables, which the pages don't write to. */
+async function savedByItsPage<K extends "behaviourLog" | "riskAssessments" | "familyTimeSessions" | "lacReviews" | "appointments">(
+  list: K, childId: string,
+): Promise<ReturnType<(typeof db)[K]["findAll"]>> {
+  const all = isSupabaseEnabled() ? await readGenericRecords(list) : db[list].findAll();
+  return all.filter((record) => record.child_id === childId) as ReturnType<(typeof db)[K]["findAll"]>;
+}
+
 // Per-child chronology — child-record data, guarded by the permission engine.
 async function getChronology(
   _req: NextRequest,
@@ -70,9 +92,14 @@ async function getChronology(
 
   const items: ChronologyItem[] = [];
 
+  // Submitting a care event also writes it into the daily log and the chronology.
+  // It is one event, so it is listed once: as the care event.
+  const isCopy = (record: { care_event_id?: string | null }) =>
+    Boolean(record.care_event_id) && (!types.length || types.includes("care_event"));
+
   // ── Care Events ───────────────────────────────────────────────────────────
   if (!types.length || types.includes("care_event")) {
-    const events = db.careEvents.findByChild(childId);
+    const events = await submittedCareEvents(childId);
     for (const ev of events) {
       const isSig = ev.category === "safeguarding" || ev.category === "missing_episode"
         || ev.category === "physical_intervention" || ev.category === "restraint"
@@ -88,14 +115,14 @@ async function getChronology(
         severity:    isSig ? "significant" : "routine",
         category:    ev.category,
         staff_id:    ev.staff_id,
-        links:       [{ label: "Care Event", href: `/care-events` }],
+        links:       [{ label: "Care Event", href: `/care-events/${ev.id}` }],
       });
     }
   }
 
   // ── Incidents ─────────────────────────────────────────────────────────────
   if (!types.length || types.includes("incident")) {
-    const incidents = db.incidents.findAll().filter((i) => i.child_id === childId);
+    const incidents = (await dal.incidents.findAll({ child_id: childId })).filter((i) => i.child_id === childId);
     for (const inc of incidents) {
       items.push({
         id:          `inc:${inc.id}`,
@@ -115,7 +142,7 @@ async function getChronology(
 
   // ── Missing Episodes ──────────────────────────────────────────────────────
   if (!types.length || types.includes("missing_episode")) {
-    const missing = db.missingEpisodes.findByChild(childId);
+    const missing = (await dal.missingEpisodes.findAll({ child_id: childId })).filter((m) => m.child_id === childId);
     for (const ep of missing) {
       items.push({
         id:          `me:${ep.id}`,
@@ -124,8 +151,8 @@ async function getChronology(
         date:        ep.date_missing,
         time:        ep.time_missing ?? null,
         title:       `Missing from care${ep.date_returned ? " (returned)" : " — ACTIVE"}`,
-        summary:     `Risk level: ${ep.risk_level}. ${ep.return_interview_completed ? "Return interview completed." : "Return interview pending."} Duration: ${ep.duration_hours != null ? `${ep.duration_hours}h` : "ongoing"}`,
-        severity:    ep.risk_level === "critical" || ep.risk_level === "high" ? "critical" : "significant",
+        summary:     `${missingRiskLabel(ep.risk_level)}. ${ep.return_interview_completed ? "Return interview completed." : "Return interview pending."} Duration: ${ep.duration_hours != null ? `${ep.duration_hours}h` : "ongoing"}`,
+        severity:    ["critical", "high"].includes(missingRiskForScoring(ep.risk_level)) ? "critical" : "significant",
         category:    "missing",
         staff_id:    null,
         links:       [{ label: "Missing from Care", href: `/missing-from-care` }],
@@ -135,7 +162,7 @@ async function getChronology(
 
   // ── Behaviour Log ─────────────────────────────────────────────────────────
   if (!types.length || types.includes("behaviour_log")) {
-    const bhvr = db.behaviourLog.findByChild(childId);
+    const bhvr = await savedByItsPage("behaviourLog", childId);
     for (const b of bhvr) {
       items.push({
         id:          `bh:${b.id}`,
@@ -144,7 +171,7 @@ async function getChronology(
         date:        b.date,
         time:        b.time ?? null,
         title:       b.title || `Behaviour — ${b.direction}`,
-        summary:     `Antecedent: ${b.antecedent?.slice(0, 100) ?? "—"} · Outcome: ${b.outcome?.slice(0, 100) ?? "—"}`,
+        summary:     `Antecedent: ${b.antecedent?.slice(0, 100) || "—"} · Outcome: ${b.outcome?.slice(0, 100) || "—"}`,
         severity:    severityFromBehaviour(b.direction),
         category:    "behaviour",
         staff_id:    b.recorded_by ?? null,
@@ -155,7 +182,7 @@ async function getChronology(
 
   // ── Key Working Sessions ──────────────────────────────────────────────────
   if (!types.length || types.includes("key_working")) {
-    const sessions = db.keyWorkingSessions.findByChild(childId);
+    const sessions = await dal.keyWorkingSessions.findAll({ child_id: childId });
     for (const s of sessions) {
       items.push({
         id:          `kw:${s.id}`,
@@ -175,7 +202,7 @@ async function getChronology(
 
   // ── Daily Log (significant entries only) ──────────────────────────────────
   if (!types.length || types.includes("daily_log")) {
-    const logs = db.dailyLog.findByChild(childId).filter((l) => l.is_significant);
+    const logs = (await dal.dailyLog.findByChild(childId)).filter((l) => l.is_significant && !isCopy(l));
     for (const l of logs) {
       items.push({
         id:          `dl:${l.id}`,
@@ -195,7 +222,7 @@ async function getChronology(
 
   // ── Risk Assessments ──────────────────────────────────────────────────────
   if (!types.length || types.includes("risk_assessment")) {
-    const risks = db.riskAssessments.findByChild(childId);
+    const risks = await savedByItsPage("riskAssessments", childId);
     for (const r of risks) {
       items.push({
         id:          `ra:${r.id}`,
@@ -215,7 +242,7 @@ async function getChronology(
 
   // ── Chronology entries (manually recorded) ───────────────────────────────
   if (!types.length || types.includes("chronology_entry")) {
-    const entries = db.chronology.findByChild(childId);
+    const entries = (await dal.chronology.findByChild(childId)).filter((e) => !isCopy(e));
     for (const e of entries) {
       items.push({
         id:          `chr:${e.id}`,
@@ -236,7 +263,7 @@ async function getChronology(
 
   // ── Family time / contact ────────────────────────────────────────────────
   if (!types.length || types.includes("family_time")) {
-    const sessions = db.familyTimeSessions.findAll().filter((s) => s.child_id === childId);
+    const sessions = await savedByItsPage("familyTimeSessions", childId);
     for (const s of sessions) {
       const hasConcern = Array.isArray(s.concerns_raised) && s.concerns_raised.length > 0;
       const positives = Array.isArray(s.positive_observations) ? s.positive_observations.slice(0, 2).join("; ") : "";
@@ -258,7 +285,7 @@ async function getChronology(
 
   // ── LAC reviews ───────────────────────────────────────────────────────────
   if (!types.length || types.includes("lac_review")) {
-    const reviews = db.lacReviews.findByChild(childId);
+    const reviews = await savedByItsPage("lacReviews", childId);
     for (const r of reviews) {
       const recs = Array.isArray(r.recommendations) ? r.recommendations.length : 0;
       items.push({
@@ -279,7 +306,7 @@ async function getChronology(
 
   // ── Health appointments ───────────────────────────────────────────────────
   if (!types.length || types.includes("appointment")) {
-    const appts = db.appointments.findAll().filter((a) => a.child_id === childId);
+    const appts = await savedByItsPage("appointments", childId);
     for (const a of appts) {
       items.push({
         id:          `apt:${a.id}`,
@@ -299,7 +326,7 @@ async function getChronology(
 
   // ── Education records ─────────────────────────────────────────────────────
   if (!types.length || types.includes("education")) {
-    const edu = db.educationRecords.findByChild(childId);
+    const edu = await dal.educationRecords.findByChild(childId);
     for (const e of edu) {
       items.push({
         id:          `edu:${e.id}`,
@@ -323,8 +350,9 @@ async function getChronology(
   if (to)   filtered = filtered.filter((i) => i.date <= to);
 
   // ── Sort chronologically desc ─────────────────────────────────────────────
+  // A record saved without a date goes last.
   filtered.sort((a, b) => {
-    const dateComp = b.date.localeCompare(a.date);
+    const dateComp = (b.date ?? "").localeCompare(a.date ?? "");
     if (dateComp !== 0) return dateComp;
     return (b.time ?? "").localeCompare(a.time ?? "");
   });
@@ -350,4 +378,4 @@ async function getChronology(
   return NextResponse.json({ data: paged, stats, total });
 }
 
-export const GET = withShiftAccess("child_record", "view", getChronology);
+export const GET = withShiftAccess("child_record", "view", loading("This child's chronology", getChronology));

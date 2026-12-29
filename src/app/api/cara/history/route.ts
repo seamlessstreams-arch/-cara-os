@@ -10,6 +10,7 @@ import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
 
 import { seedDay } from "@/lib/seed-date";
 import type { SB as LooseSupabase } from "@/lib/supabase/loose-client";
+import { getRequestIdentity } from "@/lib/auth-guard";
 function loose(client: ReturnType<typeof createServerClient>): LooseSupabase {
   return client as unknown as LooseSupabase;
 }
@@ -29,8 +30,10 @@ export interface HistoryEntry {
 }
 
 export async function GET(req: NextRequest) {
+  // "My history" is the signed-in person's, never whoever the address names.
+  const identity = await getRequestIdentity(req);
+  if (identity instanceof NextResponse) return identity;
   const url = new URL(req.url);
-  const userId = url.searchParams.get("userId") ?? "";
   const days = Math.min(
     Number.parseInt(url.searchParams.get("days") ?? "30", 10) || 30,
     90,
@@ -39,13 +42,6 @@ export async function GET(req: NextRequest) {
     Number.parseInt(url.searchParams.get("limit") ?? "50", 10) || 50,
     200,
   );
-
-  if (!userId) {
-    return NextResponse.json(
-      { error: "userId query param is required" },
-      { status: 400 },
-    );
-  }
 
   if (!isSupabaseEnabled()) {
     return NextResponse.json({ data: getDemoHistory() });
@@ -62,18 +58,16 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await ((supabase.from("cara_requests")))
     .select(
-      "id, command_id, module, created_at, cara_outputs(id, status, confidence, generated_text, guardrail_flagged)",
+      "id, command_id, source_module, created_at, cara_outputs(id, status, confidence, generated_text)",
     )
-    .eq("user_id", userId)
+    .eq("user_id", identity.userId)
     .gte("created_at", cutoff.toISOString())
     .order("created_at", { ascending: false })
     .limit(limit);
 
   if (error) {
-      // A failed read is not an absence of records, and it is certainly not
-      // these invented ones. The table has no migration, so on live this is
-      // the path that runs — it used to answer with demo content that the
-      // page renders exactly as it renders real data.
+    // A failed read is not an absence of records, and it is certainly not the
+    // demo's invented ones, which the page can't tell from real data.
     return storageFailure("Cara history", error);
   }
 
@@ -81,14 +75,13 @@ export async function GET(req: NextRequest) {
   interface HistoryRow {
     id: string;
     command_id: string;
-    module: string | null;
+    source_module: string | null;
     created_at: string;
     cara_outputs?: {
       id: string;
       status: string;
       confidence: string | null;
       generated_text: string | null;
-      guardrail_flagged: boolean | null;
     }[];
   }
   const entries: HistoryEntry[] = (((data) as HistoryRow[] | null) ?? []).map((row) => {
@@ -96,7 +89,7 @@ export async function GET(req: NextRequest) {
     return {
       requestId: row.id,
       commandId: row.command_id,
-      module: row.module ?? "general",
+      module: row.source_module ?? "general",
       createdAt: row.created_at,
       output: output
         ? {
@@ -104,7 +97,7 @@ export async function GET(req: NextRequest) {
             status: output.status,
             confidence: output.confidence ?? "medium",
             generatedTextPreview: (output.generated_text ?? "").slice(0, 120),
-            guardrailFlagged: output.guardrail_flagged ?? false,
+            guardrailFlagged: false, // not stored
           }
         : null,
     };

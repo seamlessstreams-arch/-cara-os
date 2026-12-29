@@ -8,6 +8,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Button } from "@/components/ui/button";
@@ -188,7 +189,7 @@ export default function VisitorsFeedbackPage() {
           {[
             { label: "Total Feedback", value: totalFeedback, icon: MessageSquare, colour: "text-blue-600" },
             { label: "Average Rating", value: `${avgRating}/5`, icon: Star, colour: "text-amber-500" },
-            { label: "Positive Feedback", value: `${positivePercent}%`, icon: ThumbsUp, colour: "text-green-600" },
+            { label: "Positive Feedback", value: `${formatRate(positivePercent)}`, icon: ThumbsUp, colour: "text-green-600" },
             {
               label: "Concerns Raised",
               value: concernsRaised,

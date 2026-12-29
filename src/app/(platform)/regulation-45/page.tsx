@@ -52,8 +52,11 @@ import { cn, formatDate } from "@/lib/utils";
 import type { Reg45EvidenceItem, ManagerDecision } from "@/types/care-events";
 import type { Reg45EvidenceEnriched } from "@/lib/care-events/compliance-queues";
 import { api } from "@/hooks/use-api";
-import { useAuthContext } from "@/contexts/auth-context";
 import { toast } from "sonner";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { getStaffName } from "@/lib/seed-data";
+import { careToast } from "@/lib/toast";
 import Link from "next/link";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
@@ -96,6 +99,7 @@ function EvidenceItemCard({
   onDecide: (item: Reg45EvidenceEnriched) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const canDecide = usePermissions().can(PERMISSIONS.MANAGE_INSPECTION);
 
   return (
     <Card
@@ -149,7 +153,7 @@ function EvidenceItemCard({
 
             {item.reviewed_at && (
               <p className="text-xs text-slate-400 mt-0.5">
-                Reviewed {formatDate(item.reviewed_at)} by {item.reviewed_by}
+                Reviewed {formatDate(item.reviewed_at)} by {getStaffName(item.reviewed_by ?? "")}
               </p>
             )}
           </div>
@@ -163,7 +167,7 @@ function EvidenceItemCard({
             >
               {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </Button>
-            {item.manager_decision === "pending" && (
+            {canDecide && (item.manager_decision === "pending" || item.manager_decision === "deferred") && (
               <Button
                 size="sm"
                 className="h-7 text-xs"
@@ -173,7 +177,7 @@ function EvidenceItemCard({
                 Review
               </Button>
             )}
-            {(item.manager_decision === "approved" || item.manager_decision === "accepted") && (
+            {canDecide && (item.manager_decision === "approved" || item.manager_decision === "accepted") && (
               <Button
                 variant="outline"
                 size="sm"
@@ -230,7 +234,6 @@ function ReviewDialog({
   item: Reg45EvidenceEnriched;
   onClose: () => void;
 }) {
-  const { currentUser } = useAuthContext();
   const queryClient = useQueryClient();
   const decideMutation = useMutation({
     mutationFn: (payload: {
@@ -238,8 +241,7 @@ function ReviewDialog({
       manager_decision: ManagerDecision;
       manager_approved_text?: string;
       review_notes?: string;
-      reviewed_by: string;
-    }) => api.patch<{ data: Reg45EvidenceItem }>("/reg45-evidence", payload),
+    }) => api.patch<{ data: Reg45EvidenceItem; not_updated: string[] }>("/reg45-evidence", payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["reg45-evidence"] });
     },
@@ -249,7 +251,7 @@ function ReviewDialog({
   );
   const [reviewNotes, setReviewNotes] = useState(item.review_notes ?? "");
   const [decision, setDecision] = useState<ManagerDecision>(
-    item.manager_decision === "pending" ? "approved" : item.manager_decision
+    item.manager_decision === "pending" || item.manager_decision === "accepted" ? "approved" : item.manager_decision
   );
 
   const handleSubmit = () => {
@@ -257,23 +259,19 @@ function ReviewDialog({
       {
         id: item.id,
         manager_decision: decision,
-        manager_approved_text: decision === "approved" || decision === "accepted" ? approvedText : undefined,
+        manager_approved_text: decision === "approved" ? approvedText : undefined,
         review_notes: reviewNotes || undefined,
-        reviewed_by: currentUser?.id ?? "manager_default",
       },
       {
-        onSuccess: () => {
+        onSuccess: ({ not_updated }) => {
           const messages: Record<string, string> = {
             approved: "Evidence approved for Regulation 45 report",
-            accepted: "Evidence accepted for Regulation 45 report",
             rejected: "Evidence rejected",
             deferred: "Evidence deferred — will remain in queue",
           };
-          toast.success(messages[decision] ?? "Decision saved");
+          if (not_updated.length > 0) careToast.followUpIncomplete("Your decision", not_updated);
+          else toast.success(messages[decision] ?? "Decision saved");
           onClose();
-        },
-        onError: () => {
-          toast.error("Failed to save decision");
         },
       }
     );
@@ -466,6 +464,7 @@ function ReportBuilderTab({
   });
   const [narratives, setNarratives] = useState<Record<string, string>>({});
   const [expandedTheme, setExpandedTheme] = useState<string | null>(null);
+  const canDecide = usePermissions().can(PERMISSIONS.MANAGE_INSPECTION);
 
   const approvedItems: Reg45EvidenceEnriched[] = approvedData?.data ?? [];
   const allItems: Reg45EvidenceEnriched[] = allData?.data ?? [];
@@ -597,15 +596,17 @@ function ReportBuilderTab({
                                   </p>
                                 )}
                               </div>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 w-7 p-0 shrink-0"
-                                onClick={() => onDecide(item)}
-                                title="Edit approved text"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </Button>
+                              {canDecide && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 w-7 p-0 shrink-0"
+                                  onClick={() => onDecide(item)}
+                                  title="Edit approved text"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
                             </div>
                           </div>
                         ))}

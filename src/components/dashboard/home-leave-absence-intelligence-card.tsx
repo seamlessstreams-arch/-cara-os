@@ -98,7 +98,7 @@ export function HomeLeaveAbsenceIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.leave_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.leave_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.leave_score)}</span>
             )}
           </CardTitle>
         </div>

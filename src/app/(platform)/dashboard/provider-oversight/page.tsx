@@ -50,7 +50,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn, localMonthKey, daysFromNow } from "@/lib/utils";
+import { cn, localMonthKey, daysFromNow, formatDate } from "@/lib/utils";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { FeedError } from "@/components/audit/feed-error";
+import { useStaff, useStaffName } from "@/components/staff/staff-select";
+import { useChildren } from "@/components/young-people/child-select";
 import {
   Building2,
   Shield,
@@ -183,16 +187,17 @@ interface HomeData {
   name: string;
   manager: string;
   totalChildren: number;
-  capacity: number;
+  capacity: number | null;
   totalStaff: number;
-  inspectionReadiness: number;
+  /** Null when the home's summary has no figure: shown as not recorded, never as 0. */
+  inspectionReadiness: number | null;
   openRisks: number;
   seriousIncidents: number;
-  reg44Status: "completed" | "overdue" | "due_soon";
-  reg45Status: "completed" | "overdue" | "due_soon";
-  supervisionCompliance: number;
-  trainingCompliance: number;
-  recruitmentCompliance: number;
+  reg44Status: string | null;
+  reg45Status: string | null;
+  supervisionCompliance: number | null;
+  trainingCompliance: number | null;
+  recruitmentCompliance: number | null;
   overdueActions: number;
   complaints: number;
   missingEpisodes: number;
@@ -225,6 +230,31 @@ const ENTRY_TYPE_META: Record<string, { label: string; color: string }> = {
   escalation: { label: "Escalation", color: "bg-red-100 text-red-800" },
 };
 
+/** A home's summary can carry a status this page has no badge for ("current", "draft"), or none. */
+const regStatus = (status: string | null) => (status && REG_STATUS_META[status]) || {
+  label: status ? status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ") : "Not recorded",
+  color: "bg-slate-100 text-slate-700", icon: null,
+};
+
+const readinessColor = (score: number | null) =>
+  score === null ? "text-slate-500" : score >= 85 ? "text-green-600" : score >= 70 ? "text-amber-600" : "text-red-600";
+
+const percentColor = (percent: number) => (percent >= 90 ? "bg-green-500" : percent >= 75 ? "bg-amber-500" : "bg-red-500");
+
+function ComplianceBar({ icon: Icon, label, percent }: { icon: typeof Calendar; label: string; percent: number | null }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-sm">
+        <span className="flex items-center gap-1"><Icon className="h-3.5 w-3.5" />{label}</span>
+        <span className="font-medium">{percent === null ? "Not recorded" : `${percent}%`}</span>
+      </div>
+      <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+        {percent !== null && <div className={cn("h-full rounded-full", percentColor(percent))} style={{ width: `${percent}%` }} />}
+      </div>
+    </div>
+  );
+}
+
 // ── Demo Data ────────────────────────────────────────────────────────────────
 
 
@@ -232,11 +262,15 @@ const ENTRY_TYPE_META: Record<string, { label: string; color: string }> = {
 
 export default function ProviderOversightPage() {
   const homeName = useHomeName();
+  const live = isLiveTenant();
+  const childCount = useChildren().children.length;
+  const staffCount = useStaff().staff.length;
+  const nameOf = useStaffName();
   const [selectedHome, setSelectedHome] = useState<string>("all");
   const [oversightComment, setOversightComment] = useState("");
 
   /* ── API hooks ─────────────────────────────────────────────────────────── */
-  const { data: apiData } = useProviderSummaries();
+  const { data: apiData, error } = useProviderSummaries();
   const createSummary = useCreateProviderSummary();
   const { data: attentionData } = useAttentionItems();
   const { data: reg44Data } = useReg44Visits();
@@ -264,31 +298,34 @@ export default function ProviderOversightPage() {
       return rich.richSummaries as HomeData[];
     }
     if (apiData?.persisted && Array.isArray(apiData.summaries) && apiData.summaries.length > 0) {
-      return (apiData.summaries as Record<string, unknown>[]).map((row) => ({
-        id: row.id as string,
-        name: (row.home_id as string) ?? "",
-        manager: (row.created_by as string) ?? "",
-        totalChildren: (row.occupancy as number) ?? 0,
-        capacity: 0,
-        totalStaff: (row.staffing_level as number) ?? 0,
-        inspectionReadiness: 0,
-        openRisks: (row.incident_count as number) ?? 0,
-        seriousIncidents: 0,
-        reg44Status: (row.reg44_status as HomeData["reg44Status"]) ?? "due_soon",
-        reg45Status: (row.reg45_status as HomeData["reg45Status"]) ?? "due_soon",
-        supervisionCompliance: 0,
-        trainingCompliance: 0,
-        recruitmentCompliance: 0,
-        overdueActions: 0,
-        complaints: (row.complaint_count as number) ?? 0,
-        missingEpisodes: 0,
-        caraRiskFlags: [],
-        lastReviewed: (row.summary_date as string) ?? "",
-      }));
+      // A row is kept for each period; the newest is the home as it stands.
+      const row = apiData.summaries[0] as Record<string, unknown>;
+      const figure = (value: unknown) => (value === null || value === undefined ? null : Number(value));
+      return [{
+        id: row.home_id as string,
+        name: homeName,
+        manager: "",
+        totalChildren: childCount,
+        capacity: null,
+        totalStaff: staffCount,
+        inspectionReadiness: figure(row.inspection_readiness_score),
+        openRisks: figure(row.open_risks_count) ?? 0,
+        seriousIncidents: figure(row.serious_incidents_count) ?? 0,
+        reg44Status: (row.reg44_status as string) ?? null,
+        reg45Status: (row.reg45_status as string) ?? null,
+        supervisionCompliance: figure(row.supervision_compliance_pct),
+        trainingCompliance: figure(row.training_compliance_pct),
+        recruitmentCompliance: figure(row.recruitment_compliance_pct),
+        overdueActions: figure(row.overdue_actions_count) ?? 0,
+        complaints: figure(row.complaints_open) ?? 0,
+        missingEpisodes: figure(row.missing_episodes) ?? 0,
+        caraRiskFlags: (row.aria_risk_flags as string[]) ?? [],
+        lastReviewed: (row.ri_reviewed_at as string) ?? "",
+      }];
     }
     return [];
   // eslint-disable-next-line react-hooks/exhaustive-deps -- rich is derived from apiData
-  }, [apiData]);
+  }, [apiData, homeName, childCount, staffCount]);
   // The oversight log stands on its own — show it whenever the API returns one
   // (live: from ri_oversight_notes; demo: the seeded log). It no longer waits on
   // richSummaries, which only the demo response carries.
@@ -345,22 +382,11 @@ export default function ProviderOversightPage() {
       evidenceCount >= 10 ? 15 : Math.round((evidenceCount / 10) * 15),
       criticalOpen === 0 ? 20 : Math.max(0, 20 - criticalOpen * 5),
     ];
-    const overallReadiness = factors.reduce((a, b) => a + b, 0);
+    // The sum gives a home with no records 55%, so a live home shows only the figure in its own summary.
+    const overallReadiness = live ? homes[0]?.inspectionReadiness ?? null : factors.reduce((a, b) => a + b, 0);
 
     return { children, staff, openRisks, seriousIncidents, overallReadiness };
-  }, [homes, reg44Data, reg45Data, competenceData, voiceData, evidenceData, attentionData]);
-
-  const getReadinessColor = (score: number) => {
-    if (score >= 85) return "text-green-600";
-    if (score >= 70) return "text-amber-600";
-    return "text-red-600";
-  };
-
-  const getComplianceColor = (percent: number) => {
-    if (percent >= 90) return "bg-green-500";
-    if (percent >= 75) return "bg-amber-500";
-    return "bg-red-500";
-  };
+  }, [live, homes, reg44Data, reg45Data, competenceData, voiceData, evidenceData, attentionData]);
 
   return (
     <PageShell
@@ -371,7 +397,7 @@ export default function ProviderOversightPage() {
       <div className="space-y-6">
         {/* Home Selector */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <Select value={selectedHome} onValueChange={setSelectedHome}>
+          {live ? <p className="text-sm font-medium">{homeName}</p> : <Select value={selectedHome} onValueChange={setSelectedHome}>
             <SelectTrigger className="w-[220px]">
               <SelectValue placeholder="Select home" />
             </SelectTrigger>
@@ -381,47 +407,49 @@ export default function ProviderOversightPage() {
               <SelectItem value="birch-lodge">Birch Lodge</SelectItem>
               <SelectItem value="willow-place">Willow Place</SelectItem>
             </SelectContent>
-          </Select>
+          </Select>}
           <div className="flex items-center gap-2">
             <PrintButton title="Provider Oversight" label="Export Report" variant="outline" size="sm" />
           </div>
         </div>
+
+        {error && <Card><FeedError error={error} /></Card>}
 
         {/* Provider-Level Summary */}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <Card>
             <CardContent className="p-4 text-center">
               <Users className="h-5 w-5 text-blue-600 mx-auto mb-1" />
-              <p className="text-2xl font-bold">{totals.children}</p>
+              <p className="text-2xl font-bold">{live ? childCount : totals.children}</p>
               <p className="text-xs text-muted-foreground">Total Children</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
               <UserCheck className="h-5 w-5 text-indigo-600 mx-auto mb-1" />
-              <p className="text-2xl font-bold">{totals.staff}</p>
+              <p className="text-2xl font-bold">{live ? staffCount : totals.staff}</p>
               <p className="text-xs text-muted-foreground">Total Staff</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
               <AlertTriangle className="h-5 w-5 text-amber-600 mx-auto mb-1" />
-              <p className="text-2xl font-bold">{totals.openRisks}</p>
+              <p className="text-2xl font-bold">{homes.length ? totals.openRisks : "—"}</p>
               <p className="text-xs text-muted-foreground">Open Risks</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
               <Shield className="h-5 w-5 text-red-600 mx-auto mb-1" />
-              <p className="text-2xl font-bold">{totals.seriousIncidents}</p>
+              <p className="text-2xl font-bold">{homes.length ? totals.seriousIncidents : "—"}</p>
               <p className="text-xs text-muted-foreground">Serious Incidents</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
-              <BarChart3 className={cn("h-5 w-5 mx-auto mb-1", getReadinessColor(totals.overallReadiness))} />
-              <p className={cn("text-2xl font-bold", getReadinessColor(totals.overallReadiness))}>
-                {totals.overallReadiness}%
+              <BarChart3 className={cn("h-5 w-5 mx-auto mb-1", readinessColor(totals.overallReadiness))} />
+              <p className={cn("text-2xl font-bold", readinessColor(totals.overallReadiness))}>
+                {totals.overallReadiness === null ? "—" : `${totals.overallReadiness}%`}
               </p>
               <p className="text-xs text-muted-foreground">Overall Readiness</p>
             </CardContent>
@@ -430,12 +458,15 @@ export default function ProviderOversightPage() {
 
         {/* Per-Home Cards */}
         <div className="grid gap-4 lg:grid-cols-1">
+          {apiData && homes.length === 0 && (
+            <Card><CardContent className="p-4 text-sm text-muted-foreground">No summary has been recorded for this home yet.</CardContent></Card>
+          )}
           {filteredHomes.map((home) => (
             <Card
               key={home.id}
               className={cn(
-                home.inspectionReadiness < 70 && "border-red-200",
-                home.inspectionReadiness >= 85 && "border-green-200"
+                home.inspectionReadiness !== null && home.inspectionReadiness < 70 && "border-red-200",
+                home.inspectionReadiness !== null && home.inspectionReadiness >= 85 && "border-green-200"
               )}
             >
               <CardHeader>
@@ -445,11 +476,11 @@ export default function ProviderOversightPage() {
                     {home.name}
                   </CardTitle>
                   <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-xs">
+                    {home.manager && <Badge variant="outline" className="text-xs">
                       Manager: {home.manager}
-                    </Badge>
+                    </Badge>}
                     <Badge variant="outline" className="text-xs">
-                      {home.totalChildren}/{home.capacity} occupancy
+                      {home.capacity === null ? `${home.totalChildren} children` : `${home.totalChildren}/${home.capacity} occupancy`}
                     </Badge>
                   </div>
                 </div>
@@ -459,12 +490,12 @@ export default function ProviderOversightPage() {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-medium">Inspection Readiness</span>
-                    <span className={cn("text-sm font-bold", getReadinessColor(home.inspectionReadiness))}>
-                      {home.inspectionReadiness}%
+                    <span className={cn("text-sm font-bold", readinessColor(home.inspectionReadiness))}>
+                      {home.inspectionReadiness === null ? "Not recorded" : `${home.inspectionReadiness}%`}
                     </span>
                   </div>
                   <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-                    <div
+                    {home.inspectionReadiness !== null && <div
                       className={cn(
                         "h-full rounded-full transition-all",
                         home.inspectionReadiness >= 85
@@ -474,7 +505,7 @@ export default function ProviderOversightPage() {
                           : "bg-red-500"
                       )}
                       style={{ width: `${home.inspectionReadiness}%` }}
-                    />
+                    />}
                   </div>
                 </div>
 
@@ -510,73 +541,31 @@ export default function ProviderOversightPage() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="flex items-center justify-between border rounded-lg p-3">
                     <span className="text-sm">Reg 44 Visit</span>
-                    <Badge className={cn("text-xs flex items-center gap-1", REG_STATUS_META[home.reg44Status].color)}>
-                      {REG_STATUS_META[home.reg44Status].icon}
-                      {REG_STATUS_META[home.reg44Status].label}
+                    <Badge className={cn("text-xs flex items-center gap-1", regStatus(home.reg44Status).color)}>
+                      {regStatus(home.reg44Status).icon}
+                      {regStatus(home.reg44Status).label}
                     </Badge>
                   </div>
                   <div className="flex items-center justify-between border rounded-lg p-3">
                     <span className="text-sm">Reg 45 Report</span>
-                    <Badge className={cn("text-xs flex items-center gap-1", REG_STATUS_META[home.reg45Status].color)}>
-                      {REG_STATUS_META[home.reg45Status].icon}
-                      {REG_STATUS_META[home.reg45Status].label}
+                    <Badge className={cn("text-xs flex items-center gap-1", regStatus(home.reg45Status).color)}>
+                      {regStatus(home.reg45Status).icon}
+                      {regStatus(home.reg45Status).label}
                     </Badge>
                   </div>
                 </div>
 
                 {/* Compliance Bars */}
                 <div className="space-y-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="flex items-center gap-1">
-                        <Calendar className="h-3.5 w-3.5" />
-                        Supervision Compliance
-                      </span>
-                      <span className="font-medium">{home.supervisionCompliance}%</span>
-                    </div>
-                    <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                      <div
-                        className={cn("h-full rounded-full", getComplianceColor(home.supervisionCompliance))}
-                        style={{ width: `${home.supervisionCompliance}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="flex items-center gap-1">
-                        <GraduationCap className="h-3.5 w-3.5" />
-                        Training Compliance
-                      </span>
-                      <span className="font-medium">{home.trainingCompliance}%</span>
-                    </div>
-                    <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                      <div
-                        className={cn("h-full rounded-full", getComplianceColor(home.trainingCompliance))}
-                        style={{ width: `${home.trainingCompliance}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="flex items-center gap-1">
-                        <UserCheck className="h-3.5 w-3.5" />
-                        Recruitment Compliance
-                      </span>
-                      <span className="font-medium">{home.recruitmentCompliance}%</span>
-                    </div>
-                    <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                      <div
-                        className={cn("h-full rounded-full", getComplianceColor(home.recruitmentCompliance))}
-                        style={{ width: `${home.recruitmentCompliance}%` }}
-                      />
-                    </div>
-                  </div>
+                  <ComplianceBar icon={Calendar} label="Supervision Compliance" percent={home.supervisionCompliance} />
+                  <ComplianceBar icon={GraduationCap} label="Training Compliance" percent={home.trainingCompliance} />
+                  <ComplianceBar icon={UserCheck} label="Recruitment Compliance" percent={home.recruitmentCompliance} />
                 </div>
 
                 {/* Complaints */}
                 <div className="flex items-center gap-4 text-sm">
                   <span className="text-muted-foreground">Complaints: <span className="font-medium text-[var(--cs-navy)]">{home.complaints}</span></span>
-                  <span className="text-muted-foreground">Last reviewed: <span className="font-medium text-[var(--cs-navy)]">{new Date(home.lastReviewed).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span></span>
+                  <span className="text-muted-foreground">Last reviewed: <span className="font-medium text-[var(--cs-navy)]">{formatDate(home.lastReviewed) || "not yet"}</span></span>
                 </div>
 
                 {/* Cara Risk Flags */}
@@ -667,6 +656,7 @@ export default function ProviderOversightPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {apiData && oversightLog.length === 0 && <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>}
             <div className="space-y-3">
               {oversightLog.map((entry) => (
                 <div
@@ -683,7 +673,7 @@ export default function ProviderOversightPage() {
                       </Badge>
                       <span className="text-xs text-muted-foreground font-medium">{entry.home}</span>
                       <span className="text-xs text-muted-foreground">
-                        {new Date(entry.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                        {formatDate(entry.date)}
                       </span>
                     </div>
                     <Badge
@@ -697,7 +687,7 @@ export default function ProviderOversightPage() {
                     </Badge>
                   </div>
                   <p className="text-sm">{entry.content}</p>
-                  <p className="text-xs text-muted-foreground">By: {entry.author}</p>
+                  <p className="text-xs text-muted-foreground">By: {live ? nameOf(entry.author) : entry.author}</p>
                 </div>
               ))}
             </div>

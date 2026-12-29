@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef } from "react";
+import Link from "next/link";
 import { currentUserId } from "@/lib/auth/current-user";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
@@ -16,20 +17,12 @@ import {
   Shield,
   Building,
   Users,
-  Key,
   Globe,
-  CheckCircle2,
   Save,
-  Smartphone,
   Lock,
-  Eye,
-  EyeOff,
-  Database,
   FileText,
   Zap,
-  Monitor,
   User,
-  X,
   Palette,
   Upload,
   AlertCircle,
@@ -37,7 +30,8 @@ import {
   ChevronUp,
   Clock,
 } from "lucide-react";
-import { HOME } from "@/lib/seed-data";
+import { ROLE_LABELS } from "@/lib/constants";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { api } from "@/hooks/use-api";
 import type { StaffMember } from "@/types";
 
@@ -99,24 +93,6 @@ const BRANDING_KEYS = {
 
 type SettingsTab = "profile" | "home" | "notifications" | "security" | "roles" | "integrations" | "branding";
 
-const NOTIFICATION_DEFS = [
-  { label: "Task assigned to you",           key: "task_assigned",    enabled: true  },
-  { label: "Task overdue",                   key: "task_overdue",     enabled: true  },
-  { label: "Incident logged",                key: "incident_logged",  enabled: true  },
-  { label: "Leave request pending approval", key: "leave_pending",    enabled: true  },
-  { label: "Training expiring soon",         key: "training_expiring",enabled: true  },
-  { label: "Supervision due",                key: "supervision_due",  enabled: true  },
-  { label: "Document requires sign-off",     key: "doc_sign",         enabled: true  },
-  { label: "New candidate in pipeline",      key: "recruitment",      enabled: false },
-  { label: "Expense claim submitted",        key: "expense",          enabled: false },
-  { label: "Open shift published",           key: "open_shift",       enabled: true  },
-];
-
-const ROLE_OPTIONS = [
-  "registered_manager","responsible_individual","deputy_manager",
-  "team_leader","residential_care_worker","bank_staff","admin",
-];
-
 const TABS_CFG: { id: SettingsTab; label: string; icon: React.ElementType }[] = [
   { id: "profile",       label: "My Profile",   icon: User     },
   { id: "home",          label: "Home Details",  icon: Building },
@@ -127,77 +103,44 @@ const TABS_CFG: { id: SettingsTab; label: string; icon: React.ElementType }[] = 
   { id: "branding",      label: "Branding",      icon: Palette  },
 ];
 
-function SavedBanner({ show }: { show: boolean }) {
-  if (!show) return null;
+/** Says so plainly where a setting can't be changed, rather than a Save button
+ *  that saves nothing. */
+function NotYet({ children }: { children: React.ReactNode }) {
+  return <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{children}</p>;
+}
+
+/** One fact on a record that can be read here but not changed. */
+function Fact({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-800 font-medium">
-      <CheckCircle2 className="h-4 w-4 shrink-0" />Changes saved successfully.
+    <div>
+      <div className="text-xs font-semibold text-slate-700 mb-1">{label}</div>
+      <div className="text-sm text-slate-900">{value || "Not recorded"}</div>
     </div>
   );
 }
 
 function IntegrationsTab() {
   const list = [
-    { name: "Supabase",      desc: "Database & authentication backend",        icon: Database },
-    { name: "BrightHR",      desc: "Legacy HR data sync via Chrome extension", icon: Zap      },
-    { name: "Sage Payroll",  desc: "Payroll export integration",               icon: FileText },
-    { name: "DBS Update Service", desc: "Online DBS status checks",            icon: Globe    },
-    { name: "Ofsted Portal", desc: "Inspection reporting and notifications",   icon: Shield   },
+    { name: "BrightHR",           desc: "HR records",                              icon: Zap      },
+    { name: "Sage Payroll",       desc: "Payroll. Timesheets can export a file for it.", icon: FileText },
+    { name: "DBS Update Service", desc: "Online DBS status checks",                icon: Globe    },
+    { name: "Ofsted Portal",      desc: "Inspection reporting and notifications",  icon: Shield   },
   ];
-  const [statuses, setStatuses] = React.useState<Record<string, "connected" | "not_connected">>({
-    Supabase: "connected", BrightHR: "connected",
-    "Sage Payroll": "not_connected", "DBS Update Service": "not_connected", "Ofsted Portal": "not_connected",
-  });
-  const [modal, setModal] = React.useState<string | null>(null);
-  const [cfg, setCfg] = React.useState("");
-
-  function save() {
-    if (modal) { setStatuses((p) => ({ ...p, [modal]: "connected" })); setModal(null); setCfg(""); }
-  }
-
   return (
     <div className="space-y-4">
-      {list.map(({ name, desc, icon: Icon }) => {
-        const connected = statuses[name] === "connected";
-        return (
-          <div key={name} className="rounded-2xl border border-slate-200 bg-white p-4 flex items-center gap-4">
-            <div className="h-12 w-12 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
-              <Icon className="h-6 w-6 text-slate-600" />
-            </div>
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-900">{name}</div>
-              <div className="text-xs text-slate-500">{desc}</div>
-            </div>
-            <Badge className={cn("text-[10px] rounded-full", connected ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500")}>
-              {connected ? "Connected" : "Not connected"}
-            </Badge>
-            <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setModal(name)}>
-              {connected ? "Configure" : "Connect"}
-            </Button>
+      <NotYet>Cara can&apos;t be connected to other services from here yet.</NotYet>
+      {list.map(({ name, desc, icon: Icon }) => (
+        <div key={name} className="rounded-2xl border border-slate-200 bg-white p-4 flex items-center gap-4">
+          <div className="h-12 w-12 rounded-xl bg-slate-100 flex items-center justify-center shrink-0">
+            <Icon className="h-6 w-6 text-slate-600" />
           </div>
-        );
-      })}
-      {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm mx-4 p-6 space-y-5 overflow-y-auto overflow-x-hidden max-h-[calc(100dvh-2rem)]">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-base font-semibold text-slate-900">{statuses[modal] === "connected" ? "Configure" : "Connect"} {modal}</div>
-                <div className="text-xs text-slate-500 mt-0.5">Enter API key for {modal}.</div>
-              </div>
-              <button onClick={() => setModal(null)} className="text-slate-400 hover:text-slate-600"><X className="h-5 w-5" /></button>
-            </div>
-            <div className="space-y-2">
-              <label htmlFor="2d3b-api-key" className="text-xs font-medium text-slate-700">API Key</label>
-              <input id="2d3b-api-key" className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" value={cfg} onChange={(e) => setCfg(e.target.value)} placeholder="Enter API key…" />
-            </div>
-            <div className="flex gap-3 pt-1">
-              <Button variant="outline" className="flex-1" onClick={() => setModal(null)}>Cancel</Button>
-              <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700" onClick={save} disabled={!cfg}>Save</Button>
-            </div>
+          <div className="flex-1">
+            <div className="text-sm font-semibold text-slate-900">{name}</div>
+            <div className="text-xs text-slate-500">{desc}</div>
           </div>
+          <Badge className="text-[10px] rounded-full bg-slate-100 text-slate-500">Not connected</Badge>
         </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -606,69 +549,14 @@ export default function SettingsPage() {
   const { currentUser } = useAuthContext();
   const staffQ = useStaff();
   const allStaff = (staffQ.data?.data ?? []).filter((s) => s.is_active);
-  const me = allStaff.find((s) => s.id === (currentUser?.id ?? currentUserId())) ?? allStaff[0];
+  const me = allStaff.find((s) => s.id === (currentUser?.id ?? currentUserId()));
+  const homeQ = useQuery({
+    queryKey: ["home-profile"],
+    queryFn: () => api.get<{ data: { home: { name: string; address: string; ofsted_urn: string } | null } }>("/home-profile").then((r) => r.data),
+  });
+  const home = homeQ.data?.home;
 
   const [tab, setTab] = useState<SettingsTab>("profile");
-  const [profile, setProfile] = useState({ first_name: "", last_name: "", email: "", phone: "", payroll_id: "", avatar_url: null as string | null });
-  const [profileSaved, setProfileSaved] = useState(false);
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const photoInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (me) setProfile({ first_name: me.first_name ?? "", last_name: me.last_name ?? "", email: me.email ?? "", phone: me.phone ?? "", payroll_id: me.payroll_id ?? "", avatar_url: me.avatar_url ?? null });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me?.id]);
-
-  // 3MB cap matches the SmartUpload data-URL pipeline elsewhere in the app —
-  // above that, an inline base64 blob starts to bloat the JSON payload the
-  // save posts. Object storage is a follow-up (see project_document_upload_storage).
-  const PHOTO_MAX_BYTES = 3 * 1024 * 1024;
-  function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
-    setPhotoError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) { setPhotoError("Choose an image file (JPG, PNG, GIF, WebP)."); e.target.value = ""; return; }
-    if (file.size > PHOTO_MAX_BYTES) { setPhotoError(`Photo is ${(file.size / 1024 / 1024).toFixed(1)} MB — max is 3 MB.`); e.target.value = ""; return; }
-    const reader = new FileReader();
-    reader.onload = () => setProfile((p) => ({ ...p, avatar_url: typeof reader.result === "string" ? reader.result : null }));
-    reader.readAsDataURL(file);
-    e.target.value = "";
-  }
-  function handleRemovePhoto() { setProfile((p) => ({ ...p, avatar_url: null })); setPhotoError(null); }
-
-  const [homeForm, setHomeForm] = useState({
-    name: HOME.name ?? "", ofsted_urn: HOME.ofsted_urn ?? "", address: HOME.address ?? "",
-    phone: HOME.phone ?? "", max_beds: String(HOME.max_beds ?? ""),
-    last_inspection_date: HOME.last_inspection_date ?? "", last_inspection_grade: HOME.last_inspection_grade ?? "",
-  });
-  const [homeSaved, setHomeSaved] = useState(false);
-
-  const [notifications, setNotifications] = useState<Record<string, boolean>>(
-    Object.fromEntries(NOTIFICATION_DEFS.map((n) => [n.key, n.enabled])),
-  );
-  const [notifSaved, setNotifSaved] = useState(false);
-
-  const [pwForm, setPwForm] = useState({ current: "", next: "", confirm: "" });
-  const [showPw, setShowPw] = useState(false);
-  const [pwError, setPwError] = useState<string | null>(null);
-  const [pwSaved, setPwSaved] = useState(false);
-  const [signedOut, setSignedOut] = useState<Set<string>>(new Set());
-
-  const [roles, setRoles] = useState<Record<string, string>>({});
-  const [rolesSaved, setRolesSaved] = useState(false);
-
-  function flash(setter: (v: boolean) => void) { setter(true); setTimeout(() => setter(false), 3500); }
-  const handleSaveProfile = () => flash(setProfileSaved);
-  const handleSaveHome    = () => flash(setHomeSaved);
-  const handleSaveNotifs  = () => flash(setNotifSaved);
-  const handleSaveRoles   = () => flash(setRolesSaved);
-
-  function handleUpdatePw() {
-    if (!pwForm.current || !pwForm.next || !pwForm.confirm) { setPwError("All fields required."); return; }
-    if (pwForm.next.length < 8) { setPwError("Min 8 characters."); return; }
-    if (pwForm.next !== pwForm.confirm) { setPwError("Passwords don't match."); return; }
-    setPwError(null); setPwForm({ current: "", next: "", confirm: "" }); flash(setPwSaved);
-  }
 
   return (
     <PageShell title="Settings" subtitle="Account, home configuration, and preferences" caraContext={{ pageTitle: "Settings", sourceType: "general" }} showQuickCreate={false} actions={<CaraStudioQuickActionButton context={{ record_type: "uploaded_document" }} />}>
@@ -685,67 +573,52 @@ export default function SettingsPage() {
 
         <div className="flex-1 min-w-0 space-y-5">
 
-          {tab === "profile" && me && (
+          {tab === "profile" && (
             <Card>
               <CardHeader><CardTitle>My Profile</CardTitle></CardHeader>
               <CardContent className="space-y-6">
-                <div className="flex items-center gap-5">
-                  <Avatar name={me.full_name} src={profile.avatar_url} size="xl" />
-                  <div>
-                    <div className="text-lg font-bold text-slate-900">{me.full_name}</div>
-                    <div className="text-sm text-slate-500">{me.job_title}</div>
-                    <div className="mt-2 flex items-center gap-2">
-                      <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => photoInputRef.current?.click()}>
-                        <Upload className="h-3 w-3 mr-1" />Change photo
-                      </Button>
-                      {profile.avatar_url && (
-                        <Button size="sm" variant="ghost" className="h-8 text-xs text-slate-500" onClick={handleRemovePhoto}>
-                          <X className="h-3 w-3 mr-1" />Remove
-                        </Button>
-                      )}
+                {staffQ.isLoading ? (
+                  <p className="text-sm text-slate-500">Loading…</p>
+                ) : !me ? (
+                  <p className="text-sm text-slate-500">Your staff record couldn&apos;t be loaded.</p>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-5">
+                      <Avatar name={me.full_name} src={me.avatar_url} size="xl" />
+                      <div>
+                        <div className="text-lg font-bold text-slate-900">{me.full_name}</div>
+                        <div className="text-sm text-slate-500">{me.job_title}</div>
+                      </div>
                     </div>
-                    {photoError && <p className="mt-1.5 text-xs text-red-600">{photoError}</p>}
-                    <input ref={photoInputRef} type="file" accept="image/*" className="hidden" onChange={handlePhotoChange} />
-                  </div>
-                </div>
-                <SavedBanner show={profileSaved} />
-                <div className="grid grid-cols-2 gap-4">
-                  {[
-                    { label: "First name", key: "first_name" as const },
-                    { label: "Last name",  key: "last_name"  as const },
-                    { label: "Email",      key: "email"      as const },
-                    { label: "Phone",      key: "phone"      as const },
-                    { label: "Payroll ID", key: "payroll_id" as const },
-                  ].map(({ label, key }) => (
-                    <div key={key}>
-                      <label className="text-xs font-semibold text-slate-700 block mb-1">{label}</label>
-                      <Input value={profile[key]} onChange={(e) => setProfile((p) => ({ ...p, [key]: e.target.value }))} />
+                    <div className="grid grid-cols-2 gap-4">
+                      <Fact label="Email" value={me.email} />
+                      <Fact label="Phone" value={me.phone} />
+                      <Fact label="Payroll ID" value={me.payroll_id} />
+                      <Fact label="Role" value={ROLE_LABELS[me.role]} />
                     </div>
-                  ))}
-                  <div>
-                    <label htmlFor="2d3b-role" className="text-xs font-semibold text-slate-700 block mb-1">Role</label>
-                    <Input id="2d3b-role" value={me.job_title} disabled className="bg-slate-50" />
-                  </div>
-                </div>
-                <Button className="w-full" onClick={handleSaveProfile}><Save className="h-4 w-4 mr-2" />Save Changes</Button>
+                    <NotYet>These come from your staff record and can&apos;t be changed here yet. If something is wrong, tell your manager.</NotYet>
+                  </>
+                )}
               </CardContent>
             </Card>
           )}
 
           {tab === "home" && (
             <Card>
-              <CardHeader><CardTitle>Home Details — {HOME.name}</CardTitle></CardHeader>
-              <CardContent className="space-y-4">
-                <SavedBanner show={homeSaved} />
-                <div className="grid grid-cols-2 gap-4">
-                  {([ { label: "Home name", key: "name" }, { label: "Ofsted URN", key: "ofsted_urn" }, { label: "Address", key: "address" }, { label: "Phone", key: "phone" }, { label: "Max beds", key: "max_beds" }, { label: "Last inspection", key: "last_inspection_date" }, { label: "Last grade", key: "last_inspection_grade" } ] as { label: string; key: keyof typeof homeForm }[]).map(({ label, key }) => (
-                    <div key={key}>
-                      <label className="text-xs font-semibold text-slate-700 block mb-1">{label}</label>
-                      <Input value={homeForm[key]} onChange={(e) => setHomeForm((f) => ({ ...f, [key]: e.target.value }))} />
-                    </div>
-                  ))}
-                </div>
-                <Button onClick={handleSaveHome}><Save className="h-4 w-4 mr-2" />Save Home Details</Button>
+              <CardHeader><CardTitle>Home Details</CardTitle></CardHeader>
+              <CardContent className="space-y-6">
+                {homeQ.isLoading ? (
+                  <p className="text-sm text-slate-500">Loading…</p>
+                ) : !home ? (
+                  <p className="text-sm text-slate-500">{homeQ.isError ? "The home's details couldn't be loaded." : "This home hasn't been set up in Cara yet."}</p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-4">
+                    <Fact label="Home name" value={home.name} />
+                    <Fact label="Ofsted URN" value={home.ofsted_urn} />
+                    <Fact label="Address" value={home.address} />
+                  </div>
+                )}
+                <NotYet>The home&apos;s details can&apos;t be changed here yet.</NotYet>
               </CardContent>
             </Card>
           )}
@@ -753,82 +626,31 @@ export default function SettingsPage() {
           {tab === "notifications" && (
             <Card>
               <CardHeader><CardTitle>Notification Preferences</CardTitle></CardHeader>
-              <CardContent className="space-y-3">
-                <SavedBanner show={notifSaved} />
-                {NOTIFICATION_DEFS.map((n) => (
-                  <div key={n.key} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3">
-                    <span className="text-sm text-slate-700">{n.label}</span>
-                    <button onClick={() => setNotifications((p) => ({ ...p, [n.key]: !p[n.key] }))} className={cn("relative h-6 w-10 rounded-full transition-colors", notifications[n.key] ? "bg-blue-600" : "bg-slate-200")}>
-                      <div className={cn("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform", notifications[n.key] ? "translate-x-4" : "translate-x-0.5")} />
-                    </button>
-                  </div>
-                ))}
-                <Button className="w-full mt-2" onClick={handleSaveNotifs}><Save className="h-4 w-4 mr-2" />Save Preferences</Button>
+              <CardContent>
+                <NotYet>You can&apos;t choose which alerts you get yet. Every alert meant for you appears under the bell at the top of the screen.</NotYet>
               </CardContent>
             </Card>
           )}
 
           {tab === "security" && (
-            <div className="space-y-5">
-              <Card>
-                <CardHeader><CardTitle>Change Password</CardTitle></CardHeader>
-                <CardContent className="space-y-4">
-                  <SavedBanner show={pwSaved} />
-                  <div>
-                    <label htmlFor="2d3b-current-password" className="text-xs font-semibold text-slate-700 block mb-1">Current password</label>
-                    <div className="relative">
-                      <Input id="2d3b-current-password" type={showPw ? "text" : "password"} placeholder="••••••••" value={pwForm.current} onChange={(e) => setPwForm((f) => ({ ...f, current: e.target.value }))} />
-                      <button onClick={() => setShowPw(!showPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
-                        {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label htmlFor="2d3b-new-password" className="text-xs font-semibold text-slate-700 block mb-1">New password</label>
-                    <Input id="2d3b-new-password" type="password" placeholder="••••••••" value={pwForm.next} onChange={(e) => setPwForm((f) => ({ ...f, next: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label htmlFor="2d3b-confirm-new-password" className="text-xs font-semibold text-slate-700 block mb-1">Confirm new password</label>
-                    <Input id="2d3b-confirm-new-password" type="password" placeholder="••••••••" value={pwForm.confirm} onChange={(e) => setPwForm((f) => ({ ...f, confirm: e.target.value }))} />
-                  </div>
-                  {pwError && <p className="text-xs text-red-600 font-medium">{pwError}</p>}
-                  <Button onClick={handleUpdatePw}><Lock className="h-4 w-4 mr-2" />Update Password</Button>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader><CardTitle>Active Sessions</CardTitle></CardHeader>
-                <CardContent>
-                  <div className="space-y-2">
-                    {[
-                      { device: "MacBook Pro — Derby",   last: "Now (this session)", icon: Monitor,    current: true,  key: "macbook" },
-                      { device: "iPhone 15 Pro — Mobile",last: "2 hours ago",        icon: Smartphone, current: false, key: "iphone"  },
-                    ].map(({ device, last, icon: Icon, current, key }) => (
-                      <div key={key} className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3">
-                        <Icon className="h-5 w-5 text-slate-400" />
-                        <div className="flex-1">
-                          <div className="text-sm font-medium text-slate-900">{device}</div>
-                          <div className="text-xs text-slate-400">{signedOut.has(key) ? "Signed out" : last}</div>
-                        </div>
-                        {current ? (
-                          <Badge className="text-[9px] rounded-full bg-emerald-100 text-emerald-700">Current</Badge>
-                        ) : signedOut.has(key) ? (
-                          <Badge className="text-[9px] rounded-full bg-slate-100 text-slate-500">Signed out</Badge>
-                        ) : (
-                          <Button size="sm" variant="outline" className="h-7 text-xs text-red-600 border-red-200" onClick={() => setSignedOut((p) => new Set([...p, key]))}>Sign out</Button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
+            <Card>
+              <CardHeader><CardTitle>Password</CardTitle></CardHeader>
+              <CardContent className="space-y-4">
+                {isLiveTenant() ? (
+                  <Button asChild><Link href="/auth/reset-password"><Lock className="h-4 w-4 mr-2" />Change my password</Link></Button>
+                ) : (
+                  <p className="text-sm text-slate-500">The demo has no passwords.</p>
+                )}
+                <p className="text-sm text-slate-500">If you think somebody else has got into your account, or you have lost a phone or laptop you were signed in on, tell your manager straight away.</p>
+              </CardContent>
+            </Card>
           )}
 
           {tab === "roles" && (
             <Card>
-              <CardHeader><CardTitle>Roles &amp; Permissions</CardTitle></CardHeader>
+              <CardHeader><CardTitle>Roles</CardTitle></CardHeader>
               <CardContent className="space-y-3">
-                <SavedBanner show={rolesSaved} />
+                <NotYet>This shows what each person can do in Cara now. Roles can&apos;t be changed here yet.</NotYet>
                 {allStaff.map((staff) => (
                   <div key={staff.id} className="flex items-center gap-4 rounded-xl bg-slate-50 px-4 py-3">
                     <Avatar name={staff.full_name} size="sm" />
@@ -836,19 +658,21 @@ export default function SettingsPage() {
                       <div className="text-sm font-medium text-slate-900">{staff.full_name}</div>
                       <div className="text-xs text-slate-400">{staff.email}</div>
                     </div>
-                    <select value={roles[staff.id] ?? staff.role} onChange={(e) => setRoles((r) => ({ ...r, [staff.id]: e.target.value }))} disabled={staff.id === (currentUser?.id ?? currentUserId())} className="h-8 rounded-xl border border-slate-200 px-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:bg-slate-100">
-                      {ROLE_OPTIONS.map((r) => <option key={r} value={r}>{r.replace(/_/g, " ")}</option>)}
-                    </select>
+                    <span className="text-xs text-slate-700">{ROLE_LABELS[staff.role]}</span>
                   </div>
                 ))}
-                <Button className="mt-1" onClick={handleSaveRoles}><Key className="h-4 w-4 mr-2" />Save Role Changes</Button>
               </CardContent>
             </Card>
           )}
 
           {tab === "integrations" && <IntegrationsTab />}
 
-          {tab === "branding" && <BrandingTab />}
+          {tab === "branding" && (
+            <>
+              {isLiveTenant() && <NotYet>Branding isn&apos;t kept permanently yet. It goes back to the standard look whenever Cara is updated.</NotYet>}
+              <BrandingTab />
+            </>
+          )}
 
         </div>
       </div>

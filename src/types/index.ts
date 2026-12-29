@@ -371,6 +371,8 @@ export interface DailyLogEntry extends AuditFields {
   is_significant: boolean;
   cara_assist_used?: boolean;
   home_id: string;
+  /** The care event it was written from, if any. */
+  care_event_id?: string | null;
 }
 
 // ── Expense ──────────────────────────────────────────────────────────────────

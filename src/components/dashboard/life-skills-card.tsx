@@ -100,7 +100,7 @@ export function LifeSkillsCard() {
               "text-lg font-bold tabular-nums",
               (o.avg_readiness ?? 0) >= 60 ? "text-[--cs-success]" : (o.avg_readiness ?? 0) >= 40 ? "text-[--cs-warning]" : "text-[--cs-risk]",
             )}>
-              {o.avg_readiness}%
+              {formatRate(o.avg_readiness)}
             </p>
             <p className="text-[10px] text-muted-foreground">Readiness</p>
           </div>

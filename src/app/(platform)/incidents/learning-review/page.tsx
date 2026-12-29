@@ -20,6 +20,8 @@ import {
 } from "@/components/ui/select";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { childNameOrText } from "@/lib/seed-data";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { CreateTaskDialog, type CreateTaskDefaults } from "@/components/workflow/create-task-dialog";
 import {
   AlertTriangle,
@@ -76,6 +78,7 @@ interface Incident {
   date: string;
   title: string;
   child: string;
+  childId?: string;
   category: string;
   severity: "low" | "medium" | "high" | "critical";
   summary: string;
@@ -177,7 +180,8 @@ export default function IncidentLearningReviewPage() {
         id: row.id as string,
         date: ((row.incident_date as string) ?? (row.created_at as string)) ?? "",
         title: ((row.incident_title as string) ?? (row.incident_id as string)) ?? "",
-        child: (row.child_id as string) ?? "",
+        child: childNameOrText((row.child_id as string) ?? ""),
+        childId: (row.child_id as string) ?? undefined,
         category: (row.incident_category as string) ?? "",
         severity: ((row.severity as Incident["severity"]) ?? "medium"),
         summary: ((row.summary as string) ?? (row.trigger_analysis as string)) ?? "",
@@ -317,8 +321,10 @@ export default function IncidentLearningReviewPage() {
                       />
                     </div>
 
-                    {/* Cara Analysis */}
-                    <div className="space-y-2">
+                    {/* A sample, so the demo can show what an analysis looks like. The
+                        words are fixed: on a real home they would describe an incident
+                        that never happened. Cara's own panel is at the foot of the page. */}
+                    {!isLiveTenant() && <div className="space-y-2">
                       <h4 className="text-sm font-medium flex items-center gap-2">
                         <Sparkles className="h-4 w-4 text-indigo-500" />
                         Cara Analysis
@@ -332,12 +338,12 @@ export default function IncidentLearningReviewPage() {
                           }
                         >
                           <Sparkles className="h-4 w-4 mr-1" />
-                          Request Cara Analysis
+                          Show an example Cara Analysis
                         </Button>
                       ) : (
                         <div className="bg-indigo-50 border border-indigo-100 rounded-lg p-4 space-y-3">
                           <Badge className="bg-indigo-100 text-indigo-800 text-xs">
-                            Cara suggested analysis
+                            Example analysis (not about this incident)
                           </Badge>
                           <div className="space-y-3">
                             <div>
@@ -367,7 +373,7 @@ export default function IncidentLearningReviewPage() {
                           </div>
                         </div>
                       )}
-                    </div>
+                    </div>}
 
                     {/* Smart Review Prompts */}
                     <div className="space-y-2">
@@ -511,8 +517,8 @@ export default function IncidentLearningReviewPage() {
                     <SmartLinkPanel
                       sourceType="incident"
                       sourceId={incident.id}
-                      homeId="oak-house"
-                      childId={incident.child ? "child-a" : undefined}
+                      homeId={homeId}
+                      childId={incident.childId}
                       severity={incident.severity}
                     />
                   </div>

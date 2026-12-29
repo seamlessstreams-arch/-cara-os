@@ -9,6 +9,7 @@
 
 import React, { useCallback, useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -345,7 +346,7 @@ function ReadinessOverview({ profiles, getStaffName }: { profiles: StaffCompeten
             <BarChart3 className="h-4 w-4 text-indigo-500" />
             Readiness Scores
           </CardTitle>
-          <span className="text-[11px] text-indigo-600 font-semibold">Team avg: {teamAvg}%</span>
+          <span className="text-[11px] text-indigo-600 font-semibold">Team avg: {formatRate(teamAvg)}</span>
         </div>
       </CardHeader>
       <CardContent className="pt-0 space-y-2">
@@ -527,7 +528,7 @@ export default function CareerPathwayPage() {
                               {people.length} staff
                             </Badge>
                           )}
-                          <span className="text-[9px] text-[var(--cs-text-muted)] ml-auto">Min score: {cfg.min_score}%</span>
+                          <span className="text-[9px] text-[var(--cs-text-muted)] ml-auto">Min score: {formatRate(cfg.min_score)}</span>
                         </div>
                         <p className="text-xs text-[var(--cs-text-secondary)] mb-3">{cfg.description}</p>
 

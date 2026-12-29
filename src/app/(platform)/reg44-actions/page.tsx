@@ -210,7 +210,7 @@ export default function Reg44ActionsPage() {
             { label: "Completed", value: completed, icon: CheckCircle2, clr: "text-green-600" },
             { label: "Open / In Progress", value: openActions, icon: Clock, clr: "text-indigo-600" },
             { label: "Overdue / C/F", value: overdue, icon: AlertTriangle, clr: "text-red-600" },
-            { label: "Completion Rate", value: `${completionRate}%`, icon: Eye, clr: "text-purple-600" },
+            { label: "Completion Rate", value: completionRate === null ? "—" : `${completionRate}%`, icon: Eye, clr: "text-purple-600" },
           ].map((s) => (
             <Card key={s.label}><CardContent className="pt-4 pb-3 text-center"><s.icon className={cn("h-5 w-5 mx-auto mb-1", s.clr)} /><p className="text-2xl font-bold">{s.value}</p><p className="text-xs text-muted-foreground">{s.label}</p></CardContent></Card>
           ))}
@@ -245,7 +245,12 @@ export default function Reg44ActionsPage() {
                         <Badge variant="outline" className={STATUS_CLR[r.status]}>{REG44_ACTION_STATUS_LABEL[r.status]}</Badge>
                         {r.carried_forward_count > 0 && <Badge variant="outline" className="bg-amber-50">C/F ×{r.carried_forward_count}</Badge>}
                       </CardTitle>
-                      <p className="text-sm text-muted-foreground">Visit: {r.visit_date} ({r.visit_ref}) · {r.visitor_name} · Assigned: {getStaffName(r.assigned_to)} · Due: {r.due_date}</p>
+                      <p className="text-sm text-muted-foreground">{[
+                        r.visit_date ? `Visit: ${r.visit_date} (${r.visit_ref})` : r.visit_ref,
+                        r.visitor_name,
+                        `Assigned: ${r.assigned_to ? getStaffName(r.assigned_to) : "nobody yet"}`,
+                        `Due: ${r.due_date}`,
+                      ].filter(Boolean).join(" · ")}</p>
                     </div>
                     {open ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
                   </div>
@@ -254,20 +259,20 @@ export default function Reg44ActionsPage() {
                   <CardContent className="pt-0 space-y-3 text-sm">
                     <div><p className="font-medium mb-1">Recommendation</p><p className="text-muted-foreground">{r.recommendation}</p></div>
                     <div className="bg-indigo-50 rounded-lg p-3"><p className="font-medium text-indigo-800 mb-1">Action Required</p><p className="text-indigo-700 text-xs">{r.action_required}</p></div>
-                    <div><p className="font-medium mb-1">Management Response</p><p className="text-muted-foreground">{r.management_response}</p></div>
+                    <div><p className="font-medium mb-1">Management Response</p><p className="text-muted-foreground">{r.management_response || "None recorded"}</p></div>
                     {r.evidence_of_completion && (
                       <div className="bg-green-50 rounded-lg p-3"><p className="font-medium text-green-800 mb-1">Evidence of Completion</p><p className="text-green-700 text-xs">{r.evidence_of_completion}</p></div>
                     )}
                     {r.notes && <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground">{r.notes}</p></div>}
                     <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground">
-                      <span>Assigned to: {getStaffName(r.assigned_to)}</span>
+                      <span>Assigned to: {r.assigned_to ? getStaffName(r.assigned_to) : "nobody yet"}</span>
                       <span>Due: {r.due_date}</span>
                       <span>{r.completed_date ? `Completed: ${r.completed_date}` : "⚠ Not yet completed"}</span>
                     </div>
-                    {r.visit_ref.startsWith("CE-") && (
+                    {(r.care_event_id || r.visit_ref.startsWith("CE-")) && (
                       <div className="pt-2 border-t">
                         <Link
-                          href={`/care-events/${r.visit_ref.replace("CE-", "")}`}
+                          href={`/care-events/${r.care_event_id ?? r.visit_ref.replace("CE-", "")}`}
                           className="inline-flex items-center gap-1.5 text-xs text-blue-600 hover:text-blue-800 hover:underline"
                         >
                           <ExternalLink className="h-3 w-3" />

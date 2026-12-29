@@ -4,8 +4,9 @@
 //   RBAC: cara.approve_outputs (safeguarding-sensitive)
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { dal } from "@/lib/db";
+import { saveFailure } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/store";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import type { CaraReg45EvidenceItem } from "@/types/cara-studio";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -19,6 +20,14 @@ const ALLOWED: Array<CaraReg45EvidenceItem["status"]> = [
 ];
 
 export async function PATCH(req: NextRequest) {
+  try {
+    return await change(req);
+  } catch (err) {
+    return saveFailure("This decision on the evidence", err);
+  }
+}
+
+async function change(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
     const __parsed = await readJsonBody(req);
@@ -38,7 +47,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Invalid status" }, { status: 400 });
   }
 
-  const existing = db.caraReg45EvidenceItems.findById(id);
+  const existing = await dal.caraReg45EvidenceItems.findById(id);
   if (!existing) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -52,7 +61,7 @@ export async function PATCH(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const decided = status !== "ai_draft";
-  const updated = db.caraReg45EvidenceItems.patch(id, {
+  const updated = await dal.caraReg45EvidenceItems.patch(id, {
     status: status as CaraReg45EvidenceItem["status"],
     decided_by: decided ? guard.actor.userId : existing.decided_by,
     decided_at: decided ? new Date().toISOString() : existing.decided_at,

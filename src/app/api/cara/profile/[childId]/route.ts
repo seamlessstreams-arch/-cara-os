@@ -2,30 +2,26 @@
 // The child's learning profile: read, and manager/staff upsert with audit.
 // Sensitive child data — every change is attributed and audit-logged.
 import { NextResponse, type NextRequest } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 import { dal } from "@/lib/db/dal";
-import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { loading, saving } from "@/lib/http/storage-error";
 import { generateId } from "@/lib/utils";
 import { LearningProfileUpsertSchema, type CaraChildLearningProfile } from "@/lib/cara-studio/cara-types";
-import { actorFromHeaders } from "@/lib/cara-studio/cara-studio-service";
-import { persistCaraLearningProfile, getCaraLearningProfileByChild } from "@/lib/supabase/cara-persist";
-import { writeAuditLog } from "@/lib/supabase/audit";
+import { studioActor } from "@/lib/cara-studio/cara-studio-service";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ childId: string }> }) {
+export const GET = loading("This child's learning profile", async (_req: NextRequest, ctx: { params: Promise<{ childId: string }> }) => {
   const { childId } = await ctx.params;
   if (!(await dal.youngPeople.findById(childId))) return NextResponse.json({ error: "Child not found" }, { status: 404 });
-  const profile = isSupabaseEnabled()
-    ? await getCaraLearningProfileByChild(childId)
-    : db.caraLearningProfiles.findByChild(childId) ?? null;
+  const profile = await dal.caraLearningProfiles.findByChild(childId) ?? null;
   return NextResponse.json({ data: { profile } });
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ childId: string }> }) {
+export const PUT = saving("This learning profile", async (req: NextRequest, ctx: { params: Promise<{ childId: string }> }) => {
   const { childId } = await ctx.params;
-  const actor = actorFromHeaders(req.headers);
+  const actor = await studioActor(req);
+  if (actor instanceof NextResponse) return actor;
   if (!(await dal.youngPeople.findById(childId))) return NextResponse.json({ error: "Child not found" }, { status: 404 });
 
   const body = LearningProfileUpsertSchema.safeParse(await req.json().catch(() => null));
@@ -33,9 +29,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ childId: st
     return NextResponse.json({ error: body.error.issues[0]?.message ?? "Invalid profile" }, { status: 422 });
   }
 
-  const existing = isSupabaseEnabled()
-    ? await getCaraLearningProfileByChild(childId)
-    : db.caraLearningProfiles.findByChild(childId);
+  const existing = await dal.caraLearningProfiles.findByChild(childId);
+  const before = existing ? { ...existing } : undefined;
   const now = new Date().toISOString();
   const profile: CaraChildLearningProfile = {
     id: existing?.id ?? generateId("clp"),
@@ -65,16 +60,11 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ childId: st
     updated_at: now,
   };
 
-  db.caraLearningProfiles.upsert(profile);
-  void persistCaraLearningProfile(profile as unknown as { child_id: string; [key: string]: unknown }); // durable when Supabase is on
-  void writeAuditLog({
-    home_id: process.env.SUPABASE_HOME_ID ?? tenantHomeId(),
-    entity_type: "cara_learning_profile",
-    entity_id: profile.id,
-    action: existing ? "update" : "create",
-    changes: { child_id: childId, fields_set: Object.keys(body.data) },
-    performed_by: actor.userId,
+  await dal.caraLearningProfiles.upsert(profile);
+  auditFromRequest(req, {
+    entityType: "cara_learning_profile", entityId: profile.id, action: before ? "update" : "create",
+    performedBy: actor.userId, before, after: { ...profile }, metadata: { child_id: childId },
   });
 
   return NextResponse.json({ data: { profile } });
-}
+});

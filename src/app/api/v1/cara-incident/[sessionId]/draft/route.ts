@@ -14,30 +14,35 @@
 
 export const dynamic = "force-dynamic";
 
-import { persistRecordingReview, persistIncidentSessionUpdate } from "@/lib/supabase/incident-persist";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { dal } from "@/lib/db";
-import { generateId } from "@/lib/utils";
+import { generateId, londonTimeStr } from "@/lib/utils";
 import { invokeAiGateway } from "@/lib/cara/ai-gateway";
 import {
   buildDeterministicDraft, computeIncidentQualityGate, CARA_INCIDENT_SYSTEM_PROMPT,
   INCIDENT_DISCLAIMER, INCIDENT_TYPES, type CaraRecordingReview,
 } from "@/lib/cara-incident/cara-incident-engine";
-import { findSession, sessionEntries, childName, currentUserId, logIncidentAudit } from "@/lib/cara-incident/incident-service";
+import { changeSession, findSession, logIncidentAudit, peopleNames } from "@/lib/cara-incident/incident-service";
+import { saving } from "@/lib/http/storage-error";
+import { logRecordingFailure, recordingFailureReason } from "@/lib/supabase/recording";
 import { readJsonBody } from "@/lib/http/read-json";
 
-export async function POST(req: Request, ctx: { params: Promise<{ sessionId: string }> }) {
+export const POST = saving("This record", async (req: NextRequest, ctx: { params: Promise<{ sessionId: string }> }) => {
   const { sessionId } = await ctx.params;
-  const session = findSession(sessionId);
-  if (!session) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
+  const auth = await getRequestIdentity(req);
+  if (auth instanceof NextResponse) return auth;
+  const record = await findSession(sessionId);
+  if (!record) return NextResponse.json({ ok: false, error: "Session not found." }, { status: 404 });
+  const { session, entries } = record;
 
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = (__parsed.data);
-  const user_id = currentUserId(req);
-  const entries = sessionEntries(session.id);
+  const user_id = auth.userId;
   const gate = computeIncidentQualityGate({ session, entries });
-  const name = childName(session.child_id);
+  const name = (await peopleNames()).child(session.child_id);
+  const clock = (at: string) => londonTimeStr(new Date(at));
 
   // ── Accept flow (staff-confirmed; audit-safe; never auto-submitted) ──────────
   if (body.accept === true) {
@@ -55,7 +60,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
       user_id,
       incident_session_id: session.id,
       record_type: "incident_report",
-      raw_text: entries.map((e) => `${String(e.timestamp).slice(11, 16)} [${e.entry_type}] ${e.raw_text}`).join("\n"),
+      raw_text: entries.map((e) => `${clock(e.timestamp)} [${e.entry_type}] ${e.raw_text}`).join("\n"),
       ai_suggested_text: body.ai_suggested_text ? String(body.ai_suggested_text) : null,
       final_accepted_text: final_text,
       ai_quality_flags: gate.missing,
@@ -68,13 +73,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
       updated_at: now,
     };
     await dal.caraRecordingReviews.create(review);
-    void persistRecordingReview(review as unknown as Record<string, unknown>);
-    session.final_record_created = true;
-    session.incident_status = "record_created";
-    session.updated_at = now;
-    void persistIncidentSessionUpdate({ id: session.id, final_record_created: true, incident_status: "record_created" });
-    logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id: session.child_id, source_id: session.id, note: `review=${review.id} (raw + AI + final preserved)`, approval_status: "pending_manager_review" });
-    return NextResponse.json({ ok: true, data: { review_id: review.id, manager_review_required: true } }, { status: 201 });
+    // The record itself is stored. If the session can't be marked as written up, say so.
+    const not_updated: string[] = [];
+    try {
+      await changeSession(sessionId, user_id, (open) => {
+        open.final_record_created = true;
+        open.incident_status = "record_created";
+      });
+    } catch (err) {
+      logRecordingFailure(`marking incident session ${sessionId} as written up`, err);
+      not_updated.push(`Marking this incident as written up: ${recordingFailureReason(err)}`);
+    }
+    await logIncidentAudit({ action_type: "ai_suggestion_accepted", user_id, child_id: session.child_id, source_id: session.id, note: `review=${review.id} (raw + AI + final preserved)`, approval_status: "pending_manager_review" });
+    return NextResponse.json({ ok: true, data: { review_id: review.id, manager_review_required: true }, not_updated }, { status: 201 });
   }
 
   // ── Generate flow ─────────────────────────────────────────────────────────────
@@ -83,9 +94,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
 
   const facts = [
     `Incident type: ${label}. Child: ${name}.`,
-    `Started ${session.started_at}${session.ended_at ? `, ended ${session.ended_at}` : ""}. Risk recorded: ${session.immediate_risk_level}. Manager notified: ${session.manager_notified ? "yes" : "no"}.`,
+    `Started ${clock(session.started_at)}${session.ended_at ? `, ended ${clock(session.ended_at)}` : ""}. Risk recorded: ${session.immediate_risk_level}. Manager notified: ${session.manager_notified ? "yes" : "no"}.`,
     "Timeline (verbatim staff notes — the ONLY source of facts):",
-    ...entries.map((e) => `${String(e.timestamp).slice(11, 16)} [${e.entry_type}] ${e.raw_text}`),
+    ...entries.map((e) => `${clock(e.timestamp)} [${e.entry_type}] ${e.raw_text}`),
   ].join("\n");
 
   const result = await invokeAiGateway({ purpose: "cara_incident_draft", feature: "cara_incident_draft",
@@ -96,7 +107,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
   });
   const llmUsed = result.llmUsed && !!result.output?.trim();
   if (llmUsed) {
-    logIncidentAudit({ action_type: "ai_record_rewrite_generated", user_id, child_id: session.child_id, source_id: session.id, note: "draft rewrite generated (server-side)" });
+    await logIncidentAudit({ action_type: "ai_record_rewrite_generated", user_id, child_id: session.child_id, source_id: session.id, note: "draft rewrite generated (server-side)" });
   }
 
   return NextResponse.json({
@@ -109,4 +120,4 @@ export async function POST(req: Request, ctx: { params: Promise<{ sessionId: str
       disclaimer: INCIDENT_DISCLAIMER,
     },
   });
-}
+});

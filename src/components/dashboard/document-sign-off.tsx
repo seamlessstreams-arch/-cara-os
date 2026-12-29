@@ -26,6 +26,7 @@ import {
   Pen,
 } from "lucide-react";
 import type { Document, DocumentReadReceipt } from "@/types";
+import { useStaff } from "@/components/staff/staff-select";
 
 // ── Documents hooks (inlined from deleted src/hooks/use-documents.ts) ────────
 // useDocuments is also used, byte-identical, in app/(platform)/documents/page.tsx.
@@ -50,13 +51,11 @@ function useDocuments(params?: { category?: string; requires_read_sign?: boolean
 function useSignDocument() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ docId, staffId }: { docId: string; staffId: string }) =>
-      api.post(`/documents/${docId}/sign`, { staff_id: staffId }),
+    mutationFn: (docId: string) => api.post(`/documents/${docId}/sign`, {}),
     onSuccess: () => {
       careToast.formSaved();
       qc.invalidateQueries({ queryKey: ["documents"] });
     },
-    onError: () => careToast.actionFailed("Sign document"),
   });
 }
 
@@ -89,9 +88,9 @@ function DocRow({
 }) {
   const docReceipts = receipts.filter((r) => r.document_id === doc.id);
   const hasSigned = docReceipts.some((r) => r.staff_id === currentUserId);
-  const totalRequired = 10; // Approximate staff count
+  const totalRequired = useStaff().staff.length;
   const signedCount = docReceipts.length;
-  const pct = Math.min(100, Math.round((signedCount / totalRequired) * 100));
+  const pct = totalRequired > 0 ? Math.min(100, Math.round((signedCount / totalRequired) * 100)) : 0;
 
   const isExpired = doc.expiry_date && doc.expiry_date.slice(0, 10) < todayStr();
   const isExpiring = doc.expiry_date && !isExpired &&
@@ -141,7 +140,7 @@ function DocRow({
         <div className="mt-2 flex items-center gap-2">
           <Progress value={pct} className="h-1.5 flex-1" />
           <span className="text-[10px] text-[var(--cs-text-muted)] tabular-nums shrink-0">
-            {signedCount}/{totalRequired}
+            {totalRequired > 0 ? `${signedCount}/${totalRequired}` : `${signedCount} signed`}
           </span>
         </div>
       </div>
@@ -181,7 +180,7 @@ export function DocumentSignOff() {
 
   const handleSign = (docId: string) => {
     if (!currentUser?.id) return;
-    signMutation.mutate({ docId, staffId: currentUser.id });
+    signMutation.mutate(docId);
   };
 
   // Filter to docs that need signing

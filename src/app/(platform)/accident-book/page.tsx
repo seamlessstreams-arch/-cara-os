@@ -39,7 +39,7 @@ import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
-import type { AccidentPersonType, AccidentSeverity, AccidentCategory, AccidentStatus, AccidentRecord, BodyMark, AccidentNotification, NotifiableEvent, NotifiableNotification, RiddorCategory } from "@/types/extended";
+import type { AccidentPersonType, AccidentSeverity, AccidentCategory, AccidentStatus, AccidentRecord, BodyMark, AccidentNotification, NotifiableEventType, RiddorCategory } from "@/types/extended";
 
 import { api } from "@/hooks/use-api";
 import { BodyMapDiagram, BodyMarkList } from "@/components/body-map/body-map-diagram";
@@ -107,34 +107,29 @@ export default function AccidentBookPage() {
   // Ofsted/placing notification record, pre-filled from the accident, so it is
   // tracked in Notifiable Events rather than only flagged here.
   const createNotifiable = useMutation({
-    mutationFn: (payload: Partial<NotifiableEvent>) =>
+    mutationFn: (payload: ReturnType<typeof buildReg40Payload>) =>
       api.post("/api/v1/notifiable-events", payload),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["notifiable-events"] }),
   });
   const [createdReg40, setCreatedReg40] = useState<Set<string>>(new Set());
-  const buildReg40Payload = (r: AccidentRecord): Partial<NotifiableEvent> => {
+  const buildReg40Payload = (r: AccidentRecord) => {
     const detail = [r.description, r.injury_details].map((s) => (s || "").trim()).filter(Boolean).join(" — ") || "See the linked accident record.";
-    const blank = (): NotifiableNotification => ({ body: detail, notified_date: null, method: "", reference: null });
     return {
+      source_record_id: r.id, // so that one accident can't be sent twice
       date: r.date,
-      event_type: "serious_injury",
+      event_type: "serious_injury" satisfies NotifiableEventType,
       child_id: r.person_type === "child" ? (r.person_id || null) : null,
       summary: `Accident / injury — ${r.person_name || "unnamed"}${r.category ? ` (${CAT_LABEL[r.category]})` : ""}`,
       detail: `${detail}\n\nCreated from the accident book (${r.date}).`,
       immediate_action: (r.first_aid_details || "").trim(),
-      reported_by: currentUserId(),
-      ofsted_status: "pending",
-      ofsted: blank(),
-      local_authority: blank(),
-      placing: blank(),
-      follow_up: "",
-      lesson_learned: "",
     };
   };
   const createReg40 = (r: AccidentRecord) => {
     createNotifiable.mutate(buildReg40Payload(r), {
-      onSuccess: () => { setCreatedReg40((s) => new Set(s).add(r.id)); toast.success("Reg 40 notification created — complete it in Notifiable Events."); },
-      onError: () => toast.error("Could not create the notification"),
+      onSuccess: () => {
+        setCreatedReg40((s) => new Set(s).add(r.id));
+        toast.success("Added to Notifiable Events. Ofsted still has to be told.");
+      },
     });
   };
   const data = useMemo(() => result?.data ?? [], [result]);
@@ -682,7 +677,7 @@ export default function AccidentBookPage() {
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => { setShowNew(false); setInjuryMarks([]); }}>Cancel</Button>
-            <Button disabled={createAccident.isPending || !canSaveAccident} onClick={() => { createAccident.mutate({ date: form.date, time: form.time, reported_by: currentUserId(), person_type: form.person_type, person_id: form.person_id || null, person_name: form.person_name.trim(), category: form.category as AccidentCategory, severity: form.severity as AccidentSeverity, status: "open", location: form.location.trim(), description: form.description.trim(), injury_details: form.injury_details.trim(), first_aid_given: form.first_aid_details.trim() !== "" || form.first_aid_by !== "", first_aid_by: form.first_aid_by || null, first_aid_details: form.first_aid_details.trim(), medical_attention: form.medical_outcome.trim() !== "" || form.hospital_attendance, medical_outcome: form.medical_outcome.trim(), hospital_attendance: form.hospital_attendance, hospital_name: form.hospital_attendance && form.hospital_name.trim() ? form.hospital_name.trim() : null, parent_carer_notified: form.notifications.includes("parent_carer"), parent_notified_time: null, social_worker_notified: form.notifications.includes("social_worker"), notifications: form.notifications, notifiable_event: form.notifiable_event, riddor_reported: form.riddor_reported, riddor_ref: form.riddor_ref.trim() || null, riddor_category: form.riddor_reported && form.riddor_category !== "" ? form.riddor_category : undefined, days_incapacitated: form.days_incapacitated ? Number(form.days_incapacitated) : undefined, witnesses: form.witnesses_text.split("\n").map((s) => s.trim()).filter(Boolean), root_cause: form.root_cause.trim(), preventive_measures: form.preventive_measures.trim(), happened_before: form.happened_before, previously_reported_to: form.happened_before ? form.previously_reported_to.trim() : "", care_plan_updated: form.care_plan_updated, child_account: form.child_account.trim(), injury_consistent: form.injury_consistent === "" ? null : form.injury_consistent === "yes", follow_up_date: form.follow_up_date || null, photographs_taken: form.photographs_taken, injury_marks: injuryMarks, body_map_completed: injuryMarks.length > 0, signed_off_by: null }, { onSuccess: () => { toast.success("Accident record created"); setShowNew(false); setForm(EMPTY_FORM); setInjuryMarks([]); }, onError: () => toast.error("Failed to create accident record") }); }}>{createAccident.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Creating...</> : "Save Record"}</Button>
+            <Button disabled={createAccident.isPending || !canSaveAccident} onClick={() => { createAccident.mutate({ date: form.date, time: form.time, reported_by: currentUserId(), person_type: form.person_type, person_id: form.person_id || null, person_name: form.person_name.trim(), category: form.category as AccidentCategory, severity: form.severity as AccidentSeverity, status: "open", location: form.location.trim(), description: form.description.trim(), injury_details: form.injury_details.trim(), first_aid_given: form.first_aid_details.trim() !== "" || form.first_aid_by !== "", first_aid_by: form.first_aid_by || null, first_aid_details: form.first_aid_details.trim(), medical_attention: form.medical_outcome.trim() !== "" || form.hospital_attendance, medical_outcome: form.medical_outcome.trim(), hospital_attendance: form.hospital_attendance, hospital_name: form.hospital_attendance && form.hospital_name.trim() ? form.hospital_name.trim() : null, parent_carer_notified: form.notifications.includes("parent_carer"), parent_notified_time: null, social_worker_notified: form.notifications.includes("social_worker"), notifications: form.notifications, notifiable_event: form.notifiable_event, riddor_reported: form.riddor_reported, riddor_ref: form.riddor_ref.trim() || null, riddor_category: form.riddor_reported && form.riddor_category !== "" ? form.riddor_category : undefined, days_incapacitated: form.days_incapacitated ? Number(form.days_incapacitated) : undefined, witnesses: form.witnesses_text.split("\n").map((s) => s.trim()).filter(Boolean), root_cause: form.root_cause.trim(), preventive_measures: form.preventive_measures.trim(), happened_before: form.happened_before, previously_reported_to: form.happened_before ? form.previously_reported_to.trim() : "", care_plan_updated: form.care_plan_updated, child_account: form.child_account.trim(), injury_consistent: form.injury_consistent === "" ? null : form.injury_consistent === "yes", follow_up_date: form.follow_up_date || null, photographs_taken: form.photographs_taken, injury_marks: injuryMarks, body_map_completed: injuryMarks.length > 0, signed_off_by: null }, { onSuccess: () => { toast.success("Accident record created"); setShowNew(false); setForm(EMPTY_FORM); setInjuryMarks([]); } }); }}>{createAccident.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Creating...</> : "Save Record"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

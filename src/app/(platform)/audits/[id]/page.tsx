@@ -65,6 +65,10 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { PrintButton } from "@/components/common/print-button";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
+import { RecordAuditResultDialog } from "@/components/audits/record-audit-result-dialog";
+import { auditPercent } from "@/lib/audits/audit-score";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -197,7 +201,6 @@ export default function AuditDetailPage({
 }) {
   const { id } = use(params);
   const router = useRouter();
-  const qc = useQueryClient();
 
   // Inlined: useAudit
   const { data, isLoading } = useQuery({
@@ -206,13 +209,8 @@ export default function AuditDetailPage({
     enabled: !!id,
   });
 
-  // Inlined: useUpdateAudit
-  const updateAudit = useMutation({
-    mutationFn: ({ id, data: auditData }: { id: string; data: Partial<Audit> }) =>
-      api.patch<{ data: Audit }>(`/audits/${id}`, auditData),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["audits"] }),
-  });
-
+  const [finishing, setFinishing] = useState(false);
+  const mayManage = usePermissions().can(PERMISSIONS.MANAGE_AUDITS);
   const [showCara, setShowCara] = useState(false);
   const [needsCreated, setNeedsCreated] = useState<Set<string>>(new Set());
 
@@ -241,7 +239,8 @@ export default function AuditDetailPage({
     );
   }
 
-  const scorePct = audit.max_score > 0 ? Math.round((audit.score / audit.max_score) * 100) : null;
+  const scorePct = auditPercent(audit);
+  const notScored = audit.status === "completed" ? "Not scored" : "Not scored yet";
   const openFindings = audit.findings_detail.filter((f) => f.status !== "resolved").length;
   const resolvedFindings = audit.findings_detail.filter((f) => f.status === "resolved").length;
 
@@ -250,7 +249,7 @@ export default function AuditDetailPage({
     `Category: ${CATEGORY_LABELS[audit.category] ?? audit.category}`,
     `Date: ${formatDate(audit.date)}`,
     `Completed by: ${audit.completed_by_name ?? "Not yet completed"}`,
-    `Score: ${audit.score}/${audit.max_score} (${scorePct}%)`,
+    `Score: ${scorePct === null ? notScored : `${audit.score}/${audit.max_score} (${scorePct}%)`}`,
     `Findings: ${audit.findings} total — ${openFindings} open, ${resolvedFindings} resolved`,
     audit.findings_detail.length > 0
       ? `Finding areas: ${audit.findings_detail.map((f) => `${f.area} (${f.severity})`).join("; ")}`
@@ -274,6 +273,7 @@ export default function AuditDetailPage({
         </div>
       }
     >
+      {finishing && <RecordAuditResultDialog audit={audit} onClose={() => setFinishing(false)} />}
       <div id="audit-detail-content">
       {/* Cara Panel */}
       {showCara && (
@@ -311,10 +311,12 @@ export default function AuditDetailPage({
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className={cn("text-xl font-bold", scoreColour(scorePct ?? 0))}>{scorePct}%</span>
+                  <span className={cn("text-xl font-bold", scorePct === null ? "text-[var(--cs-text-muted)]" : scoreColour(scorePct))}>
+                    {scorePct === null ? "—" : `${scorePct}%`}
+                  </span>
                 </div>
               </div>
-              <span className="text-[11px] text-[var(--cs-text-muted)]">{audit.score}/{audit.max_score}</span>
+              <span className="text-[11px] text-[var(--cs-text-muted)]">{scorePct === null ? notScored : `${audit.score}/${audit.max_score}`}</span>
             </div>
 
             {/* Meta */}
@@ -361,17 +363,14 @@ export default function AuditDetailPage({
                 <Sparkles className="h-3.5 w-3.5 text-[var(--cs-cara-gold)]" />
                 Cara Analysis
               </Button>
-              {audit.status === "in_progress" && (
+              {mayManage && audit.status === "in_progress" && (
                 <Button
                   size="sm"
                   className="gap-1.5 text-xs"
-                  onClick={() =>
-                    updateAudit.mutate({ id: audit.id, data: { status: "completed" } })
-                  }
-                  disabled={updateAudit.isPending}
+                  onClick={() => setFinishing(true)}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  Mark complete
+                  Record result
                 </Button>
               )}
             </div>
@@ -501,7 +500,7 @@ export default function AuditDetailPage({
                   key={label}
                   className={cn(
                     "flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs",
-                    (scorePct ?? 0) >= min && (min === 90 || (scorePct ?? 0) < [90, 75, 60, 0][["Outstanding", "Good", "Requires improvement", "Inadequate"].indexOf(label) - 1] || min === 90 ? true : false)
+                    scorePct !== null && [90, 75, 60, 0].find((lowest) => scorePct >= lowest) === min
                       ? "bg-slate-100 font-semibold text-[var(--cs-navy)] ring-1 ring-slate-300"
                       : "text-[var(--cs-text-muted)]"
                   )}
@@ -514,9 +513,11 @@ export default function AuditDetailPage({
               <div className="mt-2 pt-2 border-t border-[var(--cs-border-subtle)]">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-[var(--cs-text-muted)]">This audit</span>
-                  <span className={cn("font-bold", scoreColour(scorePct ?? 0))}>{scorePct}%</span>
+                  <span className={cn("font-bold", scorePct === null ? "text-[var(--cs-text-muted)]" : scoreColour(scorePct))}>
+                    {scorePct === null ? notScored : `${scorePct}%`}
+                  </span>
                 </div>
-                <Progress value={scorePct} className="h-1.5 mt-1" />
+                <Progress value={scorePct ?? 0} className="h-1.5 mt-1" />
               </div>
             </CardContent>
           </Card>

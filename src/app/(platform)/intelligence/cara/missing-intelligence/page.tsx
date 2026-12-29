@@ -177,7 +177,7 @@ export default function MissingIntelligencePage() {
                     <td className="py-2.5 pl-4 pr-3 text-sm font-medium text-slate-800">{e.child_name}</td>
                     <td className="py-2.5 pr-3">
                       <span className={`rounded border px-1.5 py-0.5 text-xs font-medium ${RISK_STYLES[e.risk_level] ?? "bg-slate-100 text-slate-600 border-slate-200"}`}>
-                        {e.risk_level}
+                        {e.risk_level.replace("_", " ")}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 text-xs text-slate-500">{e.date}</td>

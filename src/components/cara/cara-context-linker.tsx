@@ -14,6 +14,7 @@
 
 import React, { useState, useEffect } from "react";
 import { cn } from "@/lib/utils";
+import { demoSeed } from "@/lib/demo/demo-seed";
 import Link from "next/link";
 import {
   Link2,
@@ -170,9 +171,9 @@ export function CaraContextLinker({
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
-    // In production, fetch from /api/cara/context-links
+    // Nothing links records on a live home yet, so it is shown none: these are samples.
     const timer = setTimeout(() => {
-      setLinks(getDemoLinks(sourceTable, recordId));
+      setLinks(demoSeed(getDemoLinks(sourceTable, recordId)));
       setLoading(false);
     }, 200);
     return () => clearTimeout(timer);

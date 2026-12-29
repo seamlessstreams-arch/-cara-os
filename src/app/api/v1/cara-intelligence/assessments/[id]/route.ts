@@ -1,6 +1,7 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { CaraAssessmentStatus } from "@/types/extended";
 
 interface RouteParams {
@@ -9,16 +10,16 @@ interface RouteParams {
 
 export async function GET(_req: NextRequest, { params }: RouteParams) {
   const { id } = await params;
-  const assessment = intelligenceDb.caraAssessments.findById(id);
+  const assessment = await intelligenceDal.caraAssessments.findById(id);
   if (!assessment) {
     return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
   }
   return NextResponse.json({ data: assessment });
 }
 
-export async function PATCH(req: NextRequest, { params }: RouteParams) {
+export const PATCH = saving("This assessment", async (req: NextRequest, { params }: RouteParams) => {
   const { id } = await params;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as {
     status?: CaraAssessmentStatus;
@@ -35,7 +36,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
     suggested_actions?: unknown[];
   };
 
-  const existing = intelligenceDb.caraAssessments.findById(id);
+  const existing = await intelligenceDal.caraAssessments.findById(id);
   if (!existing) {
     return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
   }
@@ -54,24 +55,24 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
   if (body.emotional_needs !== undefined) patch.emotional_needs = body.emotional_needs;
   if (body.suggested_actions !== undefined) patch.suggested_actions = body.suggested_actions;
 
-  const updated = intelligenceDb.caraAssessments.patch(id, patch);
+  const updated = await intelligenceDal.caraAssessments.patch(id, patch);
   if (!updated) {
     return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
   }
 
   if (body.status === "reviewed") {
-    intelligenceDb.caraAuditTrail.create({
+    await intelligenceDal.caraAuditTrail.create({
       home_id: updated.home_id,
-      user_id: body.reviewed_by ?? "unknown",
+      user_id: __parsed.userId,
       child_id: updated.child_id,
       action_type: "cara_assessment_reviewed",
       source_table: "cara_assessments",
       source_id: id,
     });
   } else if (body.status === "approved") {
-    intelligenceDb.caraAuditTrail.create({
+    await intelligenceDal.caraAuditTrail.create({
       home_id: updated.home_id,
-      user_id: body.approved_by ?? "unknown",
+      user_id: __parsed.userId,
       child_id: updated.child_id,
       action_type: "cara_assessment_approved",
       source_table: "cara_assessments",
@@ -80,4 +81,4 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
   }
 
   return NextResponse.json({ data: updated });
-}
+});

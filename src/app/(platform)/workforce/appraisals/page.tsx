@@ -83,6 +83,8 @@ import {
   Target,
   Sparkles,
 } from "lucide-react";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── useAppraisals (inlined from use-workforce) ───────────────────────────────
 
@@ -497,6 +499,7 @@ function AppraisalRow({
 export default function AppraisalsPage() {
   // ── State ────────────────────────────────────────────────────────────────
   const { currentUser } = useAuthContext();
+  const { can } = usePermissions();
   const [showNew, setShowNew]     = useState(false);
   const [viewMode, setViewMode]   = useState<ViewMode>("list");
   const [filter, setFilter]       = useState<"all" | AppraisalStatus>("all");
@@ -586,10 +589,12 @@ export default function AppraisalsPage() {
           <ExportButton data={displayed} columns={APPRAISAL_EXPORT_COLS} filename="appraisals" />
           <PrintButton title="Appraisals Report" subtitle="Staff Development" targetId="appraisals-content" />
           <SmartUploadButton variant="inline" label="Upload Evidence" uploadContext="Appraisals — appraisal document or evidence upload" />
-          <Button size="sm" className="gap-1.5" onClick={() => setShowNew(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            New Appraisal
-          </Button>
+          {can(PERMISSIONS.MANAGE_SUPERVISION) && (
+            <Button size="sm" className="gap-1.5" onClick={() => setShowNew(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              New Appraisal
+            </Button>
+          )}
           <CaraStudioQuickActionButton context={{ record_type: "supervision" }} />
         </div>
       }

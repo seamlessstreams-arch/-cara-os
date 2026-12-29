@@ -78,7 +78,7 @@ function useCompleteTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Complete task"),
+    onError: (err) => careToast.actionFailed("Complete task", err),
   });
 }
 
@@ -128,6 +128,7 @@ function useLeave(params?: {
   });
 }
 import { cn, todayStr, daysFromNow, formatDate, isOverdue, isDueToday, londonDisplay, londonHour, londonWeekStart } from "@/lib/utils";
+import { isAbsent } from "@/lib/rota/shift-patterns";
 import { useAuthContext } from "@/contexts/auth-context";
 import { PrintButton } from "@/components/common/print-button";
 
@@ -240,7 +241,7 @@ export default function MyDayPage() {
     [allTasks, signedOffIds]
   );
 
-  const todayShift = allShifts.find((s) => s.staff_id === ME && s.date === today && !s.is_open_shift);
+  const todayShift = allShifts.find((s) => s.staff_id === ME && s.date === today && !s.is_open_shift && !isAbsent(s));
 
   const upcomingLeave = useMemo(() =>
     allLeave.filter((l) => l.status === "approved" && l.start_date > today && l.start_date <= daysFromNow(7)),
@@ -257,7 +258,8 @@ export default function MyDayPage() {
 
   const hour = londonHour();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const displayName = staff?.first_name ?? "Darren";
+  const displayName = staff?.first_name ?? "";
+  const hello = displayName ? `${greeting}, ${displayName}` : greeting;
 
   function handleSignOff(taskId: string) {
     completeTask.mutate(
@@ -279,10 +281,10 @@ export default function MyDayPage() {
   return (
     <PageShell
       title="My Day"
-      subtitle={`${greeting}, ${displayName} — here's what needs your attention today`}
+      subtitle={`${hello} — here's what needs your attention today`}
       caraContext={{ pageTitle: "My Day", sourceType: "child_record" }}
       actions={
-        <PrintButton title="My Day" subtitle={`${displayName} — ${londonDisplay({ weekday: "long", day: "numeric", month: "long" })}`} targetId="my-day-content" />
+        <PrintButton title="My Day" subtitle={`${displayName ? `${displayName} — ` : ""}${londonDisplay({ weekday: "long", day: "numeric", month: "long" })}`} targetId="my-day-content" />
       }
     >
       <div id="my-day-content" className="space-y-6">
@@ -294,7 +296,7 @@ export default function MyDayPage() {
             </div>
             <div className="flex-1">
               <div suppressHydrationWarning className="text-xs font-medium text-[var(--cs-text-gentle)] mb-1">{londonDisplay({ weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div>
-              <div suppressHydrationWarning className="text-xl font-bold">{greeting}, {displayName}</div>
+              <div suppressHydrationWarning className="text-xl font-bold">{hello}</div>
               <div className="text-sm text-[var(--cs-text-gentle)] mt-1">
                 {myTasks.length > 0
                   ? `${myTasks.filter((t) => isDueToday(t.due_date)).length} tasks due today · ${myTasks.filter((t) => isOverdue(t.due_date, t.status)).length} overdue`

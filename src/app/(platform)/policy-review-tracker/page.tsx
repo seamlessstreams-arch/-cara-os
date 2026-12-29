@@ -231,8 +231,7 @@ export default function PolicyReviewTrackerPage() {
           className="rounded-md border bg-background px-2 py-1.5 text-sm"
         >
           <option value="all">All Owners</option>
-          <option value="staff_darren">Darren (RM)</option>
-          <option value="staff_ryan">Ryan (Deputy)</option>
+          {[...new Set(policies.map((p) => p.owner))].filter(Boolean).map((owner) => <option key={owner} value={owner}>{getStaffName(owner)}</option>)}
         </select>
 
         <button

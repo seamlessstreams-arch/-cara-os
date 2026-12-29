@@ -31,7 +31,7 @@ import {
   BarChart3,
   ArrowUpDown,
 } from "lucide-react";
-import { cn, formatDate, daysFromNow, todayStr } from "@/lib/utils";
+import { cn, formatDate, daysFromNow } from "@/lib/utils";
 import { PrintButton } from "@/components/common/print-button";
 import { ExportButton, type ExportColumn } from "@/components/common/export-button";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
@@ -83,6 +83,11 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { RecordAuditResultDialog } from "@/components/audits/record-audit-result-dialog";
+import { auditPercent } from "@/lib/audits/audit-score";
+import { getStaffName } from "@/lib/seed-data";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 // ── Audit category → training need type ──────────────────────────────────────
 const AUDIT_CATEGORY_NEED: Record<string, string> = {
   medication: "medication_management",
@@ -120,10 +125,10 @@ const AUDIT_EXPORT_COLS: ExportColumn<Audit>[] = [
   { header: "Category", accessor: (a) => a.category ?? "" },
   { header: "Date", accessor: (a) => a.date },
   { header: "Status", accessor: (a) => a.status },
-  { header: "Score", accessor: (a) => a.score },
-  { header: "Max Score", accessor: (a) => a.max_score },
-  { header: "Score %", accessor: (a) => a.max_score ? Math.round((a.score / a.max_score) * 100) : 0 },
-  { header: "Completed By", accessor: (a) => a.completed_by ?? "" },
+  { header: "Score", accessor: (a) => auditPercent(a) === null ? "" : a.score },
+  { header: "Max Score", accessor: (a) => auditPercent(a) === null ? "" : a.max_score },
+  { header: "Score %", accessor: (a) => auditPercent(a) ?? "" },
+  { header: "Completed By", accessor: (a) => a.completed_by ? getStaffName(a.completed_by) : "" },
   { header: "Findings", accessor: (a) => a.findings },
   { header: "Actions", accessor: (a) => a.actions },
 ];
@@ -165,15 +170,18 @@ export default function AuditsPage() {
   const [form, setForm] = useState(EMPTY_AUDIT_FORM);
   const [formError, setFormError] = useState("");
   const [needsCreated, setNeedsCreated] = useState<Set<string>>(new Set());
+  const [finishing, setFinishing] = useState<Audit | null>(null);
+  const mayManage = usePermissions().can(PERMISSIONS.MANAGE_AUDITS);
 
   const handleCreateNeedFromAudit = (audit: Audit) => {
+    const percent = auditPercent(audit);
     createNeed.mutate({
       title: `Audit improvement: ${audit.title}`,
       need_type: AUDIT_CATEGORY_NEED[audit.category ?? "general"] ?? "professional_practice",
-      priority: audit.score < 50 ? "urgent" : audit.score < 75 ? "high" : "medium",
+      priority: percent === null ? "medium" : percent < 50 ? "urgent" : percent < 75 ? "high" : "medium",
       identified_by: "audit",
       status: "identified",
-      description: `Created from ${audit.title} audit. Score: ${audit.score}/${audit.max_score}. Findings: ${audit.findings}.`,
+      description: `Created from ${audit.title} audit. Score: ${percent === null ? "not scored" : `${audit.score}/${audit.max_score}`}. Findings: ${audit.findings}.`,
       linked_audit_id: audit.id,
     }, { onSuccess: () => setNeedsCreated((prev) => new Set([...prev, audit.id])) });
   };
@@ -183,12 +191,12 @@ export default function AuditsPage() {
     if (filter !== "all") list = list.filter((a) => a.status === filter);
     if (search) {
       const q = search.toLowerCase();
-      list = list.filter((a) => a.title.toLowerCase().includes(q) || (a.category ?? "").toLowerCase().includes(q) || (a.completed_by ?? "").toLowerCase().includes(q));
+      list = list.filter((a) => a.title.toLowerCase().includes(q) || (a.category ?? "").toLowerCase().includes(q) || (a.completed_by ? getStaffName(a.completed_by) : "").toLowerCase().includes(q));
     }
     // Sort
     list = [...list].sort((a, b) => {
       switch (sortBy) {
-        case "score": return (b.score / (b.max_score || 1)) - (a.score / (a.max_score || 1));
+        case "score": return (auditPercent(b) ?? -1) - (auditPercent(a) ?? -1);
         case "title": return a.title.localeCompare(b.title);
         case "status": return a.status.localeCompare(b.status);
         default: return (b.date ?? "").localeCompare(a.date ?? "");
@@ -210,7 +218,7 @@ export default function AuditsPage() {
   }, [filtered, groupBy]);
 
   function handleStart(id: string) {
-    updateAudit.mutate({ id, data: { status: "in_progress", date: todayStr() } });
+    updateAudit.mutate({ id, data: { status: "in_progress" } });
   }
 
   function handleCreateAudit() {
@@ -221,12 +229,6 @@ export default function AuditsPage() {
         title: form.title.trim(),
         category: form.category,
         date: form.date || daysFromNow(7),
-        completed_by: null,
-        score: 0,
-        max_score: 100,
-        status: "scheduled",
-        findings: 0,
-        actions: 0,
       },
       {
         onSuccess: () => {
@@ -240,26 +242,27 @@ export default function AuditsPage() {
   const completedAudits = audits.filter((a) => a.status === "completed");
   const scheduledAudits = audits.filter((a) => a.status === "scheduled");
   const inProgressAudits = audits.filter((a) => a.status === "in_progress");
-  const avgScore = completedAudits.length
-    ? Math.round(completedAudits.reduce((a, au) => a + au.score, 0) / completedAudits.length)
-    : 0;
+  const scores = completedAudits.map(auditPercent).filter((percent) => percent !== null);
+  const avgScore = scores.length ? Math.round(scores.reduce((sum, percent) => sum + percent, 0) / scores.length) : null;
   const totalFindings = audits.reduce((a, au) => a + au.findings, 0);
 
   // Category compliance summary
   const categoryStats = useMemo(() => {
-    const stats: Record<string, { completed: number; avgScore: number; findings: number }> = {};
+    const stats: Record<string, { completed: number; scored: number; avgScore: number; findings: number }> = {};
     for (const audit of audits) {
       const cat = audit.category ?? "general";
-      if (!stats[cat]) stats[cat] = { completed: 0, avgScore: 0, findings: 0 };
-      if (audit.status === "completed") {
-        stats[cat].completed++;
-        stats[cat].avgScore += audit.score;
+      if (!stats[cat]) stats[cat] = { completed: 0, scored: 0, avgScore: 0, findings: 0 };
+      if (audit.status === "completed") stats[cat].completed++;
+      const percent = auditPercent(audit);
+      if (percent !== null) {
+        stats[cat].scored++;
+        stats[cat].avgScore += percent;
       }
       stats[cat].findings += audit.findings;
     }
     for (const cat of Object.keys(stats)) {
-      if (stats[cat].completed > 0) {
-        stats[cat].avgScore = Math.round(stats[cat].avgScore / stats[cat].completed);
+      if (stats[cat].scored > 0) {
+        stats[cat].avgScore = Math.round(stats[cat].avgScore / stats[cat].scored);
       }
     }
     return stats;
@@ -267,7 +270,9 @@ export default function AuditsPage() {
 
   const hasFilters = filter !== "all" || search;
 
-  const renderAuditCard = (audit: Audit) => (
+  const renderAuditCard = (audit: Audit) => {
+    const percent = auditPercent(audit);
+    return (
     <div key={audit.id} className="flex items-center gap-4 rounded-xl border border-[var(--cs-border)] bg-white p-4 hover:shadow-sm transition-all">
       <div className={cn(
         "h-10 w-10 rounded-xl flex items-center justify-center shrink-0",
@@ -293,11 +298,14 @@ export default function AuditsPage() {
             <span className="text-[10px] text-amber-600 font-medium">{audit.findings} finding{audit.findings !== 1 ? "s" : ""}</span>
           )}
         </div>
-        {audit.status === "completed" && (
+        {audit.status === "completed" && percent === null && (
+          <div className="mt-2 text-[10px] text-[var(--cs-text-muted)]">Not scored</div>
+        )}
+        {percent !== null && (
           <div className="mt-2">
             <Progress
-              value={audit.score}
-              color={audit.score >= 90 ? "bg-emerald-500" : audit.score >= 70 ? "bg-amber-500" : "bg-red-500"}
+              value={percent}
+              color={percent >= 90 ? "bg-emerald-500" : percent >= 70 ? "bg-amber-500" : "bg-red-500"}
               className="h-1.5"
             />
             <div className="text-[10px] text-[var(--cs-text-muted)] mt-1">
@@ -346,7 +354,7 @@ export default function AuditsPage() {
           )}
         </>
       )}
-      {audit.status === "scheduled" && (
+      {mayManage && audit.status === "scheduled" && (
         <Button
           size="sm"
           className="h-8 text-xs shrink-0"
@@ -356,22 +364,23 @@ export default function AuditsPage() {
           Start
         </Button>
       )}
-      {audit.status === "in_progress" && (
+      {mayManage && audit.status === "in_progress" && (
         <Button
           size="sm"
           variant="outline"
           className="h-8 text-xs shrink-0"
-          disabled
-          title="Complete the audit form on paper and record the result."
+          onClick={() => setFinishing(audit)}
         >
-          In progress
+          Record result
         </Button>
       )}
     </div>
-  );
+    );
+  };
 
   return (
     <>
+      {finishing && <RecordAuditResultDialog audit={finishing} onClose={() => setFinishing(null)} />}
       <PageShell
         title="Audits & Quality Assurance"
         subtitle="Internal audits, quality checks, and action tracking"
@@ -383,9 +392,11 @@ export default function AuditsPage() {
             <PrintButton title="Audits & Quality Assurance" subtitle="Audit Schedule & Compliance" targetId="audits-content" />
             <CaraStudioQuickActionButton context={{ record_type: "ofsted_evidence" }} />
             <SmartUploadButton variant="inline" label="Upload" uploadContext="Audits — evidence upload" />
-            <Button size="sm" onClick={() => setShowNew(true)}>
-              <Plus className="h-3.5 w-3.5 mr-1" />New Audit
-            </Button>
+            {mayManage && (
+              <Button size="sm" onClick={() => setShowNew(true)}>
+                <Plus className="h-3.5 w-3.5 mr-1" />New Audit
+              </Button>
+            )}
           </div>
         }
       >
@@ -423,8 +434,10 @@ export default function AuditsPage() {
               { label: "Completed", value: completedAudits.length, icon: CheckCircle2, color: "text-emerald-600", bg: "bg-emerald-50" },
               { label: "Scheduled", value: scheduledAudits.length, icon: Calendar, color: "text-blue-600", bg: "bg-blue-50" },
               { label: "In Progress", value: inProgressAudits.length, icon: ClipboardCheck, color: "text-amber-600", bg: "bg-amber-50" },
-              { label: "Open Findings", value: totalFindings, icon: AlertTriangle, color: "text-orange-600", bg: "bg-orange-50" },
-              { label: "Avg Score", value: `${avgScore}%`, icon: BarChart3, color: avgScore >= 80 ? "text-emerald-600" : avgScore >= 60 ? "text-amber-600" : "text-red-600", bg: avgScore >= 80 ? "bg-emerald-50" : avgScore >= 60 ? "bg-amber-50" : "bg-red-50" },
+              { label: "Findings", value: totalFindings, icon: AlertTriangle, color: "text-orange-600", bg: "bg-orange-50" },
+              avgScore === null
+                ? { label: "Avg Score", value: "—", icon: BarChart3, color: "text-[var(--cs-text-muted)]", bg: "bg-slate-50" }
+                : { label: "Avg Score", value: `${avgScore}%`, icon: BarChart3, color: avgScore >= 80 ? "text-emerald-600" : avgScore >= 60 ? "text-amber-600" : "text-red-600", bg: avgScore >= 80 ? "bg-emerald-50" : avgScore >= 60 ? "bg-amber-50" : "bg-red-50" },
             ].map(({ label, value, icon: Icon, color, bg }) => (
               <div key={label} className="rounded-2xl border border-[var(--cs-border)] bg-white p-5">
                 <div className="flex items-start justify-between gap-3">
@@ -457,12 +470,12 @@ export default function AuditsPage() {
                       <div key={cat.value} className="rounded-xl border border-[var(--cs-border-subtle)] bg-slate-50 p-3">
                         <div className="flex items-center justify-between mb-1.5">
                           <span className="text-[11px] font-medium text-[var(--cs-text-secondary)]">{cat.label}</span>
-                          <span className={cn("text-[11px] font-bold tabular-nums", stat.completed > 0 ? scoreColour : "text-[var(--cs-text-muted)]")}>
-                            {stat.completed > 0 ? `${stat.avgScore}%` : "—"}
+                          <span className={cn("text-[11px] font-bold tabular-nums", stat.scored > 0 ? scoreColour : "text-[var(--cs-text-muted)]")}>
+                            {stat.scored > 0 ? `${stat.avgScore}%` : "—"}
                           </span>
                         </div>
                         <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                          {stat.completed > 0 && (
+                          {stat.scored > 0 && (
                             <div className={cn("h-full rounded-full", barColour)} style={{ width: `${stat.avgScore}%` }} />
                           )}
                         </div>

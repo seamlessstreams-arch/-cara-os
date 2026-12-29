@@ -11,7 +11,9 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "./types";
+import { everyRow } from "./recording";
 import { todayStr, daysFromNow } from "@/lib/utils";
+import { WORKING_STATUSES } from "@/lib/staffing/works-here";
 
 // The Database type now satisfies the SDK's GenericSchema (Relationships[]
 // per table), so the facade runs fully typed — selects and inserts are
@@ -44,8 +46,9 @@ export async function getStaff(sb: SB, homeId: string, filters?: {
     .select("*")
     .eq("home_id", homeId);
 
+  // Status "all" also brings back people who are suspended or have left.
   if (!filters?.status || filters.status === "active") {
-    query = query.eq("is_active", true).eq("employment_status", "active");
+    query = query.eq("is_active", true).in("employment_status", WORKING_STATUSES);
   } else if (filters.status === "inactive") {
     query = query.eq("is_active", false);
   }
@@ -211,45 +214,6 @@ export async function updateIncident(sb: SB, id: string, data: Database["public"
 // SHIFTS
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function getShiftsForWeek(sb: SB, homeId: string, weekStart: string) {
-  const start = new Date(weekStart);
-  const weekEnd = new Date(start.setDate(start.getDate() + 7)).toISOString().split("T")[0];
-  return unwrap(
-    await sb.from("shifts")
-      .select("*")
-      .eq("home_id", homeId)
-      .gte("date", weekStart)
-      .lt("date", weekEnd)
-      .order("date")
-      .order("start_time")
-  );
-}
-
-export async function getShiftsToday(sb: SB, homeId: string) {
-  return unwrap(
-    await sb.from("shifts").select("*").eq("home_id", homeId).eq("date", todayStr())
-  );
-}
-
-/**
- * All shifts for a staff member across all time, newest first.
- * Callers that need multi-week history (handover context "days since last
- * shift", etc.) rely on this — getShiftsForWeek would silently return an
- * empty list for staff who haven't worked THIS week.
- */
-export async function getShiftsByStaff(sb: SB, homeId: string, staffId: string) {
-  return unwrap(
-    await sb.from("shifts").select("*")
-      .eq("home_id", homeId)
-      .eq("staff_id", staffId)
-      .order("date", { ascending: false })
-  );
-}
-
-export async function createShift(sb: SB, data: Database["public"]["Tables"]["shifts"]["Insert"]) {
-  return unwrap(await sb.from("shifts").insert(data).select().single());
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // LEAVE
 // ─────────────────────────────────────────────────────────────────────────────
@@ -315,20 +279,6 @@ export async function getMedicationAdministrations(sb: SB, homeId: string, filte
   return unwrap(await query.order("scheduled_time", { ascending: false }));
 }
 
-export async function createMedicationAdministration(
-  sb: SB,
-  data: Database["public"]["Tables"]["medication_administrations"]["Insert"]
-) {
-  return unwrap(await sb.from("medication_administrations").insert(data).select().single());
-}
-
-export async function updateMedicationAdministration(
-  sb: SB, id: string,
-  data: Database["public"]["Tables"]["medication_administrations"]["Update"]
-) {
-  return unwrap(await sb.from("medication_administrations").update(data).eq("id", id).select().single());
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // DAILY LOG
 // ─────────────────────────────────────────────────────────────────────────────
@@ -379,12 +329,22 @@ export async function getSupervisionById(sb: SB, id: string) {
   return unwrap(await sb.from("supervisions").select("*").eq("id", id).maybeSingle());
 }
 
-export async function createSupervision(sb: SB, data: Database["public"]["Tables"]["supervisions"]["Insert"]) {
-  return unwrap(await sb.from("supervisions").insert(data).select().single());
+// The table has no updated_by, and the screens send one, so every save used to be
+// refused. Who changed what is in the audit log.
+const SUPERVISION_COLS = [
+  "staff_id", "supervisor_id", "type", "scheduled_date", "actual_date", "duration_minutes", "status",
+  "discussion_points", "actions_agreed", "wellbeing_score", "staff_signature", "supervisor_signature",
+  "next_date", "linked_document_id", "cara_assist_used",
+] as const;
+
+export async function createSupervision(sb: SB, data: Record<string, unknown>) {
+  const row = pickColumns<Ins<"supervisions">>(data, ["home_id", "created_by", ...SUPERVISION_COLS]);
+  return unwrap(await sb.from("supervisions").insert(row).select().single());
 }
 
-export async function updateSupervision(sb: SB, id: string, data: Database["public"]["Tables"]["supervisions"]["Update"]) {
-  return unwrap(await sb.from("supervisions").update(data).eq("id", id).select().single());
+export async function updateSupervision(sb: SB, id: string, data: Record<string, unknown>) {
+  const changes = { ...pickColumns<Upd<"supervisions">>(data, SUPERVISION_COLS), updated_at: new Date().toISOString() };
+  return unwrap(await sb.from("supervisions").update(changes).eq("id", id).select().single());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -427,16 +387,23 @@ export async function getDocumentReadReceipts(sb: SB, documentIds: string[]) {
   );
 }
 
-export async function upsertDocumentReadReceipt(sb: SB, documentId: string, staffId: string) {
-  return unwrap(
-    await sb.from("document_read_receipts")
-      .upsert(
-        { document_id: documentId, staff_id: staffId, signed_at: new Date().toISOString(), read_at: new Date().toISOString() },
-        { onConflict: "document_id,staff_id" }
-      )
-      .select()
-      .single()
+/** One signature per person per document, and the first one stands: signing again
+ *  must not move the date somebody signed. */
+export async function signDocument(sb: SB, documentId: string, staffId: string) {
+  const now = new Date().toISOString();
+  const receipts = () => sb.from("document_read_receipts");
+  unwrap(
+    await receipts().upsert(
+      { document_id: documentId, staff_id: staffId, read_at: now, signed_at: now },
+      { onConflict: "document_id,staff_id", ignoreDuplicates: true },
+    ),
   );
+  const signature = () => receipts().select("*").eq("document_id", documentId).eq("staff_id", staffId).single();
+  const { data: receipt, error } = await signature();
+  if (error) throw error;
+  if (receipt.signed_at) return receipt;
+  unwrap(await receipts().update({ signed_at: now }).eq("id", receipt.id));
+  return unwrap(await signature());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -615,6 +582,10 @@ export async function createMaintenanceItem(sb: SB, data: Database["public"]["Ta
   return unwrap(await sb.from("maintenance_items").insert(data).select().single());
 }
 
+export async function getMaintenanceItemById(sb: SB, id: string) {
+  return unwrap(await sb.from("maintenance_items").select("*").eq("id", id).maybeSingle());
+}
+
 export async function updateMaintenanceItem(sb: SB, id: string, data: Database["public"]["Tables"]["maintenance_items"]["Update"]) {
   return unwrap(await sb.from("maintenance_items").update(data).eq("id", id).select().single());
 }
@@ -650,7 +621,7 @@ export async function getChronologyEntries(sb: SB, homeId: string, childId?: str
 }
 
 export async function createChronologyEntry(sb: SB, data: Database["public"]["Tables"]["chronology_entries"]["Insert"]) {
-  return unwrap(await sb.from("chronology_entries").insert(data).select().single());
+  return unwrap<Tbl["chronology_entries"]["Row"]>(await sb.from("chronology_entries").insert(data).select().single());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -667,8 +638,14 @@ export async function getEducationEventById(sb: SB, id: string) {
   return unwrap(await sb.from("cs_education_events").select("*").eq("id", id).maybeSingle());
 }
 
-export async function createEducationEvent(sb: SB, data: Database["public"]["Tables"]["cs_education_events"]["Insert"]) {
-  return unwrap(await sb.from("cs_education_events").insert(data).select().single());
+const EDUCATION_COLS = [
+  "child_id", "record_type", "title", "date", "school", "details", "outcome", "follow_up_date",
+  "attendance_status", "linked_pep", "staff_id", "status",
+];
+
+export async function createEducationEvent(sb: SB, data: Record<string, unknown>) {
+  const row = pickColumns<Ins<"cs_education_events">>(data, ["home_id", ...EDUCATION_COLS]);
+  return unwrap(await sb.from("cs_education_events").insert(row).select().single());
 }
 
 export async function updateEducationEvent(sb: SB, id: string, data: Database["public"]["Tables"]["cs_education_events"]["Update"]) {
@@ -682,7 +659,7 @@ export async function updateEducationEvent(sb: SB, id: string, data: Database["p
 export async function getHandovers(sb: SB, homeId: string, limit = 10) {
   return unwrap(
     await sb.from("handovers").select("*").eq("home_id", homeId)
-      .order("shift_date", { ascending: false }).limit(limit)
+      .order("shift_date", { ascending: false }).order("created_at", { ascending: false }).limit(limit)
   );
 }
 
@@ -730,6 +707,10 @@ export async function getVacancies(sb: SB, homeId: string) {
   return unwrap(await sb.from("vacancies").select("*").eq("home_id", homeId).order("created_at", { ascending: false }));
 }
 
+export async function getVacancyById(sb: SB, id: string) {
+  return unwrap(await sb.from("vacancies").select("*").eq("id", id).maybeSingle());
+}
+
 export async function getCandidateProfiles(sb: SB, homeId: string, vacancyId?: string) {
   let query = sb.from("candidate_profiles").select("*").eq("home_id", homeId);
   if (vacancyId) query = query.eq("vacancy_id", vacancyId);
@@ -744,30 +725,39 @@ export async function createCandidateProfile(sb: SB, data: Database["public"]["T
   return unwrap(await sb.from("candidate_profiles").insert(data).select().single());
 }
 
+// These tables have no trigger for updated_at, so whoever changes a row sets it.
+// Each update answers null when somebody has removed the record since.
+
 export async function updateCandidateProfile(sb: SB, id: string, data: Database["public"]["Tables"]["candidate_profiles"]["Update"]) {
-  return unwrap(await sb.from("candidate_profiles").update(data).eq("id", id).select().single());
+  return unwrap(await sb.from("candidate_profiles").update({ ...data, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle());
 }
 
 export async function getCandidateChecks(sb: SB, candidateId: string) {
   return unwrap(await sb.from("candidate_checks").select("*").eq("candidate_id", candidateId));
 }
 
-/** Whole-table read for the all-candidates checks overview (single-home tenant). */
+/** Everybody's checks (one home per database). */
 export async function getAllCandidateChecks(sb: SB) {
-  return unwrap(await sb.from("candidate_checks").select("*"));
+  return everyRow<Database["public"]["Tables"]["candidate_checks"]["Row"]>("candidate_checks", (from, to) =>
+    sb.from("candidate_checks").select("*").order("created_at").order("id").range(from, to));
+}
+
+export async function createCandidateCheck(sb: SB, data: Database["public"]["Tables"]["candidate_checks"]["Insert"]) {
+  return unwrap(await sb.from("candidate_checks").insert(data).select().single());
 }
 
 export async function updateCandidateCheck(sb: SB, id: string, data: Database["public"]["Tables"]["candidate_checks"]["Update"]) {
-  return unwrap(await sb.from("candidate_checks").update(data).eq("id", id).select().single());
+  return unwrap(await sb.from("candidate_checks").update({ ...data, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle());
 }
 
 export async function getCandidateReferences(sb: SB, candidateId: string) {
   return unwrap(await sb.from("candidate_references").select("*").eq("candidate_id", candidateId));
 }
 
-/** Whole-table read for the all-candidates references overview (single-home tenant). */
+/** Everybody's references (one home per database). */
 export async function getAllCandidateReferences(sb: SB) {
-  return unwrap(await sb.from("candidate_references").select("*"));
+  return everyRow<Database["public"]["Tables"]["candidate_references"]["Row"]>("candidate_references", (from, to) =>
+    sb.from("candidate_references").select("*").order("created_at").order("id").range(from, to));
 }
 
 /** Single reference by id (null when absent). */
@@ -780,7 +770,7 @@ export async function createCandidateReference(sb: SB, data: Database["public"][
 }
 
 export async function updateCandidateReference(sb: SB, id: string, data: Database["public"]["Tables"]["candidate_references"]["Update"]) {
-  return unwrap(await sb.from("candidate_references").update(data).eq("id", id).select().single());
+  return unwrap(await sb.from("candidate_references").update({ ...data, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -934,7 +924,7 @@ export async function getVoiceRecords(sb: SB, childId: string) {
   return unwrap(
     await sb.from("voice_records").select("*")
       .eq("child_id", childId)
-      .order("recorded_at", { ascending: false })
+      .order("created_at", { ascending: false })
   );
 }
 
@@ -1007,20 +997,24 @@ export async function updateActionOutcome(sb: SB, id: string, data: Record<strin
 // GENERIC RECORDS (catch-all for extended record types)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Every record of one type, newest first. */
 export async function getGenericRecords(sb: SB, homeId: string, recordType: string, filters?: {
   child_id?: string;
   staff_id?: string;
 }) {
-  let query = sb.from("generic_records").select("*")
-    .eq("home_id", homeId)
-    .eq("record_type", recordType);
-  if (filters?.child_id) query = query.eq("child_id", filters.child_id);
-  if (filters?.staff_id) query = query.eq("staff_id", filters.staff_id);
-  return unwrap(await query.order("created_at", { ascending: false }));
+  const rows = await everyRow<Tbl["generic_records"]["Row"]>("generic_records", (from, to) => {
+    let query = sb.from("generic_records").select("*")
+      .eq("home_id", homeId)
+      .eq("record_type", recordType);
+    if (filters?.child_id) query = query.eq("child_id", filters.child_id);
+    if (filters?.staff_id) query = query.eq("staff_id", filters.staff_id);
+    return query.order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, to);
+  });
+  return rows.reverse();
 }
 
 export async function getGenericRecordById(sb: SB, id: string) {
-  return unwrap(await sb.from("generic_records").select("*").eq("id", id).maybeSingle());
+  return unwrap<Tbl["generic_records"]["Row"] | null>(await sb.from("generic_records").select("*").eq("id", id).maybeSingle());
 }
 
 export async function createGenericRecord(sb: SB, data: {
@@ -1031,7 +1025,7 @@ export async function createGenericRecord(sb: SB, data: {
   staff_id?: string;
   created_by?: string;
 }) {
-  return unwrap(await sb.from("generic_records").insert({
+  return unwrap<Tbl["generic_records"]["Row"]>(await sb.from("generic_records").insert({
     home_id: data.home_id,
     record_type: data.record_type,
     data: data.data as Json, // JSON-serialised at the wire; boundary cast only
@@ -1043,7 +1037,7 @@ export async function createGenericRecord(sb: SB, data: {
 }
 
 export async function updateGenericRecord(sb: SB, id: string, data: Upd<"generic_records">) {
-  return unwrap(await sb.from("generic_records").update(data).eq("id", id).select().single());
+  return unwrap<Tbl["generic_records"]["Row"]>(await sb.from("generic_records").update({ ...data, updated_at: new Date().toISOString() }).eq("id", id).select().single());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

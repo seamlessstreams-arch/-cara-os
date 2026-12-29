@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getYPName, getStaffName } from "@/lib/seed-data";
@@ -126,17 +127,18 @@ export default function FamilyTreeGenogramPage() {
           <p className="text-xs text-muted-foreground">Active Genograms</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildInput ? "100%" : `${records.filter((g) => g.child_input_provided).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{records.length === 0 ? "—" : allChildInput ? "100%" : `${records.filter((g) => g.child_input_provided).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Child Co-Authored</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
           <p className="text-2xl font-bold text-blue-600">{updatedRecently}</p>
           <p className="text-xs text-muted-foreground">Updated (90d)</p>
         </div>
-        <div className="rounded-xl border bg-white p-4 text-center">
+        {/* Nothing records this, so a live home isn't shown a figure for it. */}
+        {!isLiveTenant() && <div className="rounded-xl border bg-white p-4 text-center">
           <p className="text-2xl font-bold text-purple-600">100%</p>
           <p className="text-xs text-muted-foreground">Linked to Life Story</p>
-        </div>
+        </div>}
       </div>
 
       <div className="rounded-lg bg-pink-50 border border-pink-200 p-3 mb-6 flex items-start gap-2">

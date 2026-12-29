@@ -8,7 +8,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import {
   buildInspectionBundle,
@@ -18,11 +18,9 @@ import {
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
 
   const guard = await requireCaraStudioPermission(req, {}, {
     permission: "cara.view_audit_logs",
@@ -40,7 +38,7 @@ export async function POST(req: NextRequest) {
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   try { body = __parsed.data; } catch { /* empty allowed */ }
-  const homeId = body.home_id ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(body.home_id);
 
   const guard = await requireCaraStudioPermission(
     req,

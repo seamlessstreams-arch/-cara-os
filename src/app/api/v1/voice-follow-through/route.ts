@@ -80,6 +80,7 @@ export async function POST(req: NextRequest) {
       existing.raised_dates = [...existing.raised_dates, now];
       existing.updated_at = now;
       existing.updated_by = actor;
+      await dal.voiceConcernLoops.save(existing);
       return NextResponse.json({ data: existing });
     }
 
@@ -165,6 +166,7 @@ export async function PATCH(req: NextRequest) {
     loop.stage_changed_at = now;
     loop.updated_at = now;
     loop.updated_by = identity.userId;
+    await dal.voiceConcernLoops.save(loop);
 
     return NextResponse.json({ data: loop, stages: VOICE_LOOP_STAGES });
   } catch (error: unknown) {

@@ -11,6 +11,8 @@
 
 import React, { useState, useRef, useCallback } from "react";
 import { useAuthContext } from "@/contexts/auth-context";
+import { currentUserId } from "@/lib/auth/current-user";
+import { useHomeId } from "@/lib/auth/use-home-id";
 import {
   FileSearch,
   Upload,
@@ -35,6 +37,9 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { api } from "@/hooks/use-api";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { errorMessage } from "@/lib/http/error-message";
 import { londonLongDate } from "@/lib/utils";
 import {
   Select,
@@ -341,7 +346,8 @@ export default function DocumentAnalysisPage() {
 
   // Task creation state
   const [isCreatingTasks, setIsCreatingTasks] = useState(false);
-  const [taskCreationMessage, setTaskCreationMessage] = useState<string | null>(null);
+  const [tasksMade, setTasksMade] = useState(0);
+  const [taskError, setTaskError] = useState<string | null>(null);
 
   // Clipboard state
   const [copied, setCopied] = useState(false);
@@ -352,11 +358,10 @@ export default function DocumentAnalysisPage() {
   // Drag state
   const [isDragging, setIsDragging] = useState(false);
 
-  // Real session context (demo default: staff_darren @ home_oak).
-  const { currentUser, currentRole } = useAuthContext();
-  const actorUserId = currentUser?.id ?? "staff_darren";
+  const { currentRole } = useAuthContext();
+  const actorUserId = currentUserId();
   const actorRole = currentRole;
-  const homeId = currentUser?.home_id ?? "home_oak";
+  const homeId = useHomeId();
   const organisationId = "org-demo-1"; // single-org demo (matches cross-home intelligence)
 
   // ── File Handling ─────────────────────────────────────────────────────────
@@ -431,6 +436,8 @@ export default function DocumentAnalysisPage() {
     setIsAnalysing(true);
     setError(null);
     setResult(null);
+    setTasksMade(0);
+    setTaskError(null);
     setActiveTab("findings");
 
     try {
@@ -472,6 +479,7 @@ export default function DocumentAnalysisPage() {
         data.confidence === 0 &&
         data.safetyNotes?.some((n: string) => n.includes("Model invocation failed"));
 
+      if (isStub && isLiveTenant()) throw new Error("Cara couldn't analyse this document. Please try again later.");
       if (isStub) {
         const demo = buildDemoResponse(query, documentType);
         setResult(demo);
@@ -495,7 +503,11 @@ export default function DocumentAnalysisPage() {
     } catch (err) {
       console.error("[document-analysis] Analysis error:", err);
 
-      // Graceful degradation — show demo response
+      // The demonstration findings belong to nobody's document, so a live home never sees them.
+      if (isLiveTenant()) {
+        setError(errorMessage(err));
+        return;
+      }
       const demo = buildDemoResponse(query, documentType);
       setResult(demo);
       setError(
@@ -522,46 +534,27 @@ export default function DocumentAnalysisPage() {
   // ── Task Creation ─────────────────────────────────────────────────────────
 
   const handleCreateTasks = useCallback(async () => {
-    if (!result?.extractedActions?.length) return;
-
+    const actions = result?.extractedActions ?? [];
     setIsCreatingTasks(true);
-    setTaskCreationMessage(null);
-
+    setTaskError(null);
     try {
-      const taskDescriptions = result.extractedActions
-        .map((a) => `- ${a.action} (Owner: ${a.owner}, Deadline: ${a.deadline})`)
-        .join("\n");
-
-      const response = await fetch("/api/cara/orchestrate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: `Create tasks from the following document analysis actions:\n${taskDescriptions}`,
-          homeId,
-          userId: actorUserId,
-          role: actorRole,
-          sourceContext: `Document analysis audit ID: ${result.auditId}`,
-          requestedAction: "create_tasks",
-          currentPage: "document-analysis",
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error("Task creation request failed");
+      // Carries on from the last one saved, so trying again never makes the same task twice.
+      for (let made = tasksMade; made < actions.length; made += 1) {
+        const { action, owner, deadline, sourceRef } = actions[made];
+        await api.post("/tasks", {
+          title: action,
+          description: `From a document Cara analysed.\n\nOwner: ${owner}\nDeadline: ${deadline}\nSource: ${sourceRef}`,
+          tags: ["cara-suggested"],
+          auto_generated: true,
+        });
+        setTasksMade(made + 1);
       }
-
-      setTaskCreationMessage(
-        `${result.extractedActions.length} task(s) sent to Cara for creation. Check your task board for the new items.`,
-      );
     } catch (err) {
-      console.error("[document-analysis] Task creation error:", err);
-      setTaskCreationMessage(
-        "Task creation request sent. Tasks will appear on your board once processed.",
-      );
+      setTaskError(errorMessage(err));
     } finally {
       setIsCreatingTasks(false);
     }
-  }, [result, homeId, actorUserId, actorRole]);
+  }, [result, tasksMade]);
 
   // ── Export ────────────────────────────────────────────────────────────────
 
@@ -958,7 +951,7 @@ export default function DocumentAnalysisPage() {
                         variant="default"
                         size="sm"
                         onClick={handleCreateTasks}
-                        disabled={isCreatingTasks}
+                        disabled={isCreatingTasks || tasksMade === result.extractedActions.length}
                       >
                         {isCreatingTasks ? (
                           <>
@@ -972,12 +965,13 @@ export default function DocumentAnalysisPage() {
                           </>
                         )}
                       </Button>
-                      {taskCreationMessage && (
+                      {tasksMade > 0 && (
                         <span className="text-xs text-emerald-700 flex items-center gap-1">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          {taskCreationMessage}
+                          {tasksMade} of {result.extractedActions.length} tasks created
                         </span>
                       )}
+                      {taskError && <span role="alert" className="text-xs text-red-700">{taskError}</span>}
                     </div>
                   </div>
                 ) : (

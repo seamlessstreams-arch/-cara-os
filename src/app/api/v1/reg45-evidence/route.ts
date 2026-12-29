@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { careEventsDb } from "@/lib/db";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { buildReg45Queue } from "@/lib/care-events/compliance-queues";
-import type { ManagerDecision } from "@/types/care-events";
+import { decideEvidence, EVIDENCE_DECISIONS } from "@/lib/care-events/manager-decisions";
+import { careEventsDb } from "@/lib/db";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { readChoice, requireText, textOf } from "@/lib/recording/read-input";
 
 export const dynamic = "force-dynamic";
 
 // GET /api/v1/reg45-evidence?decision=&theme=  → enriched queue + counts
-export async function GET(req: NextRequest) {
+export const GET = loading("Regulation 45 evidence", async (req: NextRequest) => {
   const sp = req.nextUrl.searchParams;
   // Live-safe via careEventsDb; events pre-fetched into a map for the sync resolver.
   const [queue, allEvents] = await Promise.all([
@@ -21,33 +25,23 @@ export async function GET(req: NextRequest) {
     { decision: sp.get("decision"), theme: sp.get("theme") },
   );
   return NextResponse.json(result);
-}
+});
 
 // PATCH /api/v1/reg45-evidence  → record a manager decision on a queue item
-export async function PATCH(req: NextRequest) {
-  let body: {
-    id?: string;
-    manager_decision?: ManagerDecision;
-    manager_approved_text?: string;
-    review_notes?: string;
-    reviewed_by?: string;
-  };
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-  if (!body.id) return NextResponse.json({ error: "id is required" }, { status: 400 });
+export const PATCH = saving("This decision", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_INSPECTION);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-  const updated = await careEventsDb.reg45EvidenceQueue.patch(body.id, {
-    manager_decision: body.manager_decision,
-    manager_approved_text: body.manager_approved_text ?? null,
-    review_notes: body.review_notes ?? null,
-    reviewed_by: body.reviewed_by ?? null,
-    reviewed_at: new Date().toISOString(),
+  const itemId = requireText(body.id, "The evidence item");
+  const decision = readChoice(body.manager_decision, EVIDENCE_DECISIONS, "decision");
+  const decided = await decideEvidence("reg45", itemId, auth.userId, {
+    decision,
+    approvedText: decision === "approved" ? requireText(body.manager_approved_text, "The approved wording") : null,
+    notes: textOf(body.review_notes) || null,
   });
-  if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  return NextResponse.json({ data: updated });
-}
+  if (!decided) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  return NextResponse.json(decided);
+});

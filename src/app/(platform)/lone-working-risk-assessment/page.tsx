@@ -108,7 +108,7 @@ export default function LoneWorkingRiskAssessmentPage() {
           <p className="text-xs text-muted-foreground">Active Assessments</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allApproved ? "100%" : `${data.filter((a) => a.approved_to_work_alone).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allApproved ? "100%" : `${data.filter((a) => a.approved_to_work_alone).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Approved Solo Working</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

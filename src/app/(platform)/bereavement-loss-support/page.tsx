@@ -365,7 +365,7 @@ export default function BereavementLossSupportPage() {
                         <BookOpen className="h-3.5 w-3.5" /> External support
                       </h4>
                       <p className="text-sm text-indigo-900">
-                        {r.external_support ?? <span className="italic text-indigo-700/70">No external support engaged at this time.</span>}
+                        {r.external_support ?? <span className="italic text-indigo-700/70">None recorded.</span>}
                       </p>
                     </div>
                     <div className="rounded-md bg-amber-50 border border-amber-200 p-3">
@@ -375,7 +375,7 @@ export default function BereavementLossSupportPage() {
                       {r.anniversary_marked && r.anniversary_date ? (
                         <p className="text-sm text-amber-900">Marked annually — next: <span className="font-medium">{r.anniversary_date}</span></p>
                       ) : (
-                        <p className="text-sm italic text-amber-700/70">Not currently marked. Will revisit with the child as part of review.</p>
+                        <p className="text-sm italic text-amber-700/70">No plan recorded for marking the anniversary.</p>
                       )}
                     </div>
                   </div>

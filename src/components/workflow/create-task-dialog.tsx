@@ -85,7 +85,7 @@ function CreateTaskDialogForm({
 
   const create = useMutation({
     mutationFn: () =>
-      api.post("/tasks", {
+      api.post<{ not_updated: string[] }>("/tasks", {
         title: title.trim(),
         description: description.trim(),
         category,
@@ -104,8 +104,9 @@ function CreateTaskDialogForm({
             }
           : {}),
       }),
-    onSuccess: () => {
-      careToast.taskCreated(title.trim());
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("The task", not_updated);
+      else careToast.taskCreated(title.trim());
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       onOpenChange(false);

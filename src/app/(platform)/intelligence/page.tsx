@@ -41,7 +41,10 @@ function useHomeName(fallback = "This home"): string {
 }
 import React, { useMemo, useState } from "react";
 import { useHomeId } from "@/lib/auth/use-home-id";
-import { useChildren } from "@/components/young-people/child-select";
+import { useEachChild } from "@/components/intelligence/each-child";
+import { askCaraForScores, climateSnapshotFrom, NOTHING_TO_GO_ON } from "@/lib/intelligence/cara-scores";
+import { childDisplayName, type ChildNameFields } from "@/lib/people/child-display-name";
+import { childNameOrText, staffNameOrText } from "@/lib/seed-data";
 import { currentUserId } from "@/lib/auth/current-user";
 import Link from "next/link";
 import { PageShell } from "@/components/layout/page-shell";
@@ -81,15 +84,6 @@ function usePatternAlerts(params?: { childId?: string; homeId?: string; status?:
   });
 }
 
-function useInterventions(childId: string) {
-  return useQuery({
-    queryKey: ["intelligence", "interventions", childId],
-    queryFn: () =>
-      api.get<ListResponse<Intervention>>(`/intelligence/interventions?child_id=${childId}`),
-    enabled: !!childId,
-  });
-}
-
 function useAllInterventions(homeIdArg?: string) {
   const sessionHome = useHomeId();
   const homeId = homeIdArg ?? sessionHome;
@@ -97,17 +91,6 @@ function useAllInterventions(homeIdArg?: string) {
     queryKey: ["intelligence", "interventions", "home", homeId],
     queryFn: () =>
       api.get<ListResponse<Intervention>>(`/intelligence/interventions?home_id=${homeId}`),
-  });
-}
-
-function useVoiceRecords(childId: string, theme?: string) {
-  const query = new URLSearchParams({ child_id: childId });
-  if (theme) query.set("theme", theme);
-  return useQuery({
-    queryKey: ["intelligence", "voice", childId, theme],
-    queryFn: () =>
-      api.get<ListResponse<VoiceRecord>>(`/intelligence/voice?${query}`),
-    enabled: !!childId,
   });
 }
 
@@ -197,6 +180,11 @@ import { api } from "@/hooks/use-api";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 
+/** The children as Cara is told about them: the name, and the id to answer with. */
+function childrenForCara(children: (ChildNameFields & { id: string })[]): string {
+  return children.map((c) => `${childDisplayName(c)} (${c.id})`).join(", ") || "none on record";
+}
+
 // ─── Skeleton helpers ─────────────────────────────────────────────────────────
 
 function Skeleton({ className }: { className?: string }) {
@@ -260,7 +248,8 @@ function ClimateScoreCard({
   label, score, delta, icon: Icon,
 }: {
   label: string;
-  score: number;
+  /** null when there was nothing recorded to score it on. */
+  score: number | null;
   delta?: number | null;
   icon: React.ElementType;
 }) {
@@ -273,13 +262,17 @@ function ClimateScoreCard({
         </div>
         {delta !== undefined && <DeltaArrow delta={delta ?? null} />}
       </div>
-      <div className={cn("text-3xl font-bold tabular-nums", scoreColor(score))}>{score}</div>
-      <div className="h-2 w-full rounded-full bg-slate-100">
-        <div
-          className={cn("h-2 rounded-full transition-all duration-500", scoreBarColor(score))}
-          style={{ width: `${score}%` }}
-        />
-      </div>
+      <div className={cn("text-3xl font-bold tabular-nums", score === null ? "text-[var(--cs-text-muted)]" : scoreColor(score))}>{score ?? "—"}</div>
+      {score === null ? (
+        <div className="text-[10px] text-[var(--cs-text-muted)]">Not enough recorded</div>
+      ) : (
+        <div className="h-2 w-full rounded-full bg-slate-100">
+          <div
+            className={cn("h-2 rounded-full transition-all duration-500", scoreBarColor(score))}
+            style={{ width: `${score}%` }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -291,15 +284,12 @@ function HomeClimateSection() {
   const { data, isLoading, isError } = useHomeClimate();
   const { currentUser } = useAuthContext();
   const homeId = currentUser?.home_id ?? "";
-  const kids = useChildren().children;
   const climate: HomeClimateSnapshot | null = data?.data?.latest ?? null;
 
   const { data: alertsData }     = usePatternAlerts({ status: "active" });
   const { data: intData }        = useAllInterventions();
   const { data: actionsData }    = useActionOutcomes();
-  const { data: voiceCasey }     = useVoiceRecords(kids[0]?.id ?? "");
-  const { data: voiceAlex }      = useVoiceRecords(kids[1]?.id ?? "");
-  const { data: voiceJordan }    = useVoiceRecords(kids[2]?.id ?? "");
+  const voice                    = useEachChild<VoiceRecord>("voice");
 
   const createClimate = useCreateHomeClimate();
   const [computeState, setComputeState] = useState<"idle" | "computing" | "success" | "error">("idle");
@@ -313,17 +303,14 @@ function HomeClimateSection() {
       const alerts      = alertsData?.data ?? [];
       const interventions = intData?.data ?? [];
       const actions     = actionsData?.data ?? [];
-      const allVoice    = [
-        ...(voiceCasey?.data ?? []),
-        ...(voiceAlex?.data ?? []),
-        ...(voiceJordan?.data ?? []),
-      ];
+      const allVoice    = voice.all;
+      if (alerts.length + interventions.length + actions.length + allVoice.length === 0) throw new Error(NOTHING_TO_GO_ON);
 
       const now        = new Date();
       const lines: string[] = [
         `## ${homeName} Home Climate Context`,
         `Assessment date: ${now.toISOString()}`,
-        `Children: Casey (yp_casey), Alex (yp_alex), Jordan (yp_jordan)`,
+        `Children: ${childrenForCara(voice.byChild.map((c) => c.child))}`,
         "",
       ];
 
@@ -368,53 +355,22 @@ function HomeClimateSection() {
         lines.push("");
       }
 
-      const context = lines.join("\n");
-
-      const res = await fetch("/api/v1/cara", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "compute_home_climate",
-          stream: false,
-          source_content: context,
-          prompt: `Compute the current home climate scores for ${homeName} based on the provided intelligence data.`,
-        }),
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error((err as { error?: string }).error ?? `Cara returned ${res.status}`);
-      }
-
-      const json = await res.json();
-      const parsed = json?.data?.parsed;
-      if (!parsed || typeof parsed !== "object") {
-        throw new Error("Cara did not return valid JSON");
-      }
+      const scored = climateSnapshotFrom(await askCaraForScores(
+        "compute_home_climate",
+        lines.join("\n"),
+        `Compute the current home climate scores for ${homeName} based on the provided intelligence data.`,
+      ));
 
       const periodEnd   = now.toISOString();
       const periodStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
       const prevScore   = climate?.overall_climate_score ?? null;
-      const newScore    = Number(parsed.overall_climate_score ?? 75);
 
       await createClimate.mutateAsync({
-        home_id:                     homeId,
-        period_start:                periodStart,
-        period_end:                  periodEnd,
-        staffing_consistency_score:  Number(parsed.staffing_consistency_score  ?? 75),
-        incident_frequency_score:    Number(parsed.incident_frequency_score    ?? 75),
-        missing_episode_score:       Number(parsed.missing_episode_score       ?? 75),
-        complaints_score:            Number(parsed.complaints_score            ?? 90),
-        safeguarding_score:          Number(parsed.safeguarding_score          ?? 80),
-        peer_tension_score:          Number(parsed.peer_tension_score          ?? 70),
-        training_compliance_score:   Number(parsed.training_compliance_score   ?? 82),
-        maintenance_score:           Number(parsed.maintenance_score           ?? 78),
-        overall_climate_score:       newScore,
-        climate_delta:               prevScore !== null ? newScore - prevScore : null,
-        narrative:                   parsed.narrative ?? "Cara climate assessment complete.",
-        hotspot_times:               Array.isArray(parsed.hotspot_times) ? parsed.hotspot_times : [],
-        risk_flags:                  Array.isArray(parsed.risk_flags)    ? parsed.risk_flags    : [],
-        computed_by:                 "cara",
+        home_id:       homeId,
+        period_start:  periodStart,
+        period_end:    periodEnd,
+        climate_delta: prevScore !== null ? scored.overall_climate_score - prevScore : null,
+        ...scored,
       });
 
       setComputeState("success");
@@ -473,7 +429,7 @@ function HomeClimateSection() {
         </div>
       )}
 
-      {computeState === "error" && computeError && (
+      {computeError && (
         <p className="text-[10px] text-[--cs-risk]">{computeError}</p>
       )}
 
@@ -684,29 +640,19 @@ function PatternAlertsSection() {
 // ─── Recent Interventions Section ─────────────────────────────────────────────
 
 function RecentInterventionsSection() {
-  const CHILD_IDS = useChildren().children.map((c) => c.id);
-  const q1 = useInterventions(CHILD_IDS[0]);
-  const q2 = useInterventions(CHILD_IDS[1]);
-  const q3 = useInterventions(CHILD_IDS[2]);
-
-  const isLoading = q1.isLoading || q2.isLoading || q3.isLoading;
+  const { all: everyIntervention, isLoading } = useEachChild<Intervention>("interventions");
 
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [reviewResult, setReviewResult] = useState<string | null>(null);
   const [reviewTitle, setReviewTitle] = useState("");
   const [showReviewModal, setShowReviewModal] = useState(false);
 
-  const allInterventions: Intervention[] = useMemo(() => {
-    const combined = [
-      ...(q1.data?.data ?? []),
-      ...(q2.data?.data ?? []),
-      ...(q3.data?.data ?? []),
-    ] as Intervention[];
-    return combined
+  const allInterventions: Intervention[] = useMemo(() => (
+    everyIntervention
       .filter((i) => i.status === "active")
       .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
-      .slice(0, 8);
-  }, [q1.data, q2.data, q3.data]);
+      .slice(0, 8)
+  ), [everyIntervention]);
 
   const INT_STATUS: Record<string, string> = {
     active: "bg-[--cs-success-bg] text-[--cs-success]",
@@ -851,23 +797,13 @@ function RecentInterventionsSection() {
 // ─── Voice Coverage Section ───────────────────────────────────────────────────
 
 function VoiceCoverageSection() {
-  const CHILD_IDS = useChildren().children.map((c) => c.id);
-  const q1 = useVoiceRecords(CHILD_IDS[0]);
-  const q2 = useVoiceRecords(CHILD_IDS[1]);
-  const q3 = useVoiceRecords(CHILD_IDS[2]);
+  const { all: everyVoice, isLoading } = useEachChild<VoiceRecord>("voice");
 
-  const isLoading = q1.isLoading || q2.isLoading || q3.isLoading;
-
-  const recentVoice: VoiceRecord[] = useMemo(() => {
-    const combined = [
-      ...(q1.data?.data ?? []),
-      ...(q2.data?.data ?? []),
-      ...(q3.data?.data ?? []),
-    ] as VoiceRecord[];
-    return combined
+  const recentVoice: VoiceRecord[] = useMemo(() => (
+    [...everyVoice]
       .sort((a, b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime())
-      .slice(0, 6);
-  }, [q1.data, q2.data, q3.data]);
+      .slice(0, 6)
+  ), [everyVoice]);
 
   if (isLoading) return <CardSkeleton rows={3} />;
 
@@ -924,19 +860,6 @@ function VoiceCoverageSection() {
 
 // ─── Action Outcomes Section ──────────────────────────────────────────────────
 
-const CHILD_NAMES: Record<string, string> = {
-  yp_casey: "Casey",
-  yp_alex:  "Alex",
-  yp_jordan:    "Jordan",
-};
-
-const OWNER_NAMES: Record<string, string> = {
-  staff_darren:    "Olivia (RM)",
-  staff_ryan:      "Marcus",
-  staff_chervelle: "Naomi",
-  staff_lackson:   "Samuel",
-};
-
 const STATUS_CLASSES: Record<string, string> = {
   open:        "bg-[--cs-info-bg] text-[--cs-info]",
   in_progress: "bg-[var(--cs-cara-gold-bg)] text-[var(--cs-navy)]",
@@ -952,14 +875,14 @@ function ActionOutcomeRow({ action }: { action: ActionOutcome }) {
       <div className="flex-1 min-w-0 space-y-0.5">
         <div className="text-xs font-semibold text-[var(--cs-navy)] truncate">{action.title}</div>
         <div className="flex items-center gap-2 flex-wrap">
-          {action.child_id && CHILD_NAMES[action.child_id] && (
-            <span className="text-[10px] text-[var(--cs-text-muted)]">{CHILD_NAMES[action.child_id]}</span>
+          {action.child_id && (
+            <span className="text-[10px] text-[var(--cs-text-muted)]">{childNameOrText(action.child_id)}</span>
           )}
           {action.due_date && (
             <span className="text-[10px] text-[var(--cs-text-muted)]">Due {formatDate(action.due_date)}</span>
           )}
-          {action.owner_id && OWNER_NAMES[action.owner_id] && (
-            <span className="text-[10px] text-[var(--cs-text-muted)]">{OWNER_NAMES[action.owner_id]}</span>
+          {action.owner_id && (
+            <span className="text-[10px] text-[var(--cs-text-muted)]">{staffNameOrText(action.owner_id)}</span>
           )}
         </div>
       </div>
@@ -1063,10 +986,6 @@ const SEV_CLASSES_SCAN: Record<string, string> = {
   low:      "border-slate-300 bg-slate-50 text-[var(--cs-text-secondary)]",
 };
 
-const CHILD_NAME_MAP_SCAN: Record<string, string> = {
-  yp_casey: "Casey", yp_alex: "Alex", yp_jordan: "Jordan",
-};
-
 interface ScannedPattern {
   alert_type: string;
   title: string;
@@ -1082,7 +1001,6 @@ function CaraPatternScanSection() {
   const homeName = useHomeName();
   const { currentUser } = useAuthContext();
   const homeId = currentUser?.home_id ?? "";
-  const kids = useChildren().children;
   const [scanning, setScanning]           = useState(false);
   const [patterns, setPatterns]           = useState<ScannedPattern[] | null>(null);
   const [saveStates, setSaveStates]       = useState<Record<number, "idle" | "saving" | "saved">>({});
@@ -1091,9 +1009,7 @@ function CaraPatternScanSection() {
   // Pull current data to build context
   const { data: alertsData }         = usePatternAlerts({ status: "active" });
   const { data: interventionsData }  = useAllInterventions();
-  const { data: voiceCaseyData }     = useVoiceRecords(kids[0]?.id ?? "");
-  const { data: voiceAlexData }      = useVoiceRecords(kids[1]?.id ?? "");
-  const { data: voiceJordanData }    = useVoiceRecords(kids[2]?.id ?? "");
+  const voice                        = useEachChild<VoiceRecord>("voice");
   const { data: actionsData }        = useActionOutcomes();
 
   const createAlert = useCreatePatternAlert();
@@ -1109,19 +1025,18 @@ function CaraPatternScanSection() {
       const existingAlerts = alertsData?.data ?? [];
       const interventions  = interventionsData?.data ?? [];
       const actions        = actionsData?.data ?? [];
-      const kidLabel = (c?: (typeof kids)[number]) => c ? `${c.preferred_name ?? c.first_name ?? c.id} (${c.id})` : "";
-      const voices         = [
-        ...(voiceCaseyData?.data ?? []).map(v => ({ ...v, child: kidLabel(kids[0]) })),
-        ...(voiceAlexData?.data ?? []).map(v => ({ ...v, child: kidLabel(kids[1]) })),
-        ...(voiceJordanData?.data ?? []).map(v => ({ ...v, child: kidLabel(kids[2]) })),
-      ];
+      // Newest first, so that when the list is cut short below every child still
+      // has a fair chance of being in it.
+      const voices         = voice.byChild
+        .flatMap(({ child, records }) => records.map((v) => ({ ...v, child: childrenForCara([child]) })))
+        .sort((a, b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime());
 
       const now = new Date();
       const lines: string[] = [
         `## ${homeName} Intelligence Context`,
         `Scan date: ${now.toISOString()}`,
-        `Home: ${homeName} (home_oak)`,
-        `Children: Casey (yp_casey), Alex (yp_alex), Jordan (yp_jordan)`,
+        `Home: ${homeName}`,
+        `Children: ${childrenForCara(voice.byChild.map((c) => c.child))}`,
         "",
       ];
 
@@ -1153,7 +1068,7 @@ function CaraPatternScanSection() {
       if (actions.length > 0) {
         lines.push("## Action Outcomes");
         actions.forEach((a) => {
-          lines.push(`- [${a.status}] ${a.title}${a.child_id ? ` (${CHILD_NAME_MAP_SCAN[a.child_id] ?? a.child_id})` : ""}`);
+          lines.push(`- [${a.status}] ${a.title}${a.child_id ? ` (${childNameOrText(a.child_id)})` : ""}`);
         });
         lines.push("");
       }
@@ -1199,7 +1114,9 @@ function CaraPatternScanSection() {
         title:            p.title,
         description:      p.description,
         severity:         p.severity,
-        child_id:         p.child_id ?? undefined,
+        // Cara may answer with the child's name. It is only filed under a child
+        // who really lives here; otherwise it is about the home.
+        child_id:         voice.byChild.find(({ child }) => child.id === p.child_id || childDisplayName(child) === p.child_id)?.child.id,
         reflective_prompt: p.reflective_prompt,
         period_start:     p.period_start,
         period_end:       p.period_end,
@@ -1299,7 +1216,7 @@ function CaraPatternScanSection() {
                           </span>
                           {p.child_id && (
                             <span className="rounded-full bg-white/60 border border-current/30 px-2 py-0.5 text-[9px] font-semibold">
-                              {CHILD_NAME_MAP_SCAN[p.child_id] ?? p.child_id}
+                              {childNameOrText(p.child_id)}
                             </span>
                           )}
                           <span className="text-xs font-bold">{p.title}</span>

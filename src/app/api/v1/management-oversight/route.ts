@@ -1,45 +1,48 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { buildOversightQueue, isReviewed } from "@/lib/care-events/compliance-queues";
+import { decisionReply, verifyCareEvent } from "@/lib/care-events/manager-decisions";
 import { careEventsDb } from "@/lib/db";
-import { buildOversightQueue } from "@/lib/care-events/compliance-queues";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { requireText, textOf } from "@/lib/recording/read-input";
 import { todayStr } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 // GET /api/v1/management-oversight?status=&priority=&child_id=
-// → care events awaiting manager review, presented as oversight tasks + meta
-export async function GET(req: NextRequest) {
+// → care events a manager has to review or has reviewed, presented as oversight
+//   tasks + meta. status=active is everything still waiting.
+export const GET = loading("The oversight queue", async (req: NextRequest) => {
   const sp = req.nextUrl.searchParams;
-  const today = todayStr();
-  const result = buildOversightQueue(await careEventsDb.careEvents.findNeedingManagerReview(), today, {
+  const [waiting, current] = await Promise.all([
+    careEventsDb.careEvents.findNeedingManagerReview(),
+    careEventsDb.careEvents.findCurrent(),
+  ]);
+  const reviewed = current.filter((e) => e.requires_manager_review && isReviewed(e));
+  const result = buildOversightQueue([...waiting, ...reviewed], todayStr(), {
     status: sp.get("status"),
     priority: sp.get("priority"),
     child_id: sp.get("child_id"),
   });
   return NextResponse.json(result);
-}
+});
 
-// PATCH /api/v1/management-oversight  → manager completes an oversight task.
-// Records the decision on the care event; never sends any external notification.
-export async function PATCH(req: NextRequest) {
-  let body: { task_id?: string; completed_by?: string; evidence_note?: string; action?: string };
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  }
-  if (!body.task_id) return NextResponse.json({ error: "task_id is required" }, { status: 400 });
+// PATCH /api/v1/management-oversight { task_id, manager_signature, evidence_note? }
+// → signs the entry off, exactly as "Verify" on the entry's own page does.
+export const PATCH = saving("This sign-off", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.APPROVE_FORMS);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-  const updated = await careEventsDb.careEvents.patch(body.task_id, {
-    status: "verified",
-    manager_review_completed: true,
-    requires_manager_review: false,
-    manager_id: body.completed_by ?? null,
-    manager_review_at: new Date().toISOString(),
-    manager_review_note: body.evidence_note ?? null,
-  });
-  if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  return NextResponse.json({ data: updated });
-}
+  const event = await careEventsDb.careEvents.findById(requireText(body.task_id, "The entry"));
+  if (!event) return NextResponse.json({ error: "Care event not found" }, { status: 404 });
+
+  return decisionReply(await verifyCareEvent(event, auth.userId, {
+    signed: body.manager_signature === true,
+    notes: textOf(body.evidence_note) || null,
+  }));
+});

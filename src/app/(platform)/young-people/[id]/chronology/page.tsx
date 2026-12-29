@@ -83,6 +83,7 @@ import {
   CalendarCheck,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
+import { FeedError } from "@/components/audit/feed-error";
 
 // ── useChildChronology (inlined from deleted src/hooks/use-child-chronology.ts) ─
 // Also used, byte-identical, in components/young-person/child-chronology-tab.tsx.
@@ -235,6 +236,7 @@ const LEFT_BAR_COLOURS: Record<ChronologyItem["severity"], string> = {
 };
 
 function formatDate(date: string) {
+  if (!date) return "No date";
   try {
     return format(parseISO(date), "d MMM yyyy");
   } catch {
@@ -454,6 +456,7 @@ export default function ChildChronologyPage({
   const allItems: ChronologyItem[] = useMemo(() => chronoQuery.data?.data ?? [], [chronoQuery.data]);
   const stats = chronoQuery.data?.stats;
   const isLoading = ypQuery.isLoading || chronoQuery.isLoading;
+  const loadError = chronoQuery.data ? null : chronoQuery.error;
 
   // ── Client-side filter ────────────────────────────────────────────────────
   const filtered = useMemo(() => {
@@ -524,7 +527,7 @@ export default function ChildChronologyPage({
   return (
     <PageShell
       title={`${childName} — Chronology`}
-      subtitle={`Complete event timeline · ${stats?.total ?? 0} entries`}
+      subtitle={stats ? `Complete event timeline · ${stats.total} entries` : "Complete event timeline"}
       recordAnything
       recordChildId={id}
       caraContext={{
@@ -711,11 +714,13 @@ export default function ChildChronologyPage({
 
       {/* ── Results header ─────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-sm font-medium text-slate-700">
-          {hasActiveFilters
-            ? `${filtered.length} filtered event${filtered.length !== 1 ? "s" : ""}`
-            : `${filtered.length} total event${filtered.length !== 1 ? "s" : ""}`}
-        </h2>
+        {!loadError && (
+          <h2 className="text-sm font-medium text-slate-700">
+            {hasActiveFilters
+              ? `${filtered.length} filtered event${filtered.length !== 1 ? "s" : ""}`
+              : `${filtered.length} total event${filtered.length !== 1 ? "s" : ""}`}
+          </h2>
+        )}
         {hasActiveFilters && (
           <button
             onClick={clearFilters}
@@ -728,7 +733,9 @@ export default function ChildChronologyPage({
       </div>
 
       {/* ── Timeline ───────────────────────────────────────────────────────── */}
-      {filtered.length === 0 ? (
+      {loadError ? (
+        <Card><CardContent className="p-0"><FeedError error={loadError} /></CardContent></Card>
+      ) : filtered.length === 0 ? (
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
             <User className="w-10 h-10 text-slate-300 mb-3" />

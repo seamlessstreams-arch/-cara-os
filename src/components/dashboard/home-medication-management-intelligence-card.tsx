@@ -102,7 +102,7 @@ export function HomeMedicationManagementIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.medication_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.medication_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.medication_score)}</span>
             )}
           </CardTitle>
         </div>

@@ -14,7 +14,7 @@ export interface KeyworkerSessionInput {
   id: string;
   child_id: string;
   session_date: string;
-  duration_minutes: number;
+  duration_minutes: number | null; // null when nobody said how long it lasted
   child_chose_format: boolean;
   themes_count: number;
   mood_before: number;              // 1–5 scale
@@ -177,11 +177,12 @@ export function computeHomeKeyworker(
   };
 
   // ── Quality Profile ────────────────────────────────────────────
-  const avgDuration = avg(sessions.map(s => s.duration_minutes));
+  const durations = sessions.flatMap(s => s.duration_minutes ?? []);
+  const avgDuration = avg(durations);
   const avgSatisfaction = avg(sessions.map(s => s.child_satisfaction));
   const avgThemes = avg(sessions.map(s => s.themes_count));
-  const adequateDuration = sessions.filter(s => s.duration_minutes >= 20).length;
-  const adequateDurationRate = rate(adequateDuration, sessions.length);
+  const adequateDuration = durations.filter(minutes => minutes >= 20).length;
+  const adequateDurationRate = rate(adequateDuration, durations.length);
 
   const qualityProfile: QualityProfile = {
     avg_duration: avgDuration,

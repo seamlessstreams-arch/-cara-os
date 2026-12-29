@@ -112,23 +112,20 @@ describe("buildDeterministicIntelligence", () => {
     expect(Array.isArray(o.professionals_to_inform)).toBe(true);
   });
 
-  it("compute_experience_snapshot returns 11 numeric scores at the neutral default", () => {
+  it("compute_experience_snapshot scores nothing: nobody has looked at the child", () => {
     const x = buildDeterministicIntelligence("compute_experience_snapshot") as Record<string, unknown>;
     const scoreFields = ["safety_score", "belonging_score", "regulation_score", "engagement_score", "relationships_score", "participation_score", "health_score", "education_score", "stability_score", "achievement_score", "overall_score"];
-    for (const f of scoreFields) {
-      expect(typeof x[f], f).toBe("number");
-      expect(x[f]).toBe(50);
-    }
-    expect(["improving", "stable", "worsening", "mixed"]).toContain(x.trend);
-    expect(String(x.narrative).toLowerCase()).toContain("placeholder");
+    for (const f of scoreFields) expect(x[f], f).toBeNull();
+    expect(x.trend).toBeNull();
+    expect(String(x.narrative)).toContain("nothing has been scored");
   });
 
-  it("compute_home_climate returns numeric scores and a placeholder narrative", () => {
+  it("compute_home_climate scores nothing", () => {
     const c = buildDeterministicIntelligence("compute_home_climate") as Record<string, unknown>;
-    expect(typeof c.overall_climate_score).toBe("number");
-    expect(c.overall_climate_score).toBe(70);
+    expect(c.overall_climate_score).toBeNull();
+    expect(c.safeguarding_score).toBeNull();
     expect(Array.isArray(c.hotspot_times)).toBe(true);
     expect(Array.isArray(c.risk_flags)).toBe(true);
-    expect(String(c.narrative).toLowerCase()).toContain("placeholder");
+    expect(String(c.narrative)).toContain("nothing has been scored");
   });
 });

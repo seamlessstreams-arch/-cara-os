@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate, rateOf } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getYPName, getStaffName } from "@/lib/seed-data";
@@ -77,7 +78,7 @@ export default function RoomAllocationRationalePage() {
   }, [records, filterYP, sortBy]);
 
   const total = records.length;
-  const avgRating = total > 0 ? (records.reduce((sum, r) => sum + r.fit_for_purpose_rating, 0) / total).toFixed(1) : "0";
+  const avgRating = total > 0 ? (records.reduce((sum, r) => sum + r.fit_for_purpose_rating, 0) / total).toFixed(1) + "/5" : "—";
   const totalReviews = records.reduce((sum, r) => sum + r.has_been_reviewed.length, 0);
 
   const exportCols: ExportColumn<RoomAllocationRecord>[] = [
@@ -119,7 +120,7 @@ export default function RoomAllocationRationalePage() {
           <p className="text-xs text-muted-foreground">Active Allocations</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{avgRating}/5</p>
+          <p className="text-2xl font-bold text-green-600">{avgRating}</p>
           <p className="text-xs text-muted-foreground">Avg Fit Rating</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
@@ -127,7 +128,7 @@ export default function RoomAllocationRationalePage() {
           <p className="text-xs text-muted-foreground">Total Reviews</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-purple-600">100%</p>
+          <p className="text-2xl font-bold text-purple-600">{formatRate(rateOf(records.filter((r) => r.child_input_on_allocation?.trim()), records))}</p>
           <p className="text-xs text-muted-foreground">Child Input Recorded</p>
         </div>
       </div>

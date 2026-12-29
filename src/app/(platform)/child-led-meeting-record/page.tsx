@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { useChildren } from "@/components/young-people/child-select";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
@@ -57,6 +58,7 @@ const exportCols: ExportColumn<ChildLedMeetingRecord>[] = [
 ];
 
 export default function ChildLedMeetingRecordPage() {
+  const { children } = useChildren();
   const { data: queryData, isLoading } = useChildLedMeetings();
   const items = useMemo(() => queryData?.data ?? [], [queryData]);
 
@@ -112,7 +114,7 @@ export default function ChildLedMeetingRecordPage() {
           <p className="text-xs text-muted-foreground">Meetings Led</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-blue-600">{uniqueChairs}/3</p>
+          <p className="text-2xl font-bold text-blue-600">{uniqueChairs}/{children.length}</p>
           <p className="text-xs text-muted-foreground">Children as Chair</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

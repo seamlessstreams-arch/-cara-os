@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { isPublicPath, isApiPath } from '@/lib/auth/public-paths'
+import { readClaims } from '@/lib/supabase/claims'
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -40,8 +41,7 @@ export async function updateSession(request: NextRequest) {
 
   // IMPORTANT: If you remove getClaims() and you use server-side rendering
   // with the Supabase client, your users may be randomly logged out.
-  const { data } = await supabase.auth.getClaims()
-  const user = data?.claims
+  const user = await readClaims(supabase)
 
   if (!user && !isPublicPath(request.nextUrl.pathname)) {
     // An API caller must get a 401 it can read, never a 302 to an HTML login

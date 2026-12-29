@@ -1,16 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import { computeRiScores } from "@/lib/ri/compute-scores";
 import { below, meanOf, meets } from "@/lib/metrics/rate";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { tenantHomeId } from "@/lib/supabase/tenant";
 
 export async function GET(req: NextRequest) {
-  const homeId = req.nextUrl.searchParams.get("home_id") ?? "home_oak";
+  const homeId = isSupabaseEnabled() ? tenantHomeId() : req.nextUrl.searchParams.get("home_id") ?? "home_oak";
 
   // Gather inputs from stores
-  const alerts = intelligenceDb.riAlerts.findAll(homeId);
-  const reg45Items = intelligenceDb.riReg45Evidence.findAll(homeId);
-  const challenges = intelligenceDb.riChallengeLogs.findAll(homeId);
+  const alerts = await intelligenceDal.riAlerts.findAll(homeId);
+  const reg45Items = await intelligenceDal.riReg45Evidence.findAll(homeId);
+  const challenges = await intelligenceDal.riChallengeLogs.findAll(homeId);
   const incidents = await dal.incidents.findAll();
   const trainingRecords = await dal.training.findAll();
   const audits = await dal.qaAudits.findAll();

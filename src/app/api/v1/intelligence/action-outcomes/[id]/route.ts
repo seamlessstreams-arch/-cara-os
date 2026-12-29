@@ -1,14 +1,15 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
 }
 
-export async function PATCH(req: NextRequest, { params }: RouteParams) {
+export const PATCH = saving("This outcome", async (req: NextRequest, { params }: RouteParams) => {
   const { id } = await params;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as {
     status?: string;
@@ -55,11 +56,11 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
     patch.completed_at = body.completed_at;
   }
 
-  const updated = intelligenceDb.actionOutcomes.patch(id, patch);
+  const updated = await intelligenceDal.actionOutcomes.patch(id, patch);
 
   if (!updated) {
     return NextResponse.json({ error: "Action outcome not found" }, { status: 404 });
   }
 
   return NextResponse.json({ data: updated });
-}
+});

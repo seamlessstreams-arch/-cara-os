@@ -1,53 +1,39 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // API: /api/cara/reports/generate
 //
-// POST  — Generate a new child report via the Cara report generation pipeline.
-//         Validates the request body against reportGenerationRequestSchema,
-//         invokes generateChildReport, and returns the full result.
+// POST  — Write a new report about a child from their records. Only answered as
+//         done once the report and all of its sections are stored.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { NextRequest, NextResponse } from "next/server";
-import { reportGenerationRequestSchema } from "@/lib/cara/ai/schemas";
+import { NextResponse, type NextRequest } from "next/server";
+import { reportActor } from "@/lib/cara/reports/report-actor";
 import { generateChildReport } from "@/lib/cara/reports/report-generator";
+import { InputError } from "@/lib/http/input-error";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving } from "@/lib/http/storage-error";
+import { readChoice, requireDate, requireText } from "@/lib/recording/read-input";
+import { homeFor } from "@/lib/supabase/tenant";
+import { REPORT_AUDIENCES, REPORT_TYPES } from "@/types/cara-reports";
 
-export async function POST(req: NextRequest) {
-  try {
-    let body: unknown;
-    try {
-      const __parsed = await readJsonBody(req);
-      if (!__parsed.ok) return __parsed.response;
-      body = __parsed.data;
-    } catch {
-      return NextResponse.json(
-        { ok: false, error: "Invalid JSON body" },
-        { status: 400 },
-      );
-    }
+export const POST = saving("This report", async (req: NextRequest) => {
+  const who = await reportActor(req, "write");
+  if (who instanceof NextResponse) return who;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-    // Validate request
-    const validation = reportGenerationRequestSchema.safeParse(body);
-    if (!validation.success) {
-      const issues = validation.error.issues
-        .map((i) => `${i.path.join(".")}: ${i.message}`)
-        .join("; ");
-      return NextResponse.json(
-        { ok: false, error: `Validation failed: ${issues}` },
-        { status: 400 },
-      );
-    }
+  const childId = requireText(body.childId, "The child");
+  const reportType = readChoice(body.reportType, REPORT_TYPES, "type of report");
+  const audience = readChoice(body.audience, REPORT_AUDIENCES, "audience");
+  const dateRangeStart = requireDate(body.dateRangeStart, "The start date");
+  const dateRangeEnd = requireDate(body.dateRangeEnd, "The end date");
+  if (dateRangeEnd < dateRangeStart) throw new InputError("The end date is before the start date.");
 
-    const result = await generateChildReport(validation.data);
-
-    return NextResponse.json({ ok: true, data: result });
-  } catch (err) {
-    console.error("[api/cara/reports/generate] Error:", err);
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "Internal server error",
-      },
-      { status: 500 },
-    );
-  }
-}
+  const data = await generateChildReport({
+    organisationId: process.env.SUPABASE_ORG_ID ?? "org_default",
+    homeId: homeFor(body.homeId),
+    childId, reportType, audience, dateRangeStart, dateRangeEnd,
+    requestedBy: who.userId,
+  });
+  return NextResponse.json({ ok: true, data });
+});

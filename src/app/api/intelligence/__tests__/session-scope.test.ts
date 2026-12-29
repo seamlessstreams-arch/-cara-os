@@ -56,6 +56,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 vi.mock("@/lib/auth-guard", () => ({
   getRequestIdentity: async () => h.state.identity,
+  requirePermissionAsync: async () => h.state.identity,
 }));
 vi.mock("@/lib/intelligence/audit", () => ({
   writeIntelligenceAudit: vi.fn(async () => undefined),
@@ -182,6 +183,7 @@ describe("Linked records — save on live", () => {
 
 describe("Reg 45 approval on live", () => {
   it("records the signed-in user as approver (not the page's 'RI' label) and scopes the update to the home", async () => {
+    h.state.existing = { id: "r1", status: "approved" };
     await reg45.PATCH(json("http://x/api/intelligence/reg45", "PATCH", { id: "r1", homeId: "oak-house", status: "approved", approvedBy: "RI" }));
     const update = h.state.calls.find((c) => c.op === "update");
     expect(update?.args[0]).toMatchObject({ approved_by: SESSION_USER });

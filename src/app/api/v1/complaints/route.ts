@@ -1,23 +1,26 @@
-import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { homeFor, tenantHomeId } from "@/lib/supabase/tenant";
 import { rejectFutureDates } from "@/lib/http/retrospective-dates";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
 import { todayStr, addWorkingDays } from "@/lib/utils";
 import { runPostSaveIntelligence } from "@/lib/cara/post-save-intelligence";
 import { captureDomainEvent } from "@/lib/event-capture/capture-event-service";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 
 
 export async function GET(req: NextRequest) {
-  const homeId = req.nextUrl.searchParams.get("home_id") ?? tenantHomeId();
+  const homeId = homeFor(req.nextUrl.searchParams.get("home_id"));
   const open   = req.nextUrl.searchParams.get("open") === "true";
 
   const records = open
-    ? intelligenceDb.complaints.findOpen(homeId)
-    : intelligenceDb.complaints.findAll(homeId);
+    ? await intelligenceDal.complaints.findOpen(homeId)
+    : await intelligenceDal.complaints.findAll(homeId);
 
   const today    = todayStr();
   const overdue  = records.filter((r) => r.status !== "closed" && r.response_due < today).length;
@@ -30,11 +33,11 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This complaint", async (req: NextRequest) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_COMPLAINTS);
   if (auth instanceof NextResponse) return auth;
 
-  const __jb0 = await readJsonBody(req); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
+  const __jb0 = await readSignedBody(req); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
     const __fd = rejectFutureDates(body, ["date_received"]); if (__fd) return __fd;
 
   const missing = requireFields(body, ["summary"]);
@@ -45,14 +48,13 @@ export async function POST(req: NextRequest) {
   // had a better-than-one-in-three chance of two complaints sharing a
   // reference — and a statutory complaint reference that is not unique cannot
   // be used to trace the complaint it names.
-  const homeId = (body.home_id as string) ?? tenantHomeId();
+  const homeId = homeFor(body.home_id);
   const year = new Date().getFullYear();
-  const usedThisYear = intelligenceDb.complaints
-    .findAll(homeId)
+  const usedThisYear = (await intelligenceDal.complaints.findAll(homeId))
     .filter((c) => typeof c.reference === "string" && c.reference.startsWith(`CMP-${year}-`)).length;
   const nextRef = `CMP-${year}-${String(usedThisYear + 1).padStart(3, "0")}`;
 
-  const record = intelligenceDb.complaints.create({
+  const record = await intelligenceDal.complaints.create({
     home_id:                   homeId,
     reference:                 nextRef,
     child_id:                  body.child_id ?? null,
@@ -93,8 +95,9 @@ export async function POST(req: NextRequest) {
   // Write through the canonical event spine (forms-as-views). The canonical event
   // lands on the `cornerstoneEvents` spine collection, so the complaint surfaces in
   // the timeline + intelligence under the projection's stable id (evt_cmp_<id>).
-  // Best-effort; never blocks complaint creation.
-  try {
+  // Best-effort; never blocks complaint creation. A live home's timeline reads the
+  // saved complaint itself, so this is only for the demo.
+  if (!isSupabaseEnabled()) try {
     const sg = !!record.includes_safeguarding_element;
     const escalated = record.stage === "stage_2" || record.stage === "ombudsman" || record.status === "escalated";
     const resolved = record.status === "response_sent" || record.status === "closed";
@@ -129,5 +132,6 @@ export async function POST(req: NextRequest) {
     eventDate: record.date_received,
   }).catch(() => {});
 
+  auditFromRequest(req, { entityType: "complaint", entityId: record.id, action: "create", performedBy: auth.userId, after: { ...record } });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

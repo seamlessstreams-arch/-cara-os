@@ -128,7 +128,7 @@ export default function DietaryRequirementsPage() {
           <p className="text-xs text-muted-foreground">Severe Allergies</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-[--cs-success]">{allChildAgreed ? "100%" : `${records.filter((p) => p.child_agreed).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-[--cs-success]">{records.length === 0 ? "—" : allChildAgreed ? "100%" : `${records.filter((p) => p.child_agreed).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Child Agreed</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

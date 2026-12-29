@@ -130,7 +130,7 @@ function RecordTypeCard({ stat, maxTotal }: { stat: RecordTypeStats; maxTotal: n
         {/* Total records bar */}
         <div>
           <div className="h-2 w-full rounded-full bg-slate-100" title={`${stat.total} records`}>
-            <div className="h-2 rounded-full bg-slate-200" style={{ width: `${barWidth}%` }}>
+            <div className="h-2 rounded-full bg-slate-200" style={{ width: `${barWidth ?? 0}%` }}>
               <div className="h-2 rounded-full bg-blue-400" style={{ width: `${fillWidth}%` }} />
             </div>
           </div>

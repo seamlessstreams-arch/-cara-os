@@ -115,8 +115,8 @@ export default function PhysicalActivityTrackerPage() {
   const totalMinutes = records.reduce((sum, a) => sum + a.duration_minutes, 0);
   const childInitiated = records.filter((a) => a.initiated_by === "child").length;
   const avgEnjoyment = records.length
-    ? (records.reduce((sum, a) => sum + a.enjoyment_rating, 0) / records.length).toFixed(1)
-    : "0.0";
+    ? (records.reduce((sum, a) => sum + a.enjoyment_rating, 0) / records.length).toFixed(1) + "/5"
+    : "—";
 
   return (
     <PageShell
@@ -151,7 +151,7 @@ export default function PhysicalActivityTrackerPage() {
               <p className="text-xs text-muted-foreground">Child-Initiated</p>
             </div>
             <div className="rounded-xl border bg-white p-4 text-center">
-              <p className="text-2xl font-bold text-amber-600">{avgEnjoyment}/5</p>
+              <p className="text-2xl font-bold text-amber-600">{avgEnjoyment}</p>
               <p className="text-xs text-muted-foreground">Avg Enjoyment</p>
             </div>
           </div>

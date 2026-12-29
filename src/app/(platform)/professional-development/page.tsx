@@ -144,7 +144,7 @@ export default function ProfessionalDevelopmentPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
             { label: "Total CPD Hours (Team)", value: totalHours, icon: Clock, colour: "text-blue-600" },
-            { label: "Average per Staff", value: `${avgPerStaff} hrs`, icon: Users, colour: "text-indigo-600" },
+            { label: "Average per Staff", value: avgPerStaff === null ? "—" : `${avgPerStaff} hrs`, icon: Users, colour: "text-indigo-600" },
             { label: "Qualifications In Progress", value: qualificationsInProgress, icon: GraduationCap, colour: "text-purple-600" },
             { label: "Completed This Quarter", value: completedThisQuarter, icon: CheckCircle2, colour: "text-emerald-600" },
           ].map(s => (

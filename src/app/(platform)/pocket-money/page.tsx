@@ -49,15 +49,7 @@ function usePocketMoneyTransactions(childId?: string) {
 function useCreatePocketMoneyTransaction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Partial<PocketMoneyTransaction>) => {
-      const res = await fetch("/api/v1/pocket-money-transactions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create");
-      return res.json();
-    },
+    mutationFn: (data: NewRecord<PocketMoneyTransaction>) => api.post("/pocket-money-transactions", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["pocket-money-transactions"] }),
   });
 }
@@ -82,6 +74,9 @@ import {
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import { api } from "@/hooks/use-api";
+import { toast } from "sonner";
+import type { NewRecord } from "@/types/new-record";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -187,10 +182,13 @@ function NewTransactionDialog({
   open,
   onClose,
   onSubmit,
+  saving,
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (tx: Partial<PocketMoneyTransaction>) => void;
+  /** `done` clears the form: call it once the transaction has been saved. */
+  onSubmit: (tx: NewRecord<PocketMoneyTransaction>, done: () => void) => void;
+  saving: boolean;
 }) {
   const { currentUser } = useAuthContext();
   const [childId, setChildId] = useState("");
@@ -202,21 +200,23 @@ function NewTransactionDialog({
   const [notes, setNotes] = useState("");
 
   function handleSubmit() {
-    if (!amount || !description.trim()) return;
-    const tx: Partial<PocketMoneyTransaction> = {
+    const parsedAmount = Number(amount);
+    if (!childId || !(parsedAmount > 0) || !description.trim()) {
+      toast.error("Please fill in the young person, an amount above £0 and the description.");
+      return;
+    }
+    const tx: NewRecord<PocketMoneyTransaction> = {
       child_id: childId,
       date: todayStr(),
       type,
-      amount: parseFloat(amount),
+      amount: parsedAmount,
       description: description.trim(),
       category,
       receipt_held: receiptHeld,
       approved_by: currentUser?.id ?? "",
       notes: notes.trim() || null,
     };
-    onSubmit(tx);
-    onClose();
-    setAmount(""); setDescription(""); setNotes(""); setReceiptHeld(false);
+    onSubmit(tx, () => { setAmount(""); setDescription(""); setNotes(""); setReceiptHeld(false); });
   }
 
   return (
@@ -232,8 +232,8 @@ function NewTransactionDialog({
         <div className="space-y-3 py-2">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="6a93-young-person" className="text-[11px] font-medium text-[var(--cs-text-secondary)] mb-1 block">Young Person</label>
-              <ChildSelect value={childId} onChange={setChildId} />
+              <label htmlFor="6a93-young-person" className="text-[11px] font-medium text-[var(--cs-text-secondary)] mb-1 block">Young Person *</label>
+              <ChildSelect id="6a93-young-person" value={childId} onChange={setChildId} />
             </div>
             <div>
               <label htmlFor="6a93-type" className="text-[11px] font-medium text-[var(--cs-text-secondary)] mb-1 block">Type</label>
@@ -284,8 +284,8 @@ function NewTransactionDialog({
 
         <DialogFooter>
           <Button variant="outline" size="sm" className="text-xs" onClick={onClose}>Cancel</Button>
-          <Button size="sm" className="text-xs" onClick={handleSubmit} disabled={!amount || !description.trim()}>
-            Record
+          <Button size="sm" className="text-xs" onClick={handleSubmit} disabled={saving}>
+            {saving ? "Saving…" : "Record"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -496,7 +496,14 @@ export default function PocketMoneyPage() {
         </div>
       </div>
 
-      <NewTransactionDialog open={showNew} onClose={() => setShowNew(false)} onSubmit={(tx) => createTx.mutate(tx as Partial<PocketMoneyTransaction>)} />
+      <NewTransactionDialog
+        open={showNew}
+        onClose={() => setShowNew(false)}
+        saving={createTx.isPending}
+        onSubmit={(tx, done) => createTx.mutate(tx, {
+          onSuccess: () => { toast.success("Transaction recorded"); done(); setShowNew(false); },
+        })}
+      />
       <CareEventsPanel
         title="Care Events — Finance"
         category="finance"

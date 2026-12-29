@@ -39,9 +39,9 @@ export interface PreEmploymentSubject {
 }
 
 const CHECKS = [
-  { dateKey: "right_to_work_checked_date", byKey: "right_to_work_checked_by", label: "Right to work" },
-  { dateKey: "barred_list_checked_date", byKey: "barred_list_checked_by", label: "Children's barred list" },
-  { dateKey: "prohibition_checked_date", byKey: "prohibition_checked_by", label: "Prohibition / s.128 direction" },
+  { dateKey: "right_to_work_checked_date", label: "Right to work" },
+  { dateKey: "barred_list_checked_date", label: "Children's barred list" },
+  { dateKey: "prohibition_checked_date", label: "Prohibition / s.128 direction" },
 ] as const;
 
 export function RecordPreEmploymentCheckDialog({
@@ -67,13 +67,9 @@ export function RecordPreEmploymentCheckDialog({
 
   const save = useMutation({
     mutationFn: () => {
-      const body: Record<string, string | null> = {};
-      for (const c of CHECKS) {
-        const value = dates[c.dateKey]?.trim() ?? "";
-        // "" means the manager cleared it — send null, which clears the column.
-        body[c.dateKey] = value || null;
-        body[c.byKey] = value ? checkedBy : null;
-      }
+      // "" means the manager cleared it — send null, which clears the column. The
+      // server signs the checks that changed with the name of the person signed in.
+      const body = Object.fromEntries(CHECKS.map((c) => [c.dateKey, dates[c.dateKey]?.trim() || null]));
       return api.patch(`/staff/${subject!.id}`, body);
     },
     onSuccess: () => {
@@ -111,7 +107,7 @@ export function RecordPreEmploymentCheckDialog({
           ))}
 
           <p className="rounded-lg border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2.5 text-xs text-[var(--cs-text-secondary)]">
-            Saved against your name: <span className="font-medium">{checkedBy || "not signed in"}</span>.
+            The checks you add or change are saved against your name: <span className="font-medium">{checkedBy || "not signed in"}</span>.
             A check is evidence of who verified it, not just that someone did.
           </p>
         </div>

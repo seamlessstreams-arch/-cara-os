@@ -626,8 +626,7 @@ function AnalysisCard({
                   quality_check_notes: nextNotes,
                   reviewed_by: currentUser?.id,
                   user_role: currentRole,
-                });
-                setAuditComment("");
+                }, { onSuccess: () => setAuditComment("") });
               }}
             >
               Save Audit Comment
@@ -835,8 +834,7 @@ function SessionCard({ session, canRecordOutcome }: { session: InterventionSessi
                     further_action_notes: outcomeForm.further_action_notes,
                     created_by: currentUser?.id ?? "",
                     user_role: currentRole,
-                  });
-                  setShowOutcomeForm(false);
+                  }, { onSuccess: () => setShowOutcomeForm(false) });
                 }}
               >
                 {createOutcome.isPending ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : null}

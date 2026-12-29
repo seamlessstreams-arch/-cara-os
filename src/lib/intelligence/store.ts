@@ -57,7 +57,7 @@ import type {
 
 // ── Mutable collections ───────────────────────────────────────────────────────
 
-const intelligenceStore = {
+export const intelligenceStore = {
   childExperience: [] as ChildExperienceSnapshot[],
   patternAlerts: [] as PatternAlert[],
   interventions: [] as Intervention[],

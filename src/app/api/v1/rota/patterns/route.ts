@@ -6,13 +6,16 @@
 // Lets a manager SET each staff member's working pattern in-app (RM Mon–Fri, a
 // deputy 2-on/4-off, waking nights, …). Patterns drive the cover view and the
 // generate-&-publish flow, so editing here flows straight through.
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import type { StaffMember } from "@/types";
 import { dal } from "@/lib/db";
 import { generateId } from "@/lib/utils";
 import { describePattern, type ShiftPattern, type ShiftPatternKind } from "@/lib/rota/shift-patterns";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving, storageFailure } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -74,40 +77,45 @@ function buildPattern(body: Record<string, unknown>, staffList: StaffMember[] | 
     start_time,
     end_time,
     active,
-    home_id: existing?.home_id ?? String(body.home_id ?? tenantHomeId()),
+    home_id: existing?.home_id ?? tenantHomeId(),
     notes: body.notes != null ? String(body.notes).slice(0, 300) : existing?.notes,
   };
   return { pattern };
 }
 
 export async function GET() {
-  const [staffList, shiftPatternsList] = await Promise.all([dal.staff.findAll(), dal.shiftPatterns.findAll()]);
-  const names = staffNameMap(staffList);
-  const patterns = (shiftPatternsList ?? []).map((p: ShiftPattern) => withName(p, names));
-  const staff = (staffList ?? [])
-    .map((m) => ({ id: String(m.id), name: names.get(String(m.id)) ?? "Unknown", role: m.role ?? null }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return NextResponse.json({ data: { patterns, staff } });
+  try {
+    const [staffList, shiftPatternsList] = await Promise.all([dal.staff.findAll(), dal.shiftPatterns.findAll()]);
+    const names = staffNameMap(staffList);
+    const patterns = (shiftPatternsList ?? []).map((p: ShiftPattern) => withName(p, names));
+    const staff = (staffList ?? [])
+      .map((m) => ({ id: String(m.id), name: names.get(String(m.id)) ?? "Unknown", role: m.role ?? null }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return NextResponse.json({ data: { patterns, staff } });
+  } catch (err) {
+    return storageFailure("Working patterns", err as Error);
+  }
 }
 
-export async function POST(req: Request) {
-  const staffList = (((await dal.staff.findAll()) ?? []));
-  let body: Record<string, unknown> = {};
-  const __parsed2 = await readJsonBody(req);
-  if (!__parsed2.ok) return __parsed2.response;
-  try { body = __parsed2.data; } catch { body = {}; }
-  const { pattern, error } = buildPattern(body, staffList);
+export const POST = saving("This working pattern", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_ROTA);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const staffList = await dal.staff.findAll();
+  const { pattern, error } = buildPattern(parsed.data, staffList);
   if (error || !pattern) return NextResponse.json({ error: error ?? "Invalid pattern" }, { status: 400 });
   await dal.shiftPatterns.create(pattern);
   return NextResponse.json({ data: withName(pattern, staffNameMap(staffList)) }, { status: 201 });
-}
+});
 
-export async function PATCH(req: Request) {
-  const [staffList, list] = await Promise.all([dal.staff.findAll(), dal.shiftPatterns.findAll()]) as [any[], ShiftPattern[]];
-  let body: Record<string, unknown> = {};
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  try { body = __parsed.data; } catch { body = {}; }
+export const PATCH = saving("This working pattern", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_ROTA);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const { data: body } = parsed;
+  const [staffList, list] = await Promise.all([dal.staff.findAll(), dal.shiftPatterns.findAll()]);
   const id = String(body.id ?? "");
   const existing = (list ?? []).find((p) => p.id === id);
   if (!existing) return NextResponse.json({ error: "Pattern not found." }, { status: 404 });
@@ -115,12 +123,14 @@ export async function PATCH(req: Request) {
   if (error || !pattern) return NextResponse.json({ error: error ?? "Invalid pattern" }, { status: 400 });
   await dal.shiftPatterns.update(id, pattern);
   return NextResponse.json({ data: withName(pattern, staffNameMap(staffList)) });
-}
+});
 
-export async function DELETE(req: Request) {
+export const DELETE = saving("This change", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_ROTA);
+  if (auth instanceof NextResponse) return auth;
   const id = new URL(req.url).searchParams.get("id") ?? "";
   const list: ShiftPattern[] = ((await dal.shiftPatterns.findAll()) ?? []) as ShiftPattern[];
   if (!list.some((p) => p.id === id)) return NextResponse.json({ error: "Pattern not found." }, { status: 404 });
   await dal.shiftPatterns.remove(id);
   return NextResponse.json({ data: { id, deleted: true } });
-}
+});

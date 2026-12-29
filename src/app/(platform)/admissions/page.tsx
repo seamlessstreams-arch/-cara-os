@@ -18,6 +18,9 @@ import { api } from "@/hooks/use-api";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { getStaffName } from "@/lib/seed-data";
 import type { AdmissionReferral, AdmissionReferralStatus } from "@/types/extended";
+import type { NewRecord } from "@/types/new-record";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 import { ADMISSION_REFERRAL_STATUS_LABEL, ADMISSION_REFERRAL_SOURCE_LABEL } from "@/types/extended";
 import {
   ArrowUpDown,
@@ -55,6 +58,9 @@ const BORDER_COLOR: Record<string, string> = {
   declined: "border-l-red-500", withdrawn: "border-l-gray-400",
 };
 
+const NOT_RECORDED = "Not recorded";
+const sourceLabel = (r: AdmissionReferral) => (r.referral_source ? ADMISSION_REFERRAL_SOURCE_LABEL[r.referral_source] : "Source not recorded");
+
 // ══════════════════════════════════════════════════════════════════════════════
 
 type ListResponse = { data: AdmissionReferral[]; meta: { total: number; active: number; placed_this_year: number } };
@@ -70,7 +76,7 @@ export default function AdmissionsPage() {
     placeholderData: keepPreviousData,
   });
   const createReferral = useMutation({
-    mutationFn: (data: Partial<AdmissionReferral>) =>
+    mutationFn: (data: NewRecord<AdmissionReferral>) =>
       api.post<SingleResponse>("/admissions", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admissions"] });
@@ -78,7 +84,7 @@ export default function AdmissionsPage() {
     },
   });
   const updateReferral = useMutation({
-    mutationFn: ({ id, ...data }: { id: string } & Partial<AdmissionReferral>) =>
+    mutationFn: ({ id, ...data }: Pick<AdmissionReferral, "id" | "status" | "decision_reason">) =>
       api.patch<SingleResponse>(`/admissions/${id}`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admissions"] });
@@ -93,6 +99,8 @@ export default function AdmissionsPage() {
   const [sortBy, setSortBy] = useState("date");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [showNew, setShowNew] = useState(false);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const canMoveOn = usePermissions().can(PERMISSIONS.EDIT_YOUNG_PEOPLE);
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
 
@@ -115,7 +123,7 @@ export default function AdmissionsPage() {
       switch (sortBy) {
         case "date":   return b.referral_date.localeCompare(a.referral_date);
         case "status": return a.status.localeCompare(b.status);
-        case "age":    return a.age - b.age;
+        case "age":    return (a.age ?? Infinity) - (b.age ?? Infinity) || 0;
         default:       return 0;
       }
     });
@@ -133,10 +141,10 @@ export default function AdmissionsPage() {
   const exportCols: ExportColumn<AdmissionReferral>[] = [
     { header: "ID",                accessor: (r: AdmissionReferral) => r.id },
     { header: "Child",             accessor: (r: AdmissionReferral) => r.child_name },
-    { header: "Age",               accessor: (r: AdmissionReferral) => String(r.age) },
+    { header: "Age",               accessor: (r: AdmissionReferral) => String(r.age ?? "") },
     { header: "Gender",            accessor: (r: AdmissionReferral) => r.gender },
     { header: "Referral Date",     accessor: (r: AdmissionReferral) => r.referral_date },
-    { header: "Source",            accessor: (r: AdmissionReferral) => ADMISSION_REFERRAL_SOURCE_LABEL[r.referral_source] },
+    { header: "Source",            accessor: (r: AdmissionReferral) => sourceLabel(r) },
     { header: "Referred By",       accessor: (r: AdmissionReferral) => r.referred_by },
     { header: "Local Authority",   accessor: (r: AdmissionReferral) => r.local_authority },
     { header: "Status",            accessor: (r: AdmissionReferral) => ADMISSION_REFERRAL_STATUS_LABEL[r.status] },
@@ -147,10 +155,10 @@ export default function AdmissionsPage() {
     { header: "Notes",             accessor: (r: AdmissionReferral) => r.notes },
   ];
 
-  const advanceStatus = (id: string, newStatus: AdmissionReferralStatus, label: string) => {
+  const advanceStatus = (id: string, status: AdmissionReferralStatus, label: string) => {
     updateReferral.mutate(
-      { id, status: newStatus },
-      { onSuccess: () => toast.success(label), onError: () => toast.error("Failed to update") },
+      { id, status, decision_reason: reasons[id] ?? "" },
+      { onSuccess: () => toast.success(label) },
     );
   };
 
@@ -249,14 +257,14 @@ export default function AdmissionsPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap mb-1">
                         <Badge className={cn("text-xs", STATUS_COLOR[r.status])}>{ADMISSION_REFERRAL_STATUS_LABEL[r.status]}</Badge>
-                        <Badge variant="outline" className="text-xs">{ADMISSION_REFERRAL_SOURCE_LABEL[r.referral_source]}</Badge>
+                        <Badge variant="outline" className="text-xs">{sourceLabel(r)}</Badge>
                         {r.risk_factors.length > 2 && <Badge variant="outline" className="text-xs text-red-600 border-red-300">High complexity</Badge>}
                       </div>
-                      <p className="font-semibold">{r.child_name} — Age {r.age}</p>
+                      <p className="font-semibold">{r.child_name} — {r.age === null ? "age not recorded" : `Age ${r.age}`}</p>
                       <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
                         <span>Referred: {r.referral_date}</span>
                         <span>{r.local_authority}</span>
-                        <span>By: {r.referred_by}</span>
+                        {r.referred_by && <span>By: {r.referred_by}</span>}
                       </div>
                     </div>
                     {open ? <ChevronUp className="h-4 w-4 mt-1 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 mt-1 text-muted-foreground" />}
@@ -265,10 +273,10 @@ export default function AdmissionsPage() {
                   {open && (
                     <div className="mt-4 space-y-3 border-t pt-3 text-sm">
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                        <div><p className="text-xs text-muted-foreground">DOB</p><p className="font-medium">{r.date_of_birth}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Gender</p><p className="font-medium capitalize">{r.gender.replace("_", " ")}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Ethnicity</p><p className="font-medium">{r.ethnicity}</p></div>
-                        <div><p className="text-xs text-muted-foreground">LA</p><p className="font-medium">{r.local_authority}</p></div>
+                        <div><p className="text-xs text-muted-foreground">DOB</p><p className="font-medium">{r.date_of_birth || NOT_RECORDED}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Gender</p><p className="font-medium first-letter:uppercase">{r.gender.replace(/_/g, " ") || NOT_RECORDED}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Ethnicity</p><p className="font-medium">{r.ethnicity || NOT_RECORDED}</p></div>
+                        <div><p className="text-xs text-muted-foreground">LA</p><p className="font-medium">{r.local_authority || NOT_RECORDED}</p></div>
                       </div>
 
                       <div>
@@ -281,7 +289,7 @@ export default function AdmissionsPage() {
                       </div>
                       <div>
                         <p className="font-medium text-muted-foreground mb-1">Placement History</p>
-                        <p className="text-xs">{r.placement_history}</p>
+                        <p className="text-xs">{r.placement_history || NOT_RECORDED}</p>
                       </div>
 
                       {r.impact_assessment_complete && (
@@ -296,10 +304,10 @@ export default function AdmissionsPage() {
                           <p className="text-xs">{r.matching_considerations}</p>
                         </div>
                       )}
-                      {r.decision_reason && (
+                      {(r.decision_reason || r.decision_by) && (
                         <div>
                           <p className="font-medium text-muted-foreground mb-1">Decision</p>
-                          <p className="text-xs font-medium">{r.decision_reason}</p>
+                          <p className="text-xs font-medium">{r.decision_reason || "No reason recorded"}</p>
                           {r.decision_by && <p className="text-xs text-muted-foreground mt-1">By: {getStaffName(r.decision_by)} on {r.decision_date}</p>}
                         </div>
                       )}
@@ -310,13 +318,14 @@ export default function AdmissionsPage() {
                         </div>
                       )}
 
-                      {!["declined", "withdrawn", "placed"].includes(r.status) && (
-                        <div className="flex gap-2">
+                      {canMoveOn && !["declined", "withdrawn", "placed"].includes(r.status) && (
+                        <div className="flex flex-wrap gap-2">
                           {r.status === "new" && <Button size="sm" variant="outline" onClick={() => advanceStatus(r.id, "under_assessment", "Assessment started")}>Begin Assessment</Button>}
                           {r.status === "under_assessment" && <Button size="sm" variant="outline" onClick={() => advanceStatus(r.id, "impact_assessment", "Impact assessment started")}>Impact Assessment</Button>}
                           {r.status === "impact_assessment" && <Button size="sm" variant="outline" onClick={() => advanceStatus(r.id, "panel_decision", "Sent to panel")}>Send to Panel</Button>}
                           {r.status === "panel_decision" && (
                             <>
+                              <Input className="h-8 min-w-[220px] flex-1 text-xs" aria-label="Reason for the decision" placeholder="Reason for the decision" value={reasons[r.id] ?? ""} onChange={(e) => setReasons((all) => ({ ...all, [r.id]: e.target.value }))} />
                               <Button size="sm" variant="default" onClick={() => advanceStatus(r.id, "accepted", "Referral accepted")}>Accept</Button>
                               <Button size="sm" variant="outline" className="text-red-600" onClick={() => advanceStatus(r.id, "declined", "Referral declined")}>Decline</Button>
                             </>
@@ -344,17 +353,17 @@ export default function AdmissionsPage() {
       </div>
 
       {/* ── New referral dialog (paste-and-prefill + controlled form) ──────── */}
-      <ReferralIntakeDialog
-        open={showNew}
-        onOpenChange={setShowNew}
-        isSubmitting={createReferral.isPending}
-        onSubmit={(payload) =>
-          createReferral.mutate(payload, {
-            onSuccess: () => { toast.success("Referral logged"); setShowNew(false); },
-            onError: () => toast.error("Failed to log referral"),
-          })
-        }
-      />
+      {showNew && (
+        <ReferralIntakeDialog
+          onClose={() => setShowNew(false)}
+          isSubmitting={createReferral.isPending}
+          onSubmit={(payload) =>
+            createReferral.mutate(payload, {
+              onSuccess: () => { toast.success("Referral logged"); setShowNew(false); },
+            })
+          }
+        />
+      )}
       <CareEventsPanel
         title="Care Events — Admissions & Placements"
         category="general"

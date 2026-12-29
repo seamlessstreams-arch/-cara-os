@@ -3,11 +3,9 @@ import { describe, it, expect, vi } from "vitest";
 // ══════════════════════════════════════════════════════════════════════════════
 // Cara — APPROVAL WORKFLOW TESTS
 //
-// Note: In demo mode (null Supabase), fetchReport always returns a fresh
-// report with status "draft". Each workflow function calls fetchReport
-// independently, so there is no persistent state between calls. Tests
-// must be structured around single-step transitions from "draft" or
-// verify the state machine validation logic directly.
+// Demo mode (null Supabase), with ids the demo doesn't know: each step starts from
+// a fresh draft. The whole life of a stored report is in
+// reports/__tests__/report-life.live.test.ts.
 // ══════════════════════════════════════════════════════════════════════════════
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -47,25 +45,25 @@ describe("invalid status transitions (demo mode — always starts as draft)", ()
   it("cannot approve a draft report directly (must go through pending_review first)", async () => {
     await expect(
       approveReport("report-direct-approve", "manager-1"),
-    ).rejects.toThrow("Invalid status transition");
+    ).rejects.toThrow("This report is a draft, so it can't be approved.");
   });
 
   it("cannot reject a draft report directly", async () => {
     await expect(
       rejectReport("report-direct-reject", "manager-1", "Not good"),
-    ).rejects.toThrow("Invalid status transition");
+    ).rejects.toThrow("This report is a draft, so it can't be sent back.");
   });
 
   it("cannot lock a draft report directly", async () => {
     await expect(
       lockReport("report-direct-lock", "manager-1"),
-    ).rejects.toThrow("Invalid status transition");
+    ).rejects.toThrow("This report is a draft, so it can't be locked.");
   });
 
   it("cannot archive a draft report directly", async () => {
     await expect(
       archiveReport("report-direct-archive"),
-    ).rejects.toThrow("Invalid status transition");
+    ).rejects.toThrow("This report is a draft, so it can't be archived.");
   });
 });
 

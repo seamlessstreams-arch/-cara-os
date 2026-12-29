@@ -14,11 +14,16 @@ import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
 import { todayStr } from "@/lib/utils";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { PERMISSIONS } from "@/lib/permissions";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { loading, saving } from "@/lib/http/storage-error";
+import { readCareForm } from "@/lib/recording/care-form";
 
 export const dynamic = "force-dynamic";
 
 
-export async function GET(req: NextRequest) {
+export const GET = loading("Care forms", async (req: NextRequest) => {
   const today = todayStr();
   const { searchParams } = new URL(req.url);
   const filterStatus = searchParams.get("status");
@@ -61,14 +66,25 @@ export async function GET(req: NextRequest) {
       urgent,
     },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This form", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.CREATE_FORMS);
+  if (auth instanceof NextResponse) return auth;
+
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
   const __missing = requireFields(body, ["title"]);
   if (__missing) return __missing;
-  const form = await dal.careForms.create(body);
+
+  const form = await dal.careForms.create({
+    description: "",
+    ...(await readCareForm({ form_type: "", ...body })),
+    status: "draft",
+    created_by: auth.userId,
+    updated_by: auth.userId,
+  });
+  if (form) auditFromRequest(req, { entityType: "form_submission", entityId: form.id, action: "create", performedBy: auth.userId });
   return NextResponse.json({ data: form }, { status: 201 });
-}
+});

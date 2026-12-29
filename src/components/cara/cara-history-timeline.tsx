@@ -39,12 +39,10 @@ interface HistoryEntry {
 }
 
 function useCaraHistory(params?: {
-  userId?: string;
   days?: number;
   limit?: number;
 }) {
   const query = new URLSearchParams();
-  if (params?.userId) query.set("userId", params.userId);
   if (params?.days) query.set("days", String(params.days));
   if (params?.limit) query.set("limit", String(params.limit));
 
@@ -57,12 +55,10 @@ function useCaraHistory(params?: {
       return data.data as HistoryEntry[];
     },
     staleTime: 5 * 60 * 1000,
-    enabled: !!params?.userId,
   });
 }
 
 interface CaraHistoryTimelineProps {
-  userId: string;
   days?: number;
   limit?: number;
   className?: string;
@@ -127,13 +123,11 @@ const MODULE_LABELS: Record<string, string> = {
 };
 
 export function CaraHistoryTimeline({
-  userId,
   days = 30,
   limit = 10,
   className,
 }: CaraHistoryTimelineProps) {
   const { data: entries, isLoading, isError } = useCaraHistory({
-    userId,
     days,
     limit,
   });

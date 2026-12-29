@@ -89,6 +89,17 @@ describe("session identity", () => {
     expect(currentUserId()).toBe(DEMO_DEFAULT_USER_ID);
   });
 
+  it("on a live home nobody is assumed until the session is known", () => {
+    // Forms start their "checked by" from this. The demo's manager in that box
+    // filed real checks under somebody who has never worked there.
+    vi.stubEnv("NEXT_PUBLIC_CARA_MODE", "live");
+    localStorage.setItem("cs_user_id", "staff_ryan");
+    expect(currentUserId()).toBe("");
+    setSessionUserId("a9a6684f");
+    expect(currentUserId()).toBe("a9a6684f");
+    vi.unstubAllEnvs();
+  });
+
   it("treats a blank id as no identity rather than an empty actor", () => {
     setSessionUserId("   ");
     expect(hasSessionUserId()).toBe(false);

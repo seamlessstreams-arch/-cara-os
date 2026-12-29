@@ -8,7 +8,7 @@
 // child names. Each card links to the full report review page.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent } from "@/components/ui/card";
@@ -22,7 +22,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { ChildReport, ReportType, ReportStatus } from "@/types/cara-reports";
+import { FeedError } from "@/components/audit/feed-error";
+import { reportStatusVariant, useReportChildName, useReports } from "@/components/cara/report-parts";
+import type { ReportType, ReportStatus } from "@/types/cara-reports";
 import {
   REPORT_TYPES,
   REPORT_TYPE_LABELS,
@@ -40,86 +42,20 @@ import {
   Calendar,
 } from "lucide-react";
 
-// ── Constants ───────────────────────────────────────────────────────────────
-
-const DEFAULT_HOME_ID = "demo-home";
-
-// ── Child name lookup (demo) ────────────────────────────────────────────────
-
-const CHILD_NAMES: Record<string, string> = {
-  "demo-child-1": "Jayden Mitchell",
-  "demo-child-2": "Amara Osei",
-  "demo-child-3": "Reuben Walsh",
-  "demo-child": "Jayden Mitchell",
-};
-
-// ── Status badge variant mapping ────────────────────────────────────────────
-
-function statusBadgeVariant(status: string) {
-  switch (status) {
-    case "draft":
-      return "warning" as const;
-    case "pending_review":
-      return "info" as const;
-    case "approved":
-      return "success" as const;
-    case "rejected":
-      return "destructive" as const;
-    case "locked":
-      return "purple" as const;
-    case "archived":
-      return "secondary" as const;
-    default:
-      return "outline" as const;
-  }
-}
-
 // ── Component ───────────────────────────────────────────────────────────────
 
 export default function CaraReportsListPage() {
-  const [reports, setReports] = useState<ChildReport[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: reports = [], isLoading: loading, error } = useReports();
+  const childName = useReportChildName();
   const [typeFilter, setTypeFilter] = useState<ReportType | "all">("all");
   const [statusFilter, setStatusFilter] = useState<ReportStatus | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
-  useEffect(() => {
-    async function fetchReports() {
-      try {
-        const res = await fetch(
-          `/api/cara/reports/list?homeId=${DEFAULT_HOME_ID}`,
-        );
-        const json = await res.json();
-        if (json.ok) setReports(json.data);
-      } catch (err) {
-        console.error("[cara/reports] Failed to fetch reports:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchReports();
-  }, []);
-
-  const filtered = useMemo(() => {
-    let items = reports;
-
-    if (typeFilter !== "all") {
-      items = items.filter((r) => r.report_type === typeFilter);
-    }
-    if (statusFilter !== "all") {
-      items = items.filter((r) => r.status === statusFilter);
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      items = items.filter(
-        (r) =>
-          r.title.toLowerCase().includes(q) ||
-          (CHILD_NAMES[r.child_id] ?? "").toLowerCase().includes(q),
-      );
-    }
-
-    return items;
-  }, [reports, typeFilter, statusFilter, searchQuery]);
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = reports.filter((r) =>
+    (typeFilter === "all" || r.report_type === typeFilter) &&
+    (statusFilter === "all" || r.status === statusFilter) &&
+    (!q || r.title.toLowerCase().includes(q) || childName(r.child_id).toLowerCase().includes(q)));
 
   return (
     <PageShell
@@ -196,6 +132,8 @@ export default function CaraReportsListPage() {
             </p>
           </CardContent>
         </Card>
+      ) : error ? (
+        <Card><FeedError error={error} /></Card>
       ) : filtered.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center">
@@ -231,7 +169,7 @@ export default function CaraReportsListPage() {
                         {REPORT_TYPE_LABELS[report.report_type]}
                       </Badge>
                       <Badge
-                        variant={statusBadgeVariant(report.status)}
+                        variant={reportStatusVariant(report.status)}
                         className="text-[10px]"
                       >
                         {REPORT_STATUS_LABELS[report.status]}
@@ -242,7 +180,7 @@ export default function CaraReportsListPage() {
                     </h3>
                     <div className="flex items-center gap-3 mt-1.5 text-xs text-[var(--cs-text-muted)]">
                       <span className="font-medium">
-                        {CHILD_NAMES[report.child_id] ?? report.child_id}
+                        {childName(report.child_id)}
                       </span>
                       <span className="text-[var(--cs-text-gentle)]">&middot;</span>
                       <span className="flex items-center gap-1">

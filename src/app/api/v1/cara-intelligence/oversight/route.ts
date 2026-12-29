@@ -1,10 +1,11 @@
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor, tenantHomeId } from "@/lib/supabase/tenant";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import { runPostSaveIntelligence } from "@/lib/cara/post-save-intelligence";
 import type { CaraOversight, CaraOversightStyle, CaraOversightStatus } from "@/types/extended";
-import { readJsonBody } from "@/lib/http/read-json";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -14,18 +15,18 @@ export async function GET(req: NextRequest) {
   if (identity instanceof NextResponse) return identity;
   const denied = assertChildHomeAccess(identity, childId);
   if (denied) return denied;
-  const homeId  = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId  = homeFor(searchParams.get("home_id"));
 
   const results = childId
-    ? intelligenceDb.caraOversight.findByChild(childId)
-    : intelligenceDb.caraOversight.findAll(homeId);
+    ? await intelligenceDal.caraOversight.findByChild(childId)
+    : await intelligenceDal.caraOversight.findAll(homeId);
 
   return NextResponse.json({ data: results, meta: { total: results.length } });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This oversight", async (req: NextRequest) => {
   let body: Partial<CaraOversight>;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   try { body = __parsed.data; }
   catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
@@ -40,8 +41,8 @@ export async function POST(req: NextRequest) {
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
 
-  const record = intelligenceDb.caraOversight.create({
-    home_id:        body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.caraOversight.create({
+    home_id:        homeFor(body.home_id),
     child_id:       body.child_id,
     record_type:    body.record_type!,
     record_id:      body.record_id,
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
     approved_at:    body.approved_at,
   });
 
-  intelligenceDb.caraAuditTrail.create({
+  await intelligenceDal.caraAuditTrail.create({
     home_id:      record.home_id,
     user_id:      identity.userId,
     child_id:     body.child_id,
@@ -77,4 +78,4 @@ export async function POST(req: NextRequest) {
   }).catch(() => {});
 
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

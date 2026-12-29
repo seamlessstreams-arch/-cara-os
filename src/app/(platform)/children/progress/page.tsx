@@ -4,7 +4,11 @@ import React, { useState, useMemo } from "react";
 import { useHomeId } from "@/lib/auth/use-home-id";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ilFetch } from "@/lib/intelligence/il-fetch";
-import { todayStr } from "@/lib/utils";
+import { formatDate, todayStr } from "@/lib/utils";
+import { FeedError } from "@/components/audit/feed-error";
+import { useStaffName } from "@/components/staff/staff-select";
+import { useRecordChildren } from "@/components/young-people/use-record-children";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { buildProgressSummary, progressSummaryText } from "@/lib/progress/progress-summary";
 import { SmartLinkBadge } from "@/components/intelligence/smart-link-panel";
 import { PageShell } from "@/components/layout/page-shell";
@@ -13,6 +17,10 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -97,7 +105,7 @@ type ProgressArea =
   | "community"
   | "placement_stability";
 
-type GoalStatus = "on_track" | "at_risk" | "achieved" | "not_started";
+type GoalStatus = "on_track" | "at_risk" | "achieved" | "not_started" | "active" | "paused" | "closed";
 
 interface Goal {
   id: string;
@@ -106,7 +114,8 @@ interface Goal {
   status: GoalStatus;
   targetDate: string;
   description: string;
-  progress: number;
+  /** Not kept for goals added on a live home, so nothing is shown there. */
+  progress: number | null;
 }
 
 interface ProgressEntry {
@@ -121,8 +130,8 @@ interface ProgressEntry {
 interface OutcomeScore {
   domain: string;
   score: number;
-  previousScore: number;
-  trend: "up" | "down" | "stable";
+  previousScore: number | null;
+  trend: "up" | "down" | "stable" | null;
 }
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -147,13 +156,79 @@ const STATUS_META: Record<GoalStatus, { label: string; color: string }> = {
   at_risk: { label: "At Risk", color: "bg-amber-100 text-amber-800" },
   achieved: { label: "Achieved", color: "bg-blue-100 text-blue-800" },
   not_started: { label: "Not Started", color: "bg-gray-100 text-gray-800" },
+  active: { label: "Active", color: "bg-green-100 text-green-800" },
+  paused: { label: "Paused", color: "bg-amber-100 text-amber-800" },
+  closed: { label: "Closed", color: "bg-gray-100 text-gray-800" },
 };
 
-const CHILDREN = [
-  { id: "child-a", name: "Child A" },
-  { id: "child-b", name: "Child B" },
-  { id: "child-c", name: "Child C" },
-];
+const OUTCOME_DOMAINS = [
+  ["Education", "education"], ["Health", "health"], ["Emotional Wellbeing", "emotional_wellbeing"], ["Safety", "safety"],
+  ["Relationships", "relationships"], ["Independence", "independence"], ["Engagement", "engagement"],
+] as const;
+
+/** A saved record can carry an area this page has no badge for. */
+const areaOf = (area: string) => AREA_META[area as ProgressArea] ?? { label: "General", color: "bg-slate-100 text-[var(--cs-navy)]", icon: null };
+
+// ── Adding a goal, or something that happened ────────────────────────────────
+
+function ProgressDialog({ kind, childId, childName, homeId, onClose }: {
+  kind: "goal" | "entry"; childId: string; childName: string; homeId: string; onClose: () => void;
+}) {
+  const save = useCreateProgressRecord();
+  const goal = kind === "goal";
+  const [words, setWords] = useState("");
+  const [area, setArea] = useState("");
+  const [date, setDate] = useState(goal ? "" : todayStr());
+  const [more, setMore] = useState("");
+  const missing = [
+    !words.trim() && (goal ? "the goal" : "what happened"), !area && "the area", !goal && !date && "the date",
+  ].filter(Boolean).join(", ");
+
+  const submit = () => save.mutate(
+    goal ? { type: "goal", childId, homeId, title: words, goalArea: area, targetDate: date || null, description: more }
+      : { type: "entry", childId, homeId, whatHappened: words, area, entryDate: date, impactOnChild: more },
+    { onSuccess: onClose },
+  );
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{goal ? "New goal" : "New progress entry"} for {childName}</DialogTitle></DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="progress-words">{goal ? "What is the goal? *" : "What happened? *"}</Label>
+            {goal ? <Input id="progress-words" value={words} onChange={(e) => setWords(e.target.value)} />
+              : <Textarea id="progress-words" rows={3} value={words} onChange={(e) => setWords(e.target.value)} />}
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="progress-area">Area *</Label>
+              <Select value={area} onValueChange={setArea}>
+                <SelectTrigger id="progress-area"><SelectValue placeholder="Choose an area" /></SelectTrigger>
+                <SelectContent>
+                  {Object.entries(AREA_META).map(([key, meta]) => <SelectItem key={key} value={key}>{meta.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="progress-date">{goal ? "Target date" : "Date *"}</Label>
+              <Input id="progress-date" type="date" max={goal ? undefined : todayStr()} value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="progress-more">{goal ? "How will you know it has been reached?" : "What difference did it make for them?"}</Label>
+            <Textarea id="progress-more" rows={3} value={more} onChange={(e) => setMore(e.target.value)} />
+          </div>
+          {missing && <p className="text-xs text-muted-foreground">Still needed: {missing}.</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" disabled={save.isPending} onClick={onClose}>Cancel</Button>
+          <Button disabled={!!missing || save.isPending} onClick={submit}>{save.isPending ? "Saving…" : goal ? "Save goal" : "Save entry"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 // ── Demo Data ────────────────────────────────────────────────────────────────
 // Seed data now lives in src/lib/intelligence/fallback-store.ts and is served
@@ -163,13 +238,15 @@ const CHILDREN = [
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function ChildProgressPage() {
-  const [selectedChild, setSelectedChild] = useState("child-a");
+  const { children, childId: selectedChild, childName, setChildId: setSelectedChild } = useRecordChildren();
+  const nameOf = useStaffName();
+  const [adding, setAdding] = useState<"goal" | "entry" | null>(null);
   const [showCaraDraft, setShowCaraDraft] = useState(false);
     
   /* ── API hooks (live data via intelligence-layer fallback store) ───────── */
-  const { data: goalsData } = useProgressGoals(selectedChild);
-  const { data: entriesData } = useProgressEntries(selectedChild);
-  const { data: snapshotsData } = useProgressSnapshots(selectedChild);
+  const { data: goalsData, error: goalsError } = useProgressGoals(selectedChild);
+  const { data: entriesData, error: entriesError } = useProgressEntries(selectedChild);
+  const { data: snapshotsData, error: snapshotsError } = useProgressSnapshots(selectedChild);
   const createRecord = useCreateProgressRecord();
   const homeId = useHomeId();
   const [copied, setCopied] = useState(false);
@@ -183,7 +260,7 @@ export default function ChildProgressPage() {
         status: ((row.status as GoalStatus) ?? "on_track"),
         targetDate: (row.target_date as string) ?? "",
         description: (row.description as string) ?? "",
-        progress: (row.progress as number) ?? 0,
+        progress: (row.progress as number) ?? null,
       }))
       : []),
     [goalsData],
@@ -207,33 +284,29 @@ export default function ChildProgressPage() {
     if (!(snapshotsData?.persisted && Array.isArray(snapshotsData.data) && snapshotsData.data.length > 0)) {
       return [];
     }
-    const row = snapshotsData.data[0] as Record<string, unknown>;
-    const trend = (key: string): "up" | "down" | "stable" => {
-      const v = row[key];
-      return v === "up" || v === "down" ? v : "stable";
-    };
-    return [
-        { domain: "Education", score: (row.education_score as number) ?? 0, previousScore: (row.education_previous_score as number) ?? 0, trend: trend("education_trend") },
-        { domain: "Health", score: (row.health_score as number) ?? 0, previousScore: (row.health_previous_score as number) ?? 0, trend: trend("health_trend") },
-        { domain: "Emotional Wellbeing", score: (row.emotional_wellbeing_score as number) ?? 0, previousScore: (row.emotional_wellbeing_previous_score as number) ?? 0, trend: trend("emotional_wellbeing_trend") },
-        { domain: "Safety", score: (row.safety_score as number) ?? 0, previousScore: (row.safety_previous_score as number) ?? 0, trend: trend("safety_trend") },
-        { domain: "Relationships", score: (row.relationships_score as number) ?? 0, previousScore: (row.relationships_previous_score as number) ?? 0, trend: trend("relationships_trend") },
-        { domain: "Independence", score: (row.independence_score as number) ?? 0, previousScore: (row.independence_previous_score as number) ?? 0, trend: trend("independence_trend") },
-        { domain: "Engagement", score: (row.engagement_score as number) ?? 0, previousScore: (row.engagement_previous_score as number) ?? 0, trend: trend("engagement_trend") },
-    ];
+    // The demo's rows carry the score before; a live home's are compared with the snapshot before.
+    const [row, before] = snapshotsData.data as Record<string, unknown>[];
+    return OUTCOME_DOMAINS.flatMap(([domain, key]): OutcomeScore[] => {
+      const score = row[`${key}_score`];
+      if (score === null || score === undefined) return [];
+      const last = row[`${key}_previous_score`] ?? before?.[`${key}_score`];
+      const previousScore = last === null || last === undefined ? null : Number(last);
+      const trend = (row[`${key}_trend`] as OutcomeScore["trend"])
+        ?? (previousScore === null ? null : Number(score) > previousScore ? "up" : Number(score) < previousScore ? "down" : "stable");
+      return [{ domain, score: Number(score), previousScore, trend }];
+    });
   }, [snapshotsData]);
 
   /* The progress narrative, composed from THIS child's records. It replaced
    * three hardcoded paragraphs that said the same thing about the same child
    * whichever child was selected — see src/lib/progress/progress-summary.ts. */
-  const childName = CHILDREN.find((c) => c.id === selectedChild)?.name ?? selectedChild;
   const summaryInput = useMemo(
     () => ({
       childName,
-      goals: goals.map((g) => ({ title: g.title, status: g.status, progress: g.progress, area: g.area as string })),
+      goals: goals.map((g) => ({ title: g.title, status: g.status, progress: g.progress ?? 0, area: g.area as string })),
       entries: progressEntries.map((e) => ({ date: e.date, area: e.area as string, description: e.description, impactNote: e.impactNote })),
       // A domain with no score recorded is not a domain scoring zero.
-      outcomes: outcomes.filter((o) => o.score > 0 || o.previousScore > 0),
+      outcomes: outcomes.filter((o) => o.score > 0 || (o.previousScore ?? 0) > 0),
     }),
     [childName, goals, progressEntries, outcomes],
   );
@@ -253,7 +326,8 @@ export default function ChildProgressPage() {
     return "bg-red-500";
   };
 
-  const getTrendIcon = (trend: "up" | "down" | "stable") => {
+  const getTrendIcon = (trend: OutcomeScore["trend"]) => {
+    if (trend === null) return null;
     if (trend === "up") return <TrendingUp className="h-4 w-4 text-green-600" />;
     if (trend === "down") return <TrendingUp className="h-4 w-4 text-red-600 rotate-180" />;
     return <ChevronRight className="h-4 w-4 text-gray-400" />;
@@ -275,7 +349,7 @@ export default function ChildProgressPage() {
                 <SelectValue placeholder="Select child" />
               </SelectTrigger>
               <SelectContent>
-                {CHILDREN.map((c) => (
+                {children.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
                     {c.name}
                   </SelectItem>
@@ -284,37 +358,20 @@ export default function ChildProgressPage() {
             </Select>
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={createRecord.isPending}
-              onClick={() => createRecord.mutate({
-                childId: selectedChild,
-                homeId: "oak-house",
-                recordType: "goal",
-                title: "New Goal",
-                goalArea: "general",
-              })}
-            >
+            <Button variant="outline" size="sm" disabled={!selectedChild} onClick={() => setAdding("goal")}>
               <Plus className="h-4 w-4 mr-1" />
-              {createRecord.isPending ? "Creating..." : "Add Goal"}
+              Add Goal
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={createRecord.isPending}
-              onClick={() => createRecord.mutate({
-                childId: selectedChild,
-                homeId: "oak-house",
-                recordType: "entry",
-                title: "New Progress Entry",
-              })}
-            >
+            <Button variant="outline" size="sm" disabled={!selectedChild} onClick={() => setAdding("entry")}>
               <Plus className="h-4 w-4 mr-1" />
               Add Progress Entry
             </Button>
           </div>
         </div>
+
+        {adding && (
+          <ProgressDialog key={`${adding}-${selectedChild}`} kind={adding} childId={selectedChild} childName={childName} homeId={homeId} onClose={() => setAdding(null)} />
+        )}
 
         {/* Goals Section */}
         <Card>
@@ -325,6 +382,9 @@ export default function ChildProgressPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {goalsError ? <FeedError error={goalsError} /> : goalsData && goals.length === 0 && (
+              <p className="text-sm text-muted-foreground">No goals recorded for {childName || "this child"} yet.</p>
+            )}
             <div className="grid gap-4 md:grid-cols-2">
               {goals.map((goal) => (
                 <div
@@ -337,11 +397,11 @@ export default function ChildProgressPage() {
                       {STATUS_META[goal.status].label}
                     </Badge>
                   </div>
-                  <Badge className={cn("text-xs", AREA_META[goal.area].color)}>
-                    {AREA_META[goal.area].label}
+                  <Badge className={cn("text-xs", areaOf(goal.area).color)}>
+                    {areaOf(goal.area).label}
                   </Badge>
                   <p className="text-sm text-muted-foreground">{goal.description}</p>
-                  <div className="space-y-1">
+                  {goal.progress !== null && <div className="space-y-1">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>Progress</span>
                       <span>{goal.progress}%</span>
@@ -359,11 +419,11 @@ export default function ChildProgressPage() {
                         style={{ width: `${goal.progress}%` }}
                       />
                     </div>
-                  </div>
+                  </div>}
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="flex items-center gap-1">
                       <Calendar className="h-3 w-3" />
-                      Target: {new Date(goal.targetDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                      {goal.targetDate ? `Target: ${formatDate(goal.targetDate)}` : "No target date"}
                     </span>
                     <SmartLinkBadge sourceType="child_progress" sourceId={goal.id} />
                   </div>
@@ -382,6 +442,9 @@ export default function ChildProgressPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {snapshotsError ? <FeedError error={snapshotsError} /> : snapshotsData && outcomes.length === 0 && (
+              <p className="text-sm text-muted-foreground">No outcome scores recorded yet.</p>
+            )}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {outcomes.map((outcome) => (
                 <div key={outcome.domain} className="border rounded-lg p-3 space-y-2">
@@ -392,7 +455,7 @@ export default function ChildProgressPage() {
                   <div className="flex items-end gap-2">
                     <span className="text-2xl font-bold">{outcome.score}</span>
                     <span className="text-xs text-muted-foreground mb-1">/10</span>
-                    {outcome.previousScore !== outcome.score && (
+                    {outcome.previousScore !== null && outcome.previousScore !== outcome.score && (
                       <span className="text-xs text-muted-foreground mb-1">
                         (was {outcome.previousScore})
                       </span>
@@ -419,6 +482,9 @@ export default function ChildProgressPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {entriesError ? <FeedError error={entriesError} /> : entriesData && progressEntries.length === 0 && (
+              <p className="text-sm text-muted-foreground">No progress recorded for {childName || "this child"} yet.</p>
+            )}
             <div className="space-y-4">
               {progressEntries.map((entry, idx) => (
                 <div
@@ -432,20 +498,22 @@ export default function ChildProgressPage() {
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-muted-foreground font-medium">
-                        {new Date(entry.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                        {formatDate(entry.date)}
                       </span>
-                      <Badge className={cn("text-xs", AREA_META[entry.area].color)}>
-                        {AREA_META[entry.area].label}
+                      <Badge className={cn("text-xs", areaOf(entry.area).color)}>
+                        {areaOf(entry.area).label}
                       </Badge>
-                      <span className="text-xs text-muted-foreground">by {entry.staffMember}</span>
+                      <span className="text-xs text-muted-foreground">by {isLiveTenant() ? nameOf(entry.staffMember) : entry.staffMember}</span>
                     </div>
                     <p className="text-sm">{entry.description}</p>
-                    <div className="bg-green-50 border border-green-100 rounded-md p-2">
-                      <p className="text-xs text-green-800">
-                        <span className="font-medium">Impact: </span>
-                        {entry.impactNote}
-                      </p>
-                    </div>
+                    {entry.impactNote && (
+                      <div className="bg-green-50 border border-green-100 rounded-md p-2">
+                        <p className="text-xs text-green-800">
+                          <span className="font-medium">Impact: </span>
+                          {entry.impactNote}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -500,7 +568,6 @@ export default function ChildProgressPage() {
                           entryDate: todayStr(),
                           area: "general",
                           whatHappened: summaryText,
-                          title: `Progress summary — ${childName}`,
                         })
                       }
                     >

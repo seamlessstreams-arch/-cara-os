@@ -148,7 +148,7 @@ function ContactLogCard({
   onUpdate,
 }: {
   log: EnrichedLog;
-  onUpdate: (id: string, data: Partial<ContactLog>) => void;
+  onUpdate: (id: string, data: Partial<ContactLog>, done?: () => void) => void;
   currentUserId: string;
 }) {
   const [open, setOpen]           = useState(false);
@@ -188,9 +188,8 @@ Safeguarding concern: ${log.safeguarding_concern ? log.safeguarding_detail : "no
     onUpdate(log.id, {
       social_worker_notified:    true,
       social_worker_notified_at: new Date().toISOString(),
-    });
-    setShowSwForm(false);
-    setSwNote("");
+      social_worker_note:        swNote.trim() || null,
+    }, () => { setShowSwForm(false); setSwNote(""); });
   }
 
   return (
@@ -395,6 +394,10 @@ Safeguarding concern: ${log.safeguarding_concern ? log.safeguarding_detail : "no
             )}
           </div>
 
+          {log.social_worker_note && (
+            <p className="text-xs text-slate-600">What the social worker was told: {log.social_worker_note}</p>
+          )}
+
           {showSwForm && (
             <div className="bg-slate-50 border rounded-lg p-3 space-y-2">
               <p className="text-xs font-semibold text-slate-600">Note for social worker notification (optional)</p>
@@ -436,8 +439,8 @@ function ArrangementCard({
   arrangement: EnrichedArrangement;
   logs: EnrichedLog[];
   onUpdateArrangement: (id: string, data: Partial<ContactArrangement>) => void;
-  onUpdateLog: (id: string, data: Partial<ContactLog>) => void;
-  onCreateLog: (data: Partial<ContactLog>) => void;
+  onUpdateLog: (id: string, data: Partial<ContactLog>, done?: () => void) => void;
+  onCreateLog: (data: Partial<ContactLog>, done: () => void) => void;
   currentUserId: string;
 }) {
   const [open, setOpen]       = useState(false);
@@ -490,16 +493,17 @@ function ArrangementCard({
       gifts_detail:   null,
       cara_analysis:  null,
       created_by:     currentUserId,
+    }, () => {
+      setShowLogForm(false);
+      setLogNarrative("");
+      setLogYpVoice("");
+      setLogConcerns(false);
+      setLogConcernsDetail("");
+      setLogSafeguarding(false);
+      setLogSafeguardingDetail("");
+      setLogMoodBefore("");
+      setLogMoodAfter("");
     });
-    setShowLogForm(false);
-    setLogNarrative("");
-    setLogYpVoice("");
-    setLogConcerns(false);
-    setLogConcernsDetail("");
-    setLogSafeguarding(false);
-    setLogSafeguardingDetail("");
-    setLogMoodBefore("");
-    setLogMoodAfter("");
   }
 
   const concernCount   = logs.filter((l) => l.concerns_identified).length;
@@ -1072,8 +1076,8 @@ export default function FamilyContactPage() {
                   arrangement={arrangement}
                   logs={arrLogs}
                   onUpdateArrangement={(id, data) => updateArrangement.mutate({ id, data })}
-                  onUpdateLog={(id, data) => updateLog.mutate({ id, data })}
-                  onCreateLog={(data) => createLog.mutate(data)}
+                  onUpdateLog={(id, data, done) => updateLog.mutate({ id, data }, { onSuccess: done })}
+                  onCreateLog={(data, done) => createLog.mutate(data, { onSuccess: done })}
                   currentUserId={currentUser?.id ?? currentUserId()}
                 />
               );

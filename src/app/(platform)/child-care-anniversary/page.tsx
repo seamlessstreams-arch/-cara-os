@@ -300,7 +300,7 @@ export default function ChildCareAnniversaryPage() {
                     {r.upcoming_plan ? (
                       <p className="text-sm text-teal-900">{r.upcoming_plan}</p>
                     ) : (
-                      <p className="text-sm italic text-teal-700/70">No active marking — the date is held quietly by the team and not surfaced to the child.</p>
+                      <p className="text-sm italic text-teal-700/70">No plan recorded.</p>
                     )}
                   </div>
 

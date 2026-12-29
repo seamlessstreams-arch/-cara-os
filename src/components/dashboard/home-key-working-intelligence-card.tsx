@@ -120,7 +120,7 @@ export function HomeKeyWorkingIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.key_working_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.key_working_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.key_working_score)}</span>
             )}
             {d.trend !== "insufficient_data" && (
               <TrendIcon className={cn("h-3 w-3", TREND_COLOR[d.trend])} />

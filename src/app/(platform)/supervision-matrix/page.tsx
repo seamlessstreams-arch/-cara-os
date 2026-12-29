@@ -1,6 +1,7 @@
 "use client";
 
 import { formatRate } from "@/lib/metrics/rate";
+import { useStaff } from "@/components/staff/staff-select";
 import { useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
 import { PrintButton } from "@/components/ui/print-button";
@@ -55,6 +56,9 @@ const STATUS_DOT: Record<SupervisionMatrixStatus, string> = {
 
 export default function SupervisionMatrixPage() {
   const { data: records = [], isLoading } = useSupervisionMatrixRecords();
+  const { staff } = useStaff();
+  const rmId = staff.find((person) => person.role === "registered_manager")?.id;
+  const deputyId = staff.find((person) => person.role === "deputy_manager")?.id;
 
   /* summary stats */
   const stats = useMemo(() => {
@@ -79,25 +83,25 @@ export default function SupervisionMatrixPage() {
 
   /* RM supervised directly */
   const rmDirectReports = useMemo(
-    () => records.filter((r) => r.supervisor_id === "staff_darren" && r.supervisee_id !== "staff_darren"),
-    [records]
+    () => records.filter((r) => r.supervisor_id === rmId && r.supervisee_id !== rmId),
+    [records, rmId]
   );
 
   /* Deputy supervised */
   const deputyReports = useMemo(
-    () => records.filter((r) => r.supervisor_id === "staff_ryan"),
-    [records]
+    () => records.filter((r) => r.supervisor_id === deputyId),
+    [records, deputyId]
   );
 
   /* RM external supervision */
   const rmExternal = useMemo(
-    () => records.find((r) => r.supervisee_id === "staff_darren" && r.supervisor_id === "external_ri"),
-    [records]
+    () => records.find((r) => r.supervisee_id === rmId && r.supervisor_id === "external_ri"),
+    [records, rmId]
   );
 
   /* export columns */
   const exportCols: ExportColumn<SupervisionMatrixRecord>[] = [
-    { header: "Supervisee", accessor: (r: SupervisionMatrixRecord) => r.supervisee_id === "staff_darren" ? getStaffName(r.supervisee_id) + " (RM)" : getStaffName(r.supervisee_id) },
+    { header: "Supervisee", accessor: (r: SupervisionMatrixRecord) => r.supervisee_id === rmId ? getStaffName(r.supervisee_id) + " (RM)" : getStaffName(r.supervisee_id) },
     { header: "Supervisor", accessor: (r: SupervisionMatrixRecord) => r.supervisor_id === "external_ri" ? "Responsible Individual" : getStaffName(r.supervisor_id) },
     { header: "Frequency", accessor: (r: SupervisionMatrixRecord) => r.frequency },
     { header: "Last Supervision", accessor: (r: SupervisionMatrixRecord) => r.last_supervision_date },
@@ -198,7 +202,7 @@ export default function SupervisionMatrixPage() {
               <div className="flex flex-col items-center">
                 <div className="rounded-lg border-2 border-blue-400 bg-blue-50 px-5 py-3 text-center min-w-[200px]">
                   <p className="text-xs font-semibold text-blue-500 uppercase tracking-wide">Registered Manager</p>
-                  <p className="text-sm font-bold text-blue-900 mt-0.5">{getStaffName("staff_darren")}</p>
+                  <p className="text-sm font-bold text-blue-900 mt-0.5">{(rmId ? getStaffName(rmId) : "Nobody recorded")}</p>
                   <p className="text-[10px] text-blue-600 mt-0.5">Supervises {rmDirectReports.length + deputyReports.length > 0 ? rmDirectReports.length : 0} staff directly + Deputy</p>
                 </div>
                 <div className="w-px h-6 bg-slate-300" />
@@ -238,7 +242,7 @@ export default function SupervisionMatrixPage() {
                   <div className="flex flex-col items-center w-full">
                     <div className="rounded-lg border-2 border-indigo-300 bg-indigo-50 px-4 py-2 text-center mb-2">
                       <p className="text-xs font-semibold text-indigo-500 uppercase tracking-wide">Deputy Manager</p>
-                      <p className="text-sm font-bold text-indigo-900">{getStaffName("staff_ryan")}</p>
+                      <p className="text-sm font-bold text-indigo-900">{(deputyId ? getStaffName(deputyId) : "Nobody recorded")}</p>
                       <p className="text-[10px] text-indigo-600">Supervises {deputyReports.length} staff</p>
                     </div>
                     <div className="w-px h-4 bg-slate-300" />

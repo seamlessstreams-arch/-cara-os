@@ -14,7 +14,10 @@
 // fully unit-testable without a database.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { writeAuditLog } from "@/lib/services/audit-service";
+import { isIP } from "node:net";
+import { getHomeAuditTrail, writeAuditLog } from "@/lib/services/audit-service";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { tenantHomeId } from "@/lib/supabase/tenant";
 import { generateId } from "@/lib/utils";
 import type { AuditAction } from "@/types/operations";
 import type { CornerstoneEventChange } from "@/types/cornerstone-event";
@@ -73,6 +76,9 @@ export interface AuditTrailFilter {
   entityType?: string;
   entityId?: string;
   homeId?: string;
+  action?: AuditAction;
+  /** Every action except this one. */
+  notAction?: AuditAction;
   performedBy?: string;
   limit?: number;
 }
@@ -83,8 +89,50 @@ export function getRecordAuditTrail(filter: AuditTrailFilter = {}): AuditTrailEn
   if (filter.entityType) rows = rows.filter((r) => r.entityType === filter.entityType);
   if (filter.entityId) rows = rows.filter((r) => r.entityId === filter.entityId);
   if (filter.homeId) rows = rows.filter((r) => r.homeId === filter.homeId);
+  if (filter.action) rows = rows.filter((r) => r.action === filter.action);
+  if (filter.notAction) rows = rows.filter((r) => r.action !== filter.notAction);
   if (filter.performedBy) rows = rows.filter((r) => r.performedBy === filter.performedBy);
   return rows.slice(0, filter.limit ?? 100);
+}
+
+/**
+ * The trail to show people, newest first: the permanent log on a live home, this
+ * server's own copy in the demo. The copy in memory starts empty each time the
+ * app restarts, so on a live home it is never the trail.
+ *
+ * A note about a member of staff may be an allegation, so nobody is shown that
+ * there is one about them. With no `viewerId` those entries are left out.
+ *
+ * Throws when the log can't be read. "No changes recorded" about a log nobody
+ * could open would be a false statement about the home.
+ */
+export async function readAuditTrail(filter: Omit<AuditTrailFilter, "homeId">, viewerId: string | null): Promise<AuditTrailEntry[]> {
+  return (await trailFor(filter)).filter((entry) => {
+    const about = entry.metadata?.about_staff_id;
+    return !about || (viewerId !== null && about !== viewerId);
+  });
+}
+
+async function trailFor(filter: Omit<AuditTrailFilter, "homeId">): Promise<AuditTrailEntry[]> {
+  if (!isSupabaseEnabled()) return getRecordAuditTrail(filter);
+  const stored = await getHomeAuditTrail(tenantHomeId(), filter);
+  if (!stored.ok) throw new Error(stored.error);
+  return (stored.data ?? []).map((row) => ({
+    id: row.id,
+    at: row.performed_at,
+    entityType: row.entity_type,
+    entityId: String(row.metadata?.record_id ?? row.entity_id),
+    homeId: row.home_id,
+    action: row.action,
+    changes: row.changes ?? {},
+    changeCount: Object.keys(row.changes ?? {}).length,
+    performedBy: row.performed_by ?? "",
+    ipAddress: row.ip_address,
+    userAgent: row.user_agent,
+    sessionId: row.session_id,
+    durable: true,
+    metadata: row.metadata ?? undefined,
+  }));
 }
 
 export function __resetRecordAuditTrail(): void {
@@ -138,7 +186,7 @@ export async function recordEntityAudit(input: RecordAuditInput): Promise<AuditT
   // 2. Durable cs_audit_log when Supabase is configured (best-effort, never blocks).
   try {
     const res = await writeAuditLog({
-      homeId: input.homeId ?? "unknown",
+      homeId: input.homeId ?? tenantHomeId(),
       entityType: input.entityType,
       entityId: input.entityId,
       action: input.action,
@@ -165,7 +213,8 @@ export function extractRequestAuditContext(req: {
   const forwarded = h.get("x-forwarded-for");
   const ip = forwarded ? forwarded.split(",")[0].trim() : h.get("x-real-ip");
   return {
-    ip: ip || null,
+    // The log refuses the whole entry if this isn't an address.
+    ip: ip && isIP(ip) ? ip : null,
     userAgent: h.get("user-agent"),
     sessionId: h.get("x-session-id"),
   };

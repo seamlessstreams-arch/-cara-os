@@ -121,6 +121,16 @@ describe("runSafeguardingScan", () => {
     expect(warning!.recommended_action).toMatch(/contextual safeguarding/i);
   });
 
+  it("names the child, never their record number, in what people read", async () => {
+    const home = "home_oak_sg_names";
+    makeMissingFor(home, "yp_alex", todayMinus(2), "high");
+    makeMissingFor(home, "yp_alex", todayMinus(5), "medium");
+    await runSafeguardingScan(home);
+
+    expect((await listSafeguardingPatterns(home)).map((p) => p.title)).toEqual(["2 missing episodes — Alex"]);
+    expect((await listEarlyWarnings(home)).map((w) => w.title)).toEqual(["2 missing episodes — Alex"]);
+  });
+
   it("is idempotent: running twice does not create duplicate patterns or warnings", async () => {
     makeIncident("low", todayMinus(10));
     makeIncident("medium", todayMinus(5));

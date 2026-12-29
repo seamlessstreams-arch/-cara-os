@@ -2,7 +2,9 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
-import { toastSuccess, toastError } from "@/lib/toast";
+import { toastSuccess } from "@/lib/toast";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
@@ -71,68 +73,36 @@ const JUDGEMENT_TEXT: Record<string, string> = {
 
 /* ── New Visit Form ────────────────────────────────────────────────────────── */
 
+const EMPTY_VISIT = {
+  visit_date: "", visitor: "", duration: "", children_spoken: "", staff_spoken: "", overall_judgement: "", notes: "",
+};
+
 function NewVisitDialog({ onCreated }: { onCreated?: () => void }) {
   const [open, setOpen] = useState(false);
   
   const qc = useQueryClient();
   const createVisit = useMutation({
-    mutationFn: (data: {
-      visit_date: string;
-      visitor: string;
-      duration: string;
-      children_spoken: string;
-      staff_spoken: number;
-      overall_judgement: string;
-      notes: string;
-      records_reviewed?: string[];
-      strengths?: string[];
-      areas_for_development?: string[];
-      recommendations?: Reg44Recommendation[];
-      report_sent_to_ofsted?: boolean;
-      report_sent_date?: string;
-      previous_actions_status?: string;
-    }) =>
-      api.post<{ data: import("@/types/extended").Reg44VisitReport }>("/reg44", data),
+    mutationFn: (data: typeof EMPTY_VISIT) => api.post<{ data: Reg44VisitReport }>("/reg44", data),
     onSuccess: () => {
       toastSuccess("Visit recorded", "New Reg 44 visit report has been saved.");
       qc.invalidateQueries({ queryKey: ["reg44"] });
     },
-    onError: () => toastError("Create failed", "Could not save visit report."),
   });
 
-  const [form, setForm] = useState({
-    visit_date: "",
-    visitor: "",
-    duration: "",
-    children_spoken: "",
-    staff_spoken: "",
-    overall_judgement: "",
-    notes: "",
-  });
+  const [form, setForm] = useState(EMPTY_VISIT);
 
   const set = (field: string, value: string) =>
     setForm((prev) => ({ ...prev, [field]: value }));
 
   const handleSubmit = () => {
     if (!form.visit_date || !form.visitor) return;
-    createVisit.mutate(
-      {
-        visit_date: form.visit_date,
-        visitor: form.visitor,
-        duration: form.duration || "0 hours",
-        children_spoken: form.children_spoken || "0/0",
-        staff_spoken: parseInt(form.staff_spoken) || 0,
-        overall_judgement: form.overall_judgement || "Pending review.",
-        notes: form.notes,
+    createVisit.mutate(form, {
+      onSuccess: () => {
+        setOpen(false);
+        setForm(EMPTY_VISIT);
+        onCreated?.();
       },
-      {
-        onSuccess: () => {
-          setOpen(false);
-          setForm({ visit_date: "", visitor: "", duration: "", children_spoken: "", staff_spoken: "", overall_judgement: "", notes: "" });
-          onCreated?.();
-        },
-      }
-    );
+    });
   };
 
   return (
@@ -172,7 +142,7 @@ function NewVisitDialog({ onCreated }: { onCreated?: () => void }) {
             </div>
             <div className="space-y-2">
               <Label htmlFor="staff_spoken">Staff Spoken To</Label>
-              <Input id="staff_spoken" type="number" placeholder="e.g. 4" value={form.staff_spoken} onChange={(e) => set("staff_spoken", e.target.value)} />
+              <Input id="staff_spoken" type="number" min={0} placeholder="e.g. 4" value={form.staff_spoken} onChange={(e) => set("staff_spoken", e.target.value)} />
             </div>
           </div>
           <div className="space-y-2">
@@ -188,7 +158,7 @@ function NewVisitDialog({ onCreated }: { onCreated?: () => void }) {
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
           <Button onClick={handleSubmit} disabled={createVisit.isPending || !form.visit_date || !form.visitor}>
             {createVisit.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-            Save Visit
+            {createVisit.isPending ? "Saving…" : "Save Visit"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -200,10 +170,12 @@ function NewVisitDialog({ onCreated }: { onCreated?: () => void }) {
 
 function ActionPlanProgress({
   visits,
+  mayUpdate,
   onUpdateStatus,
   isPending,
 }: {
   visits: Reg44VisitReport[];
+  mayUpdate: boolean;
   onUpdateStatus: (visitId: string, recId: string, status: RecommendationStatus) => void;
   isPending: boolean;
 }) {
@@ -249,7 +221,7 @@ function ActionPlanProgress({
         </div>
 
         {/* Progress bar */}
-        <div>
+        {pct !== null && <div>
           <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
             <span>Completion</span>
             <span>{pct}%</span>
@@ -260,7 +232,7 @@ function ActionPlanProgress({
               style={{ width: `${pct}%` }}
             />
           </div>
-        </div>
+        </div>}
 
         {/* Outstanding actions list */}
         {openActions.length > 0 && (
@@ -283,7 +255,7 @@ function ActionPlanProgress({
                       </Badge>
                     </p>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
+                  {mayUpdate && <div className="flex items-center gap-1 shrink-0">
                     {rec.status !== "in_progress" && (
                       <Button
                         variant="outline"
@@ -305,7 +277,7 @@ function ActionPlanProgress({
                       <CheckCircle2 className="h-3 w-3 mr-0.5" />
                       Complete
                     </Button>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
@@ -328,11 +300,13 @@ function ActionPlanProgress({
 function RecommendationRow({
   rec,
   visitId,
+  mayUpdate,
   onUpdateStatus,
   isPending,
 }: {
   rec: Reg44Recommendation;
   visitId: string;
+  mayUpdate: boolean;
   onUpdateStatus: (visitId: string, recId: string, status: RecommendationStatus) => void;
   isPending: boolean;
 }) {
@@ -351,7 +325,7 @@ function RecommendationRow({
       </div>
       <div className="bg-indigo-50 rounded p-2 mt-1">
         <p className="text-xs text-indigo-800">
-          <span className="font-medium">RM Response:</span> {rec.rm_response}
+          <span className="font-medium">RM Response:</span> {rec.rm_response || "None recorded yet"}
         </p>
       </div>
 
@@ -365,7 +339,7 @@ function RecommendationRow({
       )}
 
       {/* Status mutation buttons */}
-      {rec.status !== "completed" && (
+      {mayUpdate && rec.status !== "completed" && (
         <div className="flex items-center gap-2 mt-2 pt-2 border-t border-dashed">
           <span className="text-[10px] text-muted-foreground uppercase font-semibold">Update:</span>
           {rec.status !== "in_progress" && (
@@ -405,7 +379,9 @@ function RecommendationRow({
 /* ── page ──────────────────────────────────────────────────────────────────── */
 
 export default function Reg44VisitorReportsPage() {
-  const { data: queryData, isLoading } = useQuery({
+  const { can } = usePermissions();
+  const mayManage = can(PERMISSIONS.MANAGE_INSPECTION);
+  const { data: queryData, isLoading, isError } = useQuery({
     queryKey: ["reg44"],
     queryFn: () => api.get<{ data: Reg44VisitReport[] }>("/reg44"),
   });
@@ -429,7 +405,6 @@ export default function Reg44VisitorReportsPage() {
       toastSuccess("Recommendation updated", `Status set to ${label}.`);
       qc.invalidateQueries({ queryKey: ["reg44"] });
     },
-    onError: () => toastError("Update failed", "Could not update recommendation status."),
   });
 
   const data: Reg44VisitReport[] = useMemo(() => queryData?.data ?? [], [queryData]);
@@ -462,7 +437,7 @@ export default function Reg44VisitorReportsPage() {
     0
   );
   const avgInterval = useMemo(() => {
-    if (data.length < 2) return 0;
+    if (data.length < 2) return null;
     const sorted = [...data].sort((a, b) => a.visit_date.localeCompare(b.visit_date));
     let totalDays = 0;
     for (let i = 1; i < sorted.length; i++) {
@@ -500,6 +475,17 @@ export default function Reg44VisitorReportsPage() {
     );
   }
 
+  if (isError && !queryData) {
+    return (
+      <PageShell title="Reg 44 Visitor Reports" subtitle="Couldn't be loaded">
+        <div className="text-center py-16 text-sm text-muted-foreground">
+          <AlertTriangle className="h-8 w-8 mx-auto mb-2 text-[--cs-warning]" />
+          The visit reports couldn&apos;t be loaded. That doesn&apos;t mean there are none. Please refresh the page.
+        </div>
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell
       title="Reg 44 Visitor Reports"
@@ -507,7 +493,7 @@ export default function Reg44VisitorReportsPage() {
       caraContext={{ pageTitle: "Reg 44 Visitor Reports", sourceType: "reg45" }}
       actions={
         <div className="flex items-center gap-2">
-          <NewVisitDialog />
+          {mayManage && <NewVisitDialog />}
           <PrintButton title="Reg 44 Visitor Reports" />
           <ExportButton data={filtered} columns={exportCols} filename="reg44-visitor-reports" />
           <CaraStudioQuickActionButton context={{ record_type: "reg45" }} />
@@ -521,9 +507,9 @@ export default function Reg44VisitorReportsPage() {
         {/* -- Summary stats -------------------------------------------------- */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
-            { label: "Visits Completed (12 months)", value: visitsCompleted, icon: Calendar, clr: "text-blue-600" },
+            { label: "Visits Recorded", value: visitsCompleted, icon: Calendar, clr: "text-blue-600" },
             { label: "Outstanding Recommendations", value: outstandingRecommendations, icon: AlertTriangle, clr: outstandingRecommendations > 0 ? "text-[--cs-warning]" : "text-[--cs-success]" },
-            { label: "Avg. Interval (days)", value: `${avgInterval}`, icon: Clock, clr: avgInterval > 35 ? "text-[--cs-risk]" : "text-[--cs-success]" },
+            { label: "Avg. Interval (days)", value: avgInterval ?? "—", icon: Clock, clr: avgInterval === null ? "text-muted-foreground" : avgInterval > 35 ? "text-[--cs-risk]" : "text-[--cs-success]" },
             { label: "Reports Sent to Ofsted", value: data.filter((v) => v.report_sent_to_ofsted).length + "/" + data.length, icon: FileText, clr: "text-indigo-600" },
           ].map((s) => (
             <Card key={s.label}>
@@ -539,6 +525,7 @@ export default function Reg44VisitorReportsPage() {
         {/* -- Action Plan Progress ------------------------------------------- */}
         <ActionPlanProgress
           visits={data}
+          mayUpdate={mayManage}
           onUpdateStatus={handleUpdateStatus}
           isPending={updateRecommendation.isPending}
         />
@@ -563,7 +550,7 @@ export default function Reg44VisitorReportsPage() {
           {filtered.length === 0 && (
             <div className="text-center py-12 text-muted-foreground">
               <FileText className="h-10 w-10 mx-auto mb-2 opacity-40" />
-              <p className="font-medium">No reports match your search</p>
+              <p className="font-medium">{search ? "No reports match your search" : "No visit reports recorded yet"}</p>
             </div>
           )}
 
@@ -579,11 +566,11 @@ export default function Reg44VisitorReportsPage() {
                       <p className="text-base font-semibold text-[var(--cs-navy)] flex items-center gap-2 flex-wrap">
                         {fmt(visit.visit_date)}
                         <span className={cn("text-[11px] font-semibold uppercase tracking-wide", JUDGEMENT_TEXT[visit.overall_judgement] ?? "text-gray-600")}>
-                          {visit.overall_judgement}
+                          {visit.overall_judgement || "No judgement recorded"}
                         </span>
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        {visit.visitor} &middot; {visit.duration} &middot; Children: {visit.children_spoken} &middot; Staff: {visit.staff_spoken}
+                        {[visit.visitor, visit.duration, `Children: ${visit.children_spoken || "not recorded"}`, `Staff: ${visit.staff_spoken || "not recorded"}`].filter(Boolean).join(" · ")}
                       </p>
                     </div>
                     {isOpen ? <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" /> : <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />}
@@ -593,7 +580,7 @@ export default function Reg44VisitorReportsPage() {
                 {isOpen && (
                   <FlatListRowDetail className="text-sm">
                     {/* Records reviewed */}
-                    <div>
+                    {visit.records_reviewed.length > 0 && <div>
                       <p className="font-medium mb-1 flex items-center gap-1">
                         <ClipboardList className="h-3.5 w-3.5" /> Records Reviewed
                       </p>
@@ -604,10 +591,10 @@ export default function Reg44VisitorReportsPage() {
                           </Badge>
                         ))}
                       </div>
-                    </div>
+                    </div>}
 
                     {/* Strengths */}
-                    <div className="bg-[--cs-success-bg] rounded-lg p-3">
+                    {(visit.strengths ?? []).length > 0 && <div className="bg-[--cs-success-bg] rounded-lg p-3">
                       <p className="font-medium text-[--cs-success] mb-2 flex items-center gap-1">
                         <CheckCircle2 className="h-3.5 w-3.5" /> Strengths Identified
                       </p>
@@ -619,7 +606,7 @@ export default function Reg44VisitorReportsPage() {
                           </li>
                         ))}
                       </ul>
-                    </div>
+                    </div>}
 
                     {/* Areas for development */}
                     {visit.areas_for_development.length > 0 && (
@@ -650,6 +637,7 @@ export default function Reg44VisitorReportsPage() {
                               key={rec.id}
                               rec={rec}
                               visitId={visit.id}
+                              mayUpdate={mayManage}
                               onUpdateStatus={handleUpdateStatus}
                               isPending={updateRecommendation.isPending}
                             />
@@ -662,22 +650,22 @@ export default function Reg44VisitorReportsPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t">
                       <div>
                         <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Previous Actions</p>
-                        <p className="text-xs">{visit.previous_actions_status}</p>
+                        <p className="text-xs">{visit.previous_actions_status || "Not recorded"}</p>
                       </div>
                       <div>
                         <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Sent to Ofsted</p>
                         <p className="text-xs flex items-center gap-1">
                           {visit.report_sent_to_ofsted ? (
-                            <><CheckCircle2 className="h-3 w-3 text-[--cs-success]" /> Yes — {fmt(visit.report_sent_date)}</>
+                            <><CheckCircle2 className="h-3 w-3 text-[--cs-success]" /> Yes — {fmt(visit.report_sent_date) || "date not recorded"}</>
                           ) : (
-                            <><AlertTriangle className="h-3 w-3 text-[--cs-warning]" /> Not yet sent</>
+                            <><AlertTriangle className="h-3 w-3 text-[--cs-warning]" /> Not recorded as sent</>
                           )}
                         </p>
                       </div>
                       <div>
                         <p className="text-xs font-semibold text-muted-foreground uppercase mb-1">Children Spoken To</p>
                         <p className="text-xs flex items-center gap-1">
-                          <Users className="h-3 w-3" /> {visit.children_spoken}
+                          <Users className="h-3 w-3" /> {visit.children_spoken || "Not recorded"}
                         </p>
                       </div>
                     </div>

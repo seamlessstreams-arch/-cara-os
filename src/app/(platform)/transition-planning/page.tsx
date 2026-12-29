@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { StaffSelect } from "@/components/staff/staff-select";
+import { formatRate } from "@/lib/metrics/rate";
 import { currentUserId } from "@/lib/auth/current-user";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
@@ -14,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
-import { cn, todayStr } from "@/lib/utils";
+import { cn, formatDate, todayStr } from "@/lib/utils";
 import { getStaffName, getYPName, YOUNG_PEOPLE } from "@/lib/seed-data";
 import { toast } from "sonner";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
@@ -52,6 +53,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { api } from "@/hooks/use-api";
 function useTransitionPlanningRecords(childId?: string) {
   return useQuery<TransitionPlanningRecord[]>({
     queryKey: ["transition-planning-records", childId],
@@ -70,17 +72,23 @@ function useCreateTransitionPlanningRecord() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (data: Omit<TransitionPlanningRecord, "id">) => {
-      const res = await fetch("/api/v1/transition-planning-records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create transition planning record");
-      return res.json();
+      return api.post("/transition-planning-records", data);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["transition-planning-records"] }),
   });
 }
+
+function useChangeGoalStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...change }: Pick<TransitionPlanningRecord, "id" | "status" | "percent_complete">) =>
+      api.patch(`/transition-planning-records/${id}`, change),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["transition-planning-records"] }),
+  });
+}
+
+/** A goal with no target date can't be late. */
+const isOverdue = (g: TransitionPlanningRecord) => !!g.target_date && g.target_date < todayStr() && g.status !== "achieved";
 
 // ── Local config ────────────────────────────────────────────────────────────
 const AREA_META: Record<TransitionPlanningArea, { icon: React.ReactNode; color: string }> = {
@@ -103,8 +111,6 @@ const STATUS_META: Record<TransitionPlanningGoalStatus, { color: string }> = {
   paused:      { color: "bg-amber-100 text-amber-700" },
 };
 
-const d = (n: number) => { const dt = new Date(); dt.setDate(dt.getDate() + n); return dt.toISOString().slice(0, 10); };
-
 // ── Export columns ───────────────────────────────────────────────────────────
 const EXPORT_COLS: ExportColumn<TransitionPlanningRecord>[] = [
   { header: "ID",            accessor: (r: TransitionPlanningRecord) => r.id },
@@ -126,8 +132,8 @@ const EXPORT_COLS: ExportColumn<TransitionPlanningRecord>[] = [
 
 // ══════════════════════════════════════════════════════════════════════════════
 export default function TransitionPlanningPage() {
-  const { data: records = [], isLoading, isError, refetch } = useTransitionPlanningRecords();
-  const [statusOverrides, setStatusOverrides] = useState<Record<string, { status: TransitionPlanningGoalStatus; percent_complete: number }>>({});
+  const { data: goals = [], isLoading, isError, refetch } = useTransitionPlanningRecords();
+  const changeStatus = useChangeGoalStatus();
   const [search, setSearch] = useState("");
   const [childFilter, setChildFilter] = useState("all");
   const [areaFilter, setAreaFilter] = useState("all");
@@ -140,26 +146,20 @@ export default function TransitionPlanningPage() {
   const [tpForm, setTpForm] = useState({ child_id: "", area: "housing" as TransitionPlanningArea, goal: "", description: "", target_date: "", key_worker: currentUserId(), notes: "" });
   const setTP = (k: string, v: unknown) => setTpForm((p) => ({ ...p, [k]: v }));
 
-  const handleCreateGoal = async (e: React.FormEvent) => {
+  const handleCreateGoal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tpForm.child_id) { toast.error("Please select a young person."); return; }
     if (!tpForm.goal.trim()) { toast.error("Goal is required."); return; }
-    await createGoal.mutateAsync({ child_id: tpForm.child_id, area: tpForm.area, goal: tpForm.goal.trim(), description: tpForm.description.trim(), status: "not_started", target_date: tpForm.target_date, start_date: todayStr(), key_worker: tpForm.key_worker, actions: [], progress: "", percent_complete: 0, review_date: "", notes: tpForm.notes.trim(), created_at: new Date().toISOString() });
-    toast.success("Transition goal created.");
-    setTpForm({ child_id: "", area: "housing", goal: "", description: "", target_date: "", key_worker: currentUserId(), notes: "" });
-    setShowNew(false);
+    createGoal.mutate({ child_id: tpForm.child_id, area: tpForm.area, goal: tpForm.goal.trim(), description: tpForm.description.trim(), status: "not_started", target_date: tpForm.target_date, start_date: todayStr(), key_worker: tpForm.key_worker, actions: [], progress: "", percent_complete: 0, review_date: "", notes: tpForm.notes.trim(), created_at: new Date().toISOString() }, {
+      onSuccess: () => {
+        toast.success("Transition goal created.");
+        setTpForm({ child_id: "", area: "housing", goal: "", description: "", target_date: "", key_worker: currentUserId(), notes: "" });
+        setShowNew(false);
+      },
+    });
   };
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
-
-  // merge overrides on top of fetched records
-  const goals = useMemo(() => {
-    return records.map((r) => {
-      const ov = statusOverrides[r.id];
-      if (ov) return { ...r, status: ov.status, percent_complete: ov.percent_complete };
-      return r;
-    });
-  }, [records, statusOverrides]);
 
   const children = useMemo(() => {
     const ids = [...new Set(goals.map((g) => g.child_id))];
@@ -178,7 +178,7 @@ export default function TransitionPlanningPage() {
 
     list.sort((a, b) => {
       switch (sortBy) {
-        case "target":   return a.target_date.localeCompare(b.target_date);
+        case "target":   return (a.target_date || "9999").localeCompare(b.target_date || "9999");
         case "area":     return TRANSITION_PLANNING_AREA_LABEL[a.area].localeCompare(TRANSITION_PLANNING_AREA_LABEL[b.area]);
         case "status":   return a.status.localeCompare(b.status);
         case "progress": return b.percent_complete - a.percent_complete;
@@ -195,7 +195,7 @@ export default function TransitionPlanningPage() {
     const achieved = goals.filter((g) => g.status === "achieved").length;
     const atRisk = goals.filter((g) => g.status === "at_risk").length;
     const avgProgress = total > 0 ? Math.round(goals.reduce((s, g) => s + g.percent_complete, 0) / total) : null;
-    const overdue = goals.filter((g) => g.target_date < d(0) && g.status !== "achieved").length;
+    const overdue = goals.filter(isOverdue).length;
     return { total, achieved, atRisk, avgProgress, overdue };
   }, [goals]);
 
@@ -241,7 +241,7 @@ export default function TransitionPlanningPage() {
             { label: "Total Goals",     value: stats.total,       icon: <Target className="h-4 w-4" />,          color: "text-blue-600" },
             { label: "Achieved",        value: stats.achieved,    icon: <CheckCircle2 className="h-4 w-4" />,    color: "text-emerald-600" },
             { label: "At Risk",         value: stats.atRisk,      icon: <AlertTriangle className="h-4 w-4" />,   color: "text-red-600" },
-            { label: "Avg Progress",    value: `${stats.avgProgress}%`, icon: <ArrowRightLeft className="h-4 w-4" />, color: "text-purple-600" },
+            { label: "Avg Progress",    value: stats.avgProgress === null ? "—" : `${stats.avgProgress}%`, icon: <ArrowRightLeft className="h-4 w-4" />, color: "text-purple-600" },
             { label: "Overdue",         value: stats.overdue,     icon: <Clock className="h-4 w-4" />,           color: "text-amber-600" },
           ].map((s) => (
             <Card key={s.label}>
@@ -279,7 +279,7 @@ export default function TransitionPlanningPage() {
                   <div className={cn("h-2 rounded-full", (c.avg ?? 0) >= 60 ? "bg-green-500" : (c.avg ?? 0) >= 30 ? "bg-amber-500" : "bg-red-400")} style={{ width: `${(c.avg ?? 0)}%` }} />
                 </div>
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>{c.avg}% avg progress</span>
+                  <span>{formatRate(c.avg)} avg progress</span>
                   <span className="flex items-center gap-2">
                     <span className="text-emerald-600">{c.achieved} achieved</span>
                     {c.atRisk > 0 && <span className="text-red-600">{c.atRisk} at risk</span>}
@@ -339,7 +339,7 @@ export default function TransitionPlanningPage() {
             const open = !!expanded[g.id];
             const areaM = AREA_META[g.area];
             const statusM = STATUS_META[g.status];
-            const overdue = g.target_date < d(0) && g.status !== "achieved";
+            const overdue = isOverdue(g);
             return (
               <Card key={g.id} className={cn("border-l-4", g.status === "achieved" ? "border-l-emerald-500" : g.status === "at_risk" ? "border-l-red-500" : g.status === "on_track" ? "border-l-green-500" : "border-l-blue-400")}>
                 <CardContent className="p-4">
@@ -354,7 +354,7 @@ export default function TransitionPlanningPage() {
                       <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
                         <span>{getYPName(g.child_id)}</span>
                         <span>Key Worker: {getStaffName(g.key_worker)}</span>
-                        <span>Target: {g.target_date}</span>
+                        <span>Target: {formatDate(g.target_date) || "Not set"}</span>
                       </div>
                       {/* Progress bar */}
                       <div className="flex items-center gap-2 mt-2">
@@ -369,16 +369,20 @@ export default function TransitionPlanningPage() {
 
                   {open && (
                     <div className="mt-4 space-y-3 border-t pt-3 text-sm">
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Description</p>
-                        <p>{g.description}</p>
-                      </div>
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Action Steps</p>
-                        <ul className="list-disc list-inside space-y-1">
-                          {(g.actions ?? []).map((a, i) => <li key={i}>{a}</li>)}
-                        </ul>
-                      </div>
+                      {g.description && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Description</p>
+                          <p>{g.description}</p>
+                        </div>
+                      )}
+                      {g.actions?.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Action Steps</p>
+                          <ul className="list-disc list-inside space-y-1">
+                            {g.actions.map((a, i) => <li key={i}>{a}</li>)}
+                          </ul>
+                        </div>
+                      )}
                       {g.progress && (
                         <div>
                           <p className="font-medium text-muted-foreground mb-1">Progress Update</p>
@@ -386,9 +390,9 @@ export default function TransitionPlanningPage() {
                         </div>
                       )}
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                        <div><p className="text-xs text-muted-foreground">Started</p><p className="font-medium">{g.start_date}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Target</p><p className="font-medium">{g.target_date}</p></div>
-                        <div><p className="text-xs text-muted-foreground">Next Review</p><p className="font-medium">{g.review_date}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Started</p><p className="font-medium">{formatDate(g.start_date)}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Target</p><p className="font-medium">{formatDate(g.target_date) || "Not set"}</p></div>
+                        <div><p className="text-xs text-muted-foreground">Next Review</p><p className="font-medium">{formatDate(g.review_date) || "Not set"}</p></div>
                         <div><p className="text-xs text-muted-foreground">Key Worker</p><p className="font-medium">{getStaffName(g.key_worker)}</p></div>
                       </div>
                       {g.notes && (
@@ -399,9 +403,9 @@ export default function TransitionPlanningPage() {
                       )}
                       {g.status !== "achieved" && (
                         <div className="flex gap-2">
-                          <Button size="sm" variant="outline" onClick={() => setStatusOverrides((prev) => ({ ...prev, [g.id]: { status: "on_track", percent_complete: g.percent_complete } }))}>Mark On Track</Button>
-                          <Button size="sm" variant="outline" className="text-red-600" onClick={() => setStatusOverrides((prev) => ({ ...prev, [g.id]: { status: "at_risk", percent_complete: g.percent_complete } }))}>Flag At Risk</Button>
-                          <Button size="sm" variant="default" onClick={() => setStatusOverrides((prev) => ({ ...prev, [g.id]: { status: "achieved", percent_complete: 100 } }))}>Mark Achieved</Button>
+                          <Button size="sm" variant="outline" disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ id: g.id, status: "on_track", percent_complete: g.percent_complete })}>Mark On Track</Button>
+                          <Button size="sm" variant="outline" className="text-red-600" disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ id: g.id, status: "at_risk", percent_complete: g.percent_complete })}>Flag At Risk</Button>
+                          <Button size="sm" variant="default" disabled={changeStatus.isPending} onClick={() => changeStatus.mutate({ id: g.id, status: "achieved", percent_complete: 100 })}>Mark Achieved</Button>
                         </div>
                       )}
                       <SmartLinkPanel sourceType="transition-planning-record" sourceId={g.id} childId={g.child_id} compact />

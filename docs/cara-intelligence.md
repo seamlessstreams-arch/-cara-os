@@ -335,7 +335,6 @@ src/
     summarise/route.ts               # Summarise convenience wrapper
     rewrite/route.ts                 # Rewrite convenience wrapper
     suggest-actions/route.ts         # Extract actions wrapper
-    create-tasks/route.ts            # Bulk task creation from Cara output
 ```
 
 ### Database (Migration 022)

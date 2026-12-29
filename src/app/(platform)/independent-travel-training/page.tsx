@@ -362,7 +362,7 @@ export default function IndependentTravelTrainingPage() {
                       </div>
                       {r.routes_mastered.length === 0 ? (
                         <p className="mt-1 text-sm text-[var(--cs-text-secondary)]">
-                          No routes mastered yet — early in pathway.
+                          No routes recorded as mastered yet.
                         </p>
                       ) : (
                         <ul className="mt-1 space-y-2 text-sm text-[var(--cs-navy)]">

@@ -17,7 +17,7 @@ import { loadFilingCabinetIndexFromStore, type FilingCabinetIndex } from "./fili
 import { loadRoutingHealth, type RoutingHealthSummary } from "./routing-health";
 import { loadJobQueueStatus, type JobQueueStatus } from "./job-queue-status";
 import { loadOversightInbox, type OversightSummary } from "./oversight-inbox";
-import { loadManagerVerifyQueue, type ManagerVerifyQueue } from "./manager-verify-queue";
+import { loadManagerVerifyQueueFromStore, type ManagerVerifyQueue } from "./manager-verify-queue";
 import { loadReturnedRecordsQueue, type ReturnedRecordsSummary } from "./returned-records";
 import { loadNotifications, type NotificationStream } from "./notifications";
 import { loadSavedTimeDashboardFromStore, type SavedTimeDashboard } from "./saved-time-dashboard";
@@ -83,7 +83,7 @@ export function generateInspectionSnapshot(
   const routing_health       = loadRoutingHealth(homeId);
   const job_queue            = loadJobQueueStatus(homeId);
   const oversight_inbox      = loadOversightInbox(homeId);
-  const manager_verify_queue = loadManagerVerifyQueue(homeId);
+  const manager_verify_queue = loadManagerVerifyQueueFromStore(homeId);
   const returned_records     = loadReturnedRecordsQueue(homeId);
   const notifications        = loadNotifications(homeId);
   const saved_time           = loadSavedTimeDashboardFromStore(homeId);

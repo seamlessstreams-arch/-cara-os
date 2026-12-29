@@ -5,6 +5,7 @@ import { todayStr } from "@/lib/utils";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
 import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { saving } from "@/lib/http/storage-error";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   return NextResponse.json({ data: supervision });
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const PATCH = saving("This supervision", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
   const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_SUPERVISION);
   if (auth instanceof NextResponse) return auth;
@@ -64,4 +65,4 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     performedBy: auth.userId,
   });
   return NextResponse.json({ data: updated });
-}
+});

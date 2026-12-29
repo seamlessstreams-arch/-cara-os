@@ -12,14 +12,10 @@ export default function UniversalRecordPage() {
       <div className="mb-6">
         <h1 className="text-lg font-bold text-[var(--cs-navy)]">Record for Child</h1>
         <p className="text-sm text-[var(--cs-text-muted)]">
-          Just write what happened. Cara will figure out the type and route it everywhere.
+          Just write what happened. Cara suggests what type of record it is, and you can change that before you save.
         </p>
       </div>
-      <UniversalChildEntry
-        childId={childId}
-        onSuccess={() => {}}
-        onCancel={() => router.back()}
-      />
+      <UniversalChildEntry childId={childId} onCancel={() => router.back()} />
     </div>
   );
 }

@@ -9,7 +9,9 @@
 // where the manager actually decides.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
+import { childNameOrText } from "@/lib/seed-data";
 import { useHomeId } from "@/lib/auth/use-home-id";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -65,7 +67,7 @@ const SOURCE_ORDER: OversightItemSource[] = [
 
 export default function OversightInboxPage() {
   const HOME_ID = useHomeId();
-  const { data, refetch, isFetching, isLoading } = useOversightInbox(HOME_ID);
+  const { data, refetch, isFetching, isLoading, error } = useOversightInbox(HOME_ID);
   const summary = data?.data;
 
   return (
@@ -80,6 +82,7 @@ export default function OversightInboxPage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading inbox…</p>}
+      {error && !data && <FeedError error={error} />}
 
       {summary && (
         <div className="space-y-6">
@@ -157,7 +160,7 @@ function OversightCard({ item }: { item: OversightItem }) {
         <div className="flex items-center justify-between pt-1">
           <p className="text-xs text-slate-500">
             Since {new Date(item.created_at).toLocaleString()}
-            {item.child_id && <> · {item.child_id}</>}
+            {item.child_id && <> · {childNameOrText(item.child_id)}</>}
           </p>
           <Button asChild size="sm" variant="outline">
             <Link href={item.link_href}>

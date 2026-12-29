@@ -144,6 +144,7 @@ export async function GET() {
   const openShifts: OpenShift[] = [];
 
   for (const s of shifts) {
+    if (s.status === "cancelled") continue;
     if (s.is_open_shift || !s.staff_id) {
       openShifts.push({
         shiftId: s.id,

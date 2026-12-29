@@ -7,349 +7,153 @@
 // GET     /api/cara/voice-of-child?id=...          — fetch a single summary
 // GET     /api/cara/voice-of-child?childId=...     — list summaries for a child
 // PATCH   /api/cara/voice-of-child                 — manager edit / approve /
-//                                                    reject / request rewrite
+//                                                    reject / request rewrite /
+//                                                    shared with the child
 //
 // Every state change is audit-logged in voice_summary_audit_log.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { storageFailure } from "@/lib/http/storage-error";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import {
-  summariseVoice,
-  type VoiceSummaryInput,
-  type VoiceSummary,
-  type SourceRecord,
-  ENGINE_VERSION,
-} from "@/lib/cara/voiceOfChildSummariser";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { decideDraft, draftDatabase, logDraftEvent, notKept, run, type DraftKind } from "@/lib/cara/draft-review";
+import { ENGINE_VERSION, summariseVoice, type SourceRecord } from "@/lib/cara/voiceOfChildSummariser";
+import { InputError } from "@/lib/http/input-error";
 import { readJsonBody } from "@/lib/http/read-json";
+import { rejectFutureDates } from "@/lib/http/retrospective-dates";
+import { loading, saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { requireChild, textOf } from "@/lib/recording/read-input";
+import { tenantHomeId } from "@/lib/supabase/tenant";
+import { generateId } from "@/lib/utils";
 
-import type { SB as LooseSupabase } from "@/lib/supabase/loose-client";
-function loose(client: ReturnType<typeof createServerClient>): LooseSupabase {
-  return client as unknown as LooseSupabase;
-}
-
-const VALID_DECISIONS = ["approve", "edit", "reject", "request_rewrite"] as const;
-type Decision = (typeof VALID_DECISIONS)[number];
+const SUMMARY: DraftKind = {
+  table: "voice_summaries",
+  history: "voice_summary_audit_log",
+  key: "summary_id",
+  wording: { editedNarrative: "narrative_draft", editedOfstedSummary: "ofsted_summary" },
+};
 
 // ─── POST: analyse + persist ─────────────────────────────────────────────────
 
-export async function POST(req: NextRequest) {
-  let body: Record<string, unknown>;
-  try {
-    const __parsed2 = await readJsonBody(req);
-    if (!__parsed2.ok) return __parsed2.response;
-    body = __parsed2.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
+export const POST = saving("This summary", async (req: NextRequest) => {
+  const actor = await requirePermissionAsync(req, PERMISSIONS.CREATE_DAILY_LOG);
+  if (actor instanceof NextResponse) return actor;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-  const {
-    childId,
-    childPseudonym,
-    homeId,
-    periodStart,
-    periodEnd,
-    records,
-    knownChildContext,
-    enableLlm,
-    persist = true,
-    actorUserId,
-  } = body as Partial<VoiceSummaryInput> & {
-    persist?: boolean;
-    actorUserId?: string;
-  };
-
-  if (!childId || typeof childId !== "string") {
-    return NextResponse.json({ error: "childId is required" }, { status: 400 });
-  }
-  if (!Array.isArray(records) || records.length === 0) {
-    return NextResponse.json(
-      { error: "records must be a non-empty array of SourceRecord" },
-      { status: 400 },
-    );
-  }
-
-  // Lightweight validation of each record — engine will throw on bad shapes too.
-  for (const r of records as SourceRecord[]) {
-    if (!r.recordId || !r.recordType || !r.recordDate || !r.recordText) {
-      return NextResponse.json(
-        {
-          error:
-            "Each record must include recordId, recordType, recordDate and recordText",
-        },
-        { status: 400 },
-      );
+  const childId = await requireChild(body.childId);
+  const records = Array.isArray(body.records) ? (body.records as SourceRecord[]) : [];
+  if (records.length === 0) throw new InputError("Please add at least one record to summarise.");
+  for (const record of records) {
+    if (!textOf(record?.recordId) || !textOf(record.recordType) || !textOf(record.recordDate) || !textOf(record.recordText)) {
+      throw new InputError("Every record needs its type, its date and its words.");
     }
+    const inFuture = rejectFutureDates({ ...record }, ["recordDate"]);
+    if (inFuture) return inFuture;
   }
 
-  const input: VoiceSummaryInput = {
+  const childPseudonym = textOf(body.childPseudonym) || undefined;
+  const summary = await summariseVoice({
     childId,
     childPseudonym,
-    homeId,
-    periodStart,
-    periodEnd,
-    records: records as SourceRecord[],
-    knownChildContext,
-    enableLlm,
-  };
-
-  let summary: VoiceSummary;
-  try {
-    summary = await summariseVoice(input);
-  } catch (_err) {
-    return NextResponse.json(
-      { error: "Engine error" },
-      { status: 500 },
-    );
-  }
-
-  if (!persist || !isSupabaseEnabled()) {
-    return NextResponse.json({
-      data: { summary, persisted: false, caraLabel: summary.caraLabel },
-    });
-  }
-
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({
-      data: { summary, persisted: false, caraLabel: summary.caraLabel },
-    });
-  }
-  const supabase = loose(supabaseRaw);
-
-  const summaryId = `voc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-
-  const { error: insertError } = await supabase
-    .from("voice_summaries")
-    .insert({
-      id: summaryId,
-      child_id: input.childId,
-      child_pseudonym: input.childPseudonym ?? null,
-      home_id: input.homeId ?? null,
-      status: "draft",
-      narrative_draft: summary.narrativeDraft,
-      ofsted_summary: summary.ofstedSummary,
-      themes_present: summary.themesPresent,
-      themes_absent: summary.themesAbsent,
-      direct_quotes: summary.directQuotes,
-      paraphrased_expressions: summary.paraphrasedExpressions,
-      what_child_appears_to_want: summary.whatChildAppearsToWant,
-      what_child_appears_to_need: summary.whatChildAppearsToNeed,
-      what_child_appears_to_fear: summary.whatChildAppearsToFear,
-      rights_or_wishes_unmet: summary.rightsOrWishesUnmet,
-      per_record_contributions: summary.perRecordContributions,
-      overall_voice_capture_quality: summary.overallVoiceCaptureQuality,
-      suggested_actions: summary.suggestedActionsToStrengthenVoice,
-      regulatory_links: summary.regulatoryLinks,
-      records_considered: summary.recordsConsidered,
-      period_start: summary.periodStart ?? null,
-      period_end: summary.periodEnd ?? null,
-      cara_confidence: summary.caraConfidence,
-      llm_used: summary.llmUsed,
-      engine_version: summary.engineVersion,
-      generated_at: summary.generatedAt,
-    });
-
-  if (insertError) {
-    return NextResponse.json(
-      { error: "Persistence error", detail: insertError.message, summary },
-      { status: 500 },
-    );
-  }
-
-  await supabase.from("voice_summary_audit_log").insert({
-    id: `vaud_${summaryId}_create`,
-    summary_id: summaryId,
-    actor_user_id: actorUserId ?? null,
-    actor_role: "system",
-    event_type: "draft_generated",
-    event_detail: {
-      engineVersion: ENGINE_VERSION,
-      llmUsed: summary.llmUsed,
-      recordsConsidered: summary.recordsConsidered,
-      overallVoiceCaptureQuality: summary.overallVoiceCaptureQuality,
-    },
+    periodStart: textOf(body.periodStart) || undefined,
+    periodEnd: textOf(body.periodEnd) || undefined,
+    records,
+    knownChildContext: textOf(body.knownChildContext) || undefined,
+    enableLlm: body.enableLlm === undefined ? undefined : body.enableLlm === true,
   });
 
-  return NextResponse.json({
-    data: {
-      summaryId,
-      summary,
-      persisted: true,
-      caraLabel: summary.caraLabel,
-    },
+  const db = body.persist === false ? null : draftDatabase();
+  if (!db) return NextResponse.json({ data: { summary, persisted: false, caraLabel: summary.caraLabel } });
+
+  const summaryId = generateId("voc");
+  await run(db.from("voice_summaries").insert({
+    id: summaryId,
+    child_id: childId,
+    child_pseudonym: childPseudonym ?? null,
+    home_id: tenantHomeId(),
+    status: "draft",
+    narrative_draft: summary.narrativeDraft,
+    ofsted_summary: summary.ofstedSummary,
+    themes_present: summary.themesPresent,
+    themes_absent: summary.themesAbsent,
+    direct_quotes: summary.directQuotes,
+    paraphrased_expressions: summary.paraphrasedExpressions,
+    what_child_appears_to_want: summary.whatChildAppearsToWant,
+    what_child_appears_to_need: summary.whatChildAppearsToNeed,
+    what_child_appears_to_fear: summary.whatChildAppearsToFear,
+    rights_or_wishes_unmet: summary.rightsOrWishesUnmet,
+    per_record_contributions: summary.perRecordContributions,
+    overall_voice_capture_quality: summary.overallVoiceCaptureQuality,
+    suggested_actions: summary.suggestedActionsToStrengthenVoice,
+    regulatory_links: summary.regulatoryLinks,
+    records_considered: summary.recordsConsidered,
+    period_start: summary.periodStart ?? null,
+    period_end: summary.periodEnd ?? null,
+    aria_confidence: summary.caraConfidence, // the column has kept Cara's old name
+    llm_used: summary.llmUsed,
+    engine_version: summary.engineVersion,
+    generated_at: summary.generatedAt,
+  }));
+  await logDraftEvent(db, SUMMARY, summaryId, actor, "draft_generated", {
+    engineVersion: ENGINE_VERSION,
+    llmUsed: summary.llmUsed,
+    recordsConsidered: summary.recordsConsidered,
+    overallVoiceCaptureQuality: summary.overallVoiceCaptureQuality,
   });
-}
+
+  return NextResponse.json({ data: { summaryId, summary, persisted: true, caraLabel: summary.caraLabel } });
+});
 
 // ─── GET: fetch summaries ────────────────────────────────────────────────────
 
-export async function GET(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = loose(supabaseRaw);
+export const GET = loading("This summary", async (req: NextRequest) => {
+  const actor = await requirePermissionAsync(req, PERMISSIONS.VIEW_YOUNG_PEOPLE);
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("Voice summaries");
 
-  const { searchParams } = new URL(req.url);
-  const id = searchParams.get("id");
-  const childId = searchParams.get("childId");
-
+  const id = req.nextUrl.searchParams.get("id");
+  const childId = req.nextUrl.searchParams.get("childId");
   if (id) {
-    const { data, error } = await supabase
-      .from("voice_summaries")
-      .select("*, voice_summary_audit_log(*)")
-      .eq("id", id)
-      .single();
-    if (error) { console.error("[api] not-found:", error); return NextResponse.json({ error: "Not found." }, { status: 404 }); }
-    return NextResponse.json({ data });
+    const [[summary], history] = await Promise.all([
+      run(db.from("voice_summaries").select("*").eq("id", id)),
+      run(db.from("voice_summary_audit_log").select("*").eq("summary_id", id).order("created_at")),
+    ]);
+    if (!summary) return NextResponse.json({ error: "Not found." }, { status: 404 });
+    return NextResponse.json({ data: { ...summary, voice_summary_audit_log: history } });
   }
-
   if (childId) {
-    const { data, error } = await supabase
-      .from("voice_summaries")
-      .select("id, status, generated_at, overall_voice_capture_quality, records_considered, period_start, period_end")
-      .eq("child_id", childId)
-      .order("generated_at", { ascending: false });
-    if (error) return storageFailure("Voice of the child records", error);
+    const data = await run(
+      db.from("voice_summaries")
+        .select("id, status, generated_at, overall_voice_capture_quality, records_considered, period_start, period_end")
+        .eq("child_id", childId)
+        .order("generated_at", { ascending: false }),
+    );
     return NextResponse.json({ data });
   }
-
   return NextResponse.json({ error: "Provide ?id or ?childId" }, { status: 400 });
-}
+});
 
 // ─── PATCH: manager decision ─────────────────────────────────────────────────
 
-export async function PATCH(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
+export const PATCH = saving("This decision", async (req: NextRequest) => {
+  const actor = await requirePermissionAsync(req, PERMISSIONS.ADD_OVERSIGHT);
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("Voice summaries");
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
+  const id = textOf(body.summaryId);
+
+  if (body.decision === "shared_with_child") {
+    const [draft] = await run(db.from("voice_summaries").select("*").eq("id", id));
+    if (!draft) return NextResponse.json({ error: "Not found." }, { status: 404 });
+    if (draft.status !== "approved") throw new InputError("Please approve the summary before sharing it with the child.");
+    await logDraftEvent(db, SUMMARY, id, actor, "shared_with_child", {});
+    return NextResponse.json({ data: { draft, decision: body.decision }, not_updated: [] });
   }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = loose(supabaseRaw);
-
-  let body: Record<string, unknown>;
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
-  const {
-    summaryId,
-    decision,
-    editedNarrative,
-    editedOfstedSummary,
-    rejectionReason,
-    rewriteInstructions,
-    actorUserId,
-    actorRole,
-  } = body as {
-    summaryId?: string;
-    decision?: Decision;
-    editedNarrative?: string;
-    editedOfstedSummary?: string;
-    rejectionReason?: string;
-    rewriteInstructions?: string;
-    actorUserId?: string;
-    actorRole?: string;
-  };
-
-  if (!summaryId) {
-    return NextResponse.json({ error: "summaryId is required" }, { status: 400 });
-  }
-  if (!decision || !VALID_DECISIONS.includes(decision)) {
-    return NextResponse.json(
-      { error: `decision must be one of: ${VALID_DECISIONS.join(", ")}` },
-      { status: 400 },
-    );
-  }
-  if (!actorUserId) {
-    return NextResponse.json(
-      { error: "actorUserId is required — every decision must be auditable" },
-      { status: 400 },
-    );
-  }
-
-  const now = new Date().toISOString();
-  const updates: Record<string, unknown> = { updated_at: now };
-  let eventType = "decision";
-  const eventDetail: Record<string, unknown> = { decision };
-
-  switch (decision) {
-    case "approve":
-      updates.status = "approved";
-      updates.approved_at = now;
-      updates.approved_by = actorUserId;
-      if (editedNarrative) {
-        updates.narrative_draft = editedNarrative;
-        eventDetail.editedOnApproval = true;
-      }
-      if (editedOfstedSummary) updates.ofsted_summary = editedOfstedSummary;
-      eventType = "approved";
-      break;
-    case "edit":
-      if (!editedNarrative && !editedOfstedSummary) {
-        return NextResponse.json(
-          { error: "Provide editedNarrative or editedOfstedSummary" },
-          { status: 400 },
-        );
-      }
-      updates.status = "draft";
-      if (editedNarrative) updates.narrative_draft = editedNarrative;
-      if (editedOfstedSummary) updates.ofsted_summary = editedOfstedSummary;
-      eventType = "edited";
-      eventDetail.editedFields = [
-        ...(editedNarrative ? ["narrative_draft"] : []),
-        ...(editedOfstedSummary ? ["ofsted_summary"] : []),
-      ];
-      break;
-    case "reject":
-      if (!rejectionReason) {
-        return NextResponse.json({ error: "rejectionReason is required" }, { status: 400 });
-      }
-      updates.status = "rejected";
-      updates.rejection_reason = rejectionReason;
-      updates.rejected_at = now;
-      updates.rejected_by = actorUserId;
-      eventType = "rejected";
-      eventDetail.rejectionReason = rejectionReason;
-      break;
-    case "request_rewrite":
-      if (!rewriteInstructions) {
-        return NextResponse.json({ error: "rewriteInstructions is required" }, { status: 400 });
-      }
-      updates.status = "rewrite_requested";
-      updates.rewrite_instructions = rewriteInstructions;
-      eventType = "rewrite_requested";
-      eventDetail.rewriteInstructions = rewriteInstructions;
-      break;
-  }
-
-  const { data: updated, error: updateError } = await supabase
-    .from("voice_summaries")
-    .update(updates)
-    .eq("id", summaryId)
-    .select()
-    .single();
-
-  if (updateError) return storageFailure("Voice of the child records", updateError);
-
-  await supabase.from("voice_summary_audit_log").insert({
-    id: `vaud_${summaryId}_${eventType}_${Date.now()}`,
-    summary_id: summaryId,
-    actor_user_id: actorUserId,
-    actor_role: actorRole ?? null,
-    event_type: eventType,
-    event_detail: eventDetail,
-  });
-
-  return NextResponse.json({ data: { summary: updated, decision } });
-}
+  return decideDraft(db, SUMMARY, id, actor, body);
+});

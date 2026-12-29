@@ -41,6 +41,9 @@ import { POCKET_MONEY_ACCOUNT_CATEGORY_LABEL } from "@/types/extended";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import { api } from "@/hooks/use-api";
+import { toast } from "sonner";
+import type { NewRecord } from "@/types/new-record";
 
 function usePocketMoneyAccounts(childId?: string) {
   return useQuery<PocketMoneyAccount[]>({
@@ -56,17 +59,20 @@ function usePocketMoneyAccounts(childId?: string) {
   });
 }
 
+/** What the child has: everything paid in, less everything taken out. */
+function balanceOf(transactions: Pick<PocketMoneyAccount, "transaction_type" | "amount">[]): number {
+  const pence = transactions.reduce((sum, t) => sum + Math.round(t.amount * 100) * (t.transaction_type === "credit" ? 1 : -1), 0);
+  return pence / 100;
+}
+
+type NewTransaction = Omit<NewRecord<PocketMoneyAccount>, "running_balance">;
+
 function useCreatePocketMoneyAccount() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Partial<PocketMoneyAccount>) => {
-      const res = await fetch("/api/v1/pocket-money-accounts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create");
-      return res.json();
+    mutationFn: async (tx: NewTransaction) => {
+      const { data } = await api.get<{ data: PocketMoneyAccount[] }>(`/pocket-money-accounts?child_id=${encodeURIComponent(tx.child_id)}`);
+      return api.post("/pocket-money-accounts", { ...tx, running_balance: balanceOf([...data, tx]) });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["pocket-money-accounts"] }),
   });
@@ -86,7 +92,7 @@ const CATEGORY_ICONS: Record<PocketMoneyAccountCategory, React.ElementType> = {
   adjustment: Wallet,
 };
 
-const ALLOWANCE_RATES: Record<string, number> = {
+const ALLOWANCE_RATES: Partial<Record<string, number>> = {
   yp_alex: 15,
   yp_jordan: 12,
   yp_casey: 15,
@@ -133,9 +139,7 @@ export default function PocketMoneyAccountsPage() {
 
     return ypIds.map((id) => {
       const txs = data.filter((t) => t.child_id === id);
-      // Current balance is the running balance of the most recent transaction
-      const sorted = [...txs].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-      const currentBalance = sorted[0]?.running_balance ?? 0;
+      const currentBalance = balanceOf(txs);
 
       // Monthly totals
       const monthTxs = txs.filter((t) => t.date >= monthStart);
@@ -179,13 +183,6 @@ export default function PocketMoneyAccountsPage() {
     return list;
   }, [data, childFilter, typeFilter, search, sortDir]);
 
-  // ── New transaction handler ────────────────────────────────────────────────
-
-  function handleNewTransaction(tx: Partial<PocketMoneyAccount>) {
-    createTx.mutate(tx as Partial<PocketMoneyAccount>);
-    setShowNew(false);
-  }
-
   if (isLoading) {
     return (
       <PageShell title="Pocket Money Accounts" subtitle="Individual running-balance ledgers — credits, debits, and receipt tracking">
@@ -226,9 +223,11 @@ export default function PocketMoneyAccountsPage() {
                     <Wallet className="h-4 w-4 text-blue-600" />
                     {acc.name}
                   </span>
-                  <Badge variant="outline" className="text-xs font-normal">
-                    £{acc.weeklyAllowance}/week
-                  </Badge>
+                  {acc.weeklyAllowance !== undefined && (
+                    <Badge variant="outline" className="text-xs font-normal">
+                      £{acc.weeklyAllowance}/week
+                    </Badge>
+                  )}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -396,8 +395,10 @@ export default function PocketMoneyAccountsPage() {
       <NewTransactionDialog
         open={showNew}
         onClose={() => setShowNew(false)}
-        onSubmit={handleNewTransaction}
-        transactions={data}
+        saving={createTx.isPending}
+        onSubmit={(tx, done) => createTx.mutate(tx, {
+          onSuccess: () => { toast.success("Transaction recorded"); done(); setShowNew(false); },
+        })}
       />
       <CareEventsPanel
         title="Care Events — Finance"
@@ -423,12 +424,13 @@ function NewTransactionDialog({
   open,
   onClose,
   onSubmit,
-  transactions,
+  saving,
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (tx: Partial<PocketMoneyAccount>) => void;
-  transactions: PocketMoneyAccount[];
+  /** `done` clears the form: call it once the transaction has been saved. */
+  onSubmit: (tx: NewTransaction, done: () => void) => void;
+  saving: boolean;
 }) {
   const [childId, setChildId] = useState("");
   const [transactionType, setTransactionType] = useState<PocketMoneyAccountTxType>("credit");
@@ -445,25 +447,18 @@ function NewTransactionDialog({
   const availableCategories = transactionType === "credit" ? creditCategories : debitCategories;
 
   function handleSubmit() {
-    if (!amount || !description.trim()) return;
+    const parsedAmount = Number(amount);
+    if (!childId || !(parsedAmount > 0) || !description.trim() || !authorisedBy) {
+      toast.error("Please fill in the young person, an amount above £0, the description and who authorised it.");
+      return;
+    }
 
-    const parsedAmount = parseFloat(amount);
-    // Calculate new running balance from child's latest transaction
-    const childTxs = transactions
-      .filter((t) => t.child_id === childId)
-      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-    const lastBalance = childTxs[0]?.running_balance ?? 0;
-    const newBalance = transactionType === "credit"
-      ? lastBalance + parsedAmount
-      : lastBalance - parsedAmount;
-
-    const tx: Partial<PocketMoneyAccount> = {
+    const tx: NewTransaction = {
       date: todayStr(),
       child_id: childId,
       transaction_type: transactionType,
       category,
       amount: parsedAmount,
-      running_balance: Math.round(newBalance * 100) / 100,
       description: description.trim(),
       receipt_ref: receiptRef.trim(),
       authorised_by: authorisedBy,
@@ -471,13 +466,13 @@ function NewTransactionDialog({
       notes: notes.trim(),
     };
 
-    onSubmit(tx);
-    // Reset form
-    setAmount("");
-    setDescription("");
-    setReceiptRef("");
-    setNotes("");
-    setWitnessedBy("");
+    onSubmit(tx, () => {
+      setAmount("");
+      setDescription("");
+      setReceiptRef("");
+      setNotes("");
+      setWitnessedBy("");
+    });
   }
 
   return (
@@ -493,8 +488,8 @@ function NewTransactionDialog({
         <div className="space-y-4 py-2">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="96ff-young-person" className="text-xs">Young Person</Label>
-              <ChildSelect value={childId} onChange={setChildId} />
+              <Label htmlFor="96ff-young-person" className="text-xs">Young Person *</Label>
+              <ChildSelect id="96ff-young-person" value={childId} onChange={setChildId} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="96ff-type" className="text-xs">Type</Label>
@@ -556,12 +551,12 @@ function NewTransactionDialog({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="96ff-authorised-by" className="text-xs">Authorised By</Label>
-              <StaffSelect value={authorisedBy} onChange={setAuthorisedBy} />
+              <Label htmlFor="96ff-authorised-by" className="text-xs">Authorised By *</Label>
+              <StaffSelect id="96ff-authorised-by" value={authorisedBy} onChange={setAuthorisedBy} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="96ff-witnessed-by" className="text-xs">Witnessed By</Label>
-              <StaffSelect value={witnessedBy} onChange={setWitnessedBy} />
+              <StaffSelect id="96ff-witnessed-by" value={witnessedBy} onChange={setWitnessedBy} />
             </div>
           </div>
 
@@ -578,8 +573,8 @@ function NewTransactionDialog({
 
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" onClick={handleSubmit} disabled={!amount || !description.trim()}>
-            Record Transaction
+          <Button size="sm" onClick={handleSubmit} disabled={saving}>
+            {saving ? "Saving…" : "Record Transaction"}
           </Button>
         </DialogFooter>
       </DialogContent>

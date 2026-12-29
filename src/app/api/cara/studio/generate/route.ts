@@ -4,18 +4,19 @@
 // Creates child-centred session plans, therapeutic activities, and resources.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { readJsonBody } from "@/lib/http/read-json";
+import { readActorBody } from "@/lib/http/read-actor";
 import { errorStatus } from "@/lib/http/error-message";
 import { NextRequest, NextResponse } from "next/server";
 import { CaraStudioEngine } from "@/lib/cara/studio/studio-engine";
 import { sanitiseErrorForClient } from "@/lib/cara/core/errors";
 import type { CaraStudioRequest } from "@/lib/cara/core/types";
+import { routerRoleFor } from "@/lib/cara/rbac/ai-permissions";
 
 const studioEngine = new CaraStudioEngine();
 
 export async function POST(req: NextRequest) {
   try {
-    const __jb0 = await readJsonBody(req); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
+    const __jb0 = await readActorBody(req, routerRoleFor); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
 
     if (!body.type || !body.childId || !body.userId || !body.userRole || !body.organisationId || !body.homeId) {
       return NextResponse.json(

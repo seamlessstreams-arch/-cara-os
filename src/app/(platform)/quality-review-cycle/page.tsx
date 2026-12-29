@@ -24,6 +24,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Input } from "@/components/ui/input";
@@ -186,7 +187,7 @@ export default function QualityReviewCyclePage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
             { label: "Reviews Completed", value: completedOnTime, icon: ClipboardCheck, colour: "text-green-600" },
-            { label: "Actions Completed", value: `${actionsCompletedPct}%`, icon: CheckCircle2, colour: actionsCompletedPct === 100 ? "text-green-600" : "text-blue-600" },
+            { label: "Actions Completed", value: `${formatRate(actionsCompletedPct)}`, icon: CheckCircle2, colour: actionsCompletedPct === 100 ? "text-green-600" : "text-blue-600" },
             { label: "Overall Trajectory", value: latestCompleted ? "Good" : "—", icon: TrendingUp, colour: "text-green-600" },
             { label: "Next Review Due", value: records.find((r) => r.status === "planned")?.review_period_end ?? "—", icon: Calendar, colour: "text-purple-600" },
           ].map((s) => (

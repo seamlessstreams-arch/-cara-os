@@ -1,31 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { safeList } from "@/lib/api/safe-list";
 import { dal } from "@/lib/db/dal";
+import { knowPeople } from "@/lib/people/know-people";
+import { getStaffName, getYPName } from "@/lib/seed-data";
 import { todayStr } from "@/lib/utils";
 
-
-function staffName(id: string): string {
-  const names: Record<string, string> = {
-    staff_darren: "Olivia Hayes",
-    staff_ryan: "Marcus Bell",
-    staff_anna: "Priya Sharma",
-    staff_edward: "Daniel Frost",
-    staff_chervelle: "Naomi Reid",
-    staff_diane: "Maria Okafor",
-    staff_lackson: "Samuel Boateng",
-    staff_mirela: "Elena Novak",
-  };
-  return names[id] ?? id?.replace("staff_", "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) ?? "Unknown";
-}
-
-function childName(id: string): string {
-  const names: Record<string, string> = {
-    yp_alex: "Alex",
-    yp_casey: "Casey",
-    yp_jordan: "Jordan",
-  };
-  return names[id] ?? id?.replace("yp_", "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) ?? "Unknown";
-}
 
 // Read a dal collection defensively: on a live tenant a transient query failure
 // must degrade to an empty section, never 500 the whole dashboard.
@@ -35,6 +14,7 @@ export async function GET(req: NextRequest) {
   const date = searchParams.get("date") ?? todayStr();
   const shiftType = searchParams.get("shift") ?? "day";
 
+  await knowPeople();
   const [allShifts, yps, dailyLogs, allIncidents, allMars, allTasks] = await Promise.all([
     safeList(dal.shifts.findAll()),
     safeList(dal.youngPeople.findAll()),
@@ -53,7 +33,7 @@ export async function GET(req: NextRequest) {
     .filter((s) => s.staff_id)
     .map((s) => ({
       id: s.staff_id,
-      name: staffName(s.staff_id),
+      name: getStaffName(s.staff_id),
       role: (s as unknown as Record<string, unknown>).role as string ?? "Residential Care Worker",
       start: s.start_time ?? "",
       end: s.end_time ?? "",
@@ -67,7 +47,7 @@ export async function GET(req: NextRequest) {
     const latestLog = logs[logs.length - 1] as unknown as Record<string, unknown> | undefined;
     return {
       id: yp.id,
-      name: childName(yp.id),
+      name: getYPName(yp.id),
       mood_score: latestLog?.mood_score as number ?? undefined,
       entries_count: logs.length,
     };
@@ -96,8 +76,8 @@ export async function GET(req: NextRequest) {
       description: inc.description?.slice(0, 150) ?? "",
       severity: inc.severity,
       child_id: inc.child_id ?? undefined,
-      child_name: inc.child_id ? childName(inc.child_id) : undefined,
-      staff_name: (inc as unknown as Record<string, unknown>).reported_by ? staffName((inc as unknown as Record<string, unknown>).reported_by as string) : undefined,
+      child_name: inc.child_id ? getYPName(inc.child_id) : undefined,
+      staff_name: (inc as unknown as Record<string, unknown>).reported_by ? getStaffName((inc as unknown as Record<string, unknown>).reported_by as string) : undefined,
     });
   }
 
@@ -110,12 +90,12 @@ export async function GET(req: NextRequest) {
     events.push({
       type: "medication",
       time: mar.scheduled_time,
-      title: `Medication ${mar.status} — ${childName(mar.child_id)}`,
+      title: `Medication ${mar.status} — ${getYPName(mar.child_id)}`,
       description: mar.notes ?? `Scheduled at ${mar.scheduled_time?.slice(11, 16)}`,
       severity: "high",
       child_id: mar.child_id,
-      child_name: childName(mar.child_id),
-      staff_name: mar.administered_by ? staffName(mar.administered_by) : undefined,
+      child_name: getYPName(mar.child_id),
+      staff_name: mar.administered_by ? getStaffName(mar.administered_by) : undefined,
     });
   }
 
@@ -124,12 +104,12 @@ export async function GET(req: NextRequest) {
     events.push({
       type: "daily_log",
       time: log.created_at ?? log.date,
-      title: `Daily log — ${childName(log.child_id)}`,
+      title: `Daily log — ${getYPName(log.child_id)}`,
       description: ((log as unknown as Record<string, unknown>).summary as string ?? (log as unknown as Record<string, unknown>).notes as string ?? "").slice(0, 150),
       severity: "info",
       child_id: log.child_id ?? undefined,
-      child_name: log.child_id ? childName(log.child_id) : undefined,
-      staff_name: log.staff_id ? staffName(log.staff_id) : undefined,
+      child_name: log.child_id ? getYPName(log.child_id) : undefined,
+      staff_name: log.staff_id ? getStaffName(log.staff_id) : undefined,
     });
   }
 
@@ -142,7 +122,7 @@ export async function GET(req: NextRequest) {
       title: `Task completed — ${task.title}`,
       description: task.description?.slice(0, 150) ?? "",
       severity: "info",
-      staff_name: task.assigned_to ? staffName(task.assigned_to) : undefined,
+      staff_name: task.assigned_to ? getStaffName(task.assigned_to) : undefined,
     });
   }
 
@@ -165,11 +145,11 @@ export async function GET(req: NextRequest) {
     events.push({
       type: "missing",
       time: ep.time_missing ? `${ep.date_missing}T${ep.time_missing}` : ep.date_missing,
-      title: `Missing from care — ${childName(ep.child_id)}`,
+      title: `Missing from care — ${getYPName(ep.child_id)}`,
       description: detail.slice(0, 150),
       severity: "critical",
       child_id: ep.child_id,
-      child_name: childName(ep.child_id),
+      child_name: getYPName(ep.child_id),
     });
   }
 

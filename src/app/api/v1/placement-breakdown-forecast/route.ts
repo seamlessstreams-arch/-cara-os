@@ -27,6 +27,7 @@ import {
   type EducationInput,
   type KeyworkingInput,
 } from "@/lib/placement-breakdown-forecast/placement-breakdown-forecast-engine";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 const d = (v: unknown, fallback = ""): string => (v == null ? fallback : v.toString().slice(0, 10));
 
@@ -64,7 +65,7 @@ export async function GET() {
   const missingEpisodes: MissingInput[] = (((missingEpisodesList ?? []))).map((m) => ({
     child_id: m.child_id ?? "",
     date_missing: d(m.date_missing ?? m.created_at),
-    risk_level: m.risk_level ?? "low",
+    risk_level: missingRiskForScoring(m.risk_level),
     return_interview_completed: !!m.return_interview_completed,
   }));
 

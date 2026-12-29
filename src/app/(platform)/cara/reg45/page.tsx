@@ -7,11 +7,18 @@
 // across Cara and categorised for inclusion in monthly reports.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
+import { demoSeed } from "@/lib/demo/demo-seed";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useStaffName } from "@/components/staff/staff-select";
+import { api } from "@/hooks/use-api";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import type { Regulation45EvidenceItem } from "@/types/cara-reports";
 import {
   Scale,
@@ -25,7 +32,6 @@ import {
   BarChart3,
   Filter,
 } from "lucide-react";
-import { demoSeed } from "@/lib/demo/demo-seed";
 
 import { seedDay } from "@/lib/seed-date";
 // ── Demo Data ───────────────────────────────────────────────────────────────
@@ -115,14 +121,13 @@ const DEMO_EVIDENCE: Regulation45EvidenceItem[] = [
 
 // ── Categories ──────────────────────────────────────────────────────────────
 
-const CATEGORIES = [
-  "All Categories",
-  "Quality of Care",
-  "Safeguarding",
-  "Leadership & Management",
-  "Children's Outcomes",
-  "Workforce Development",
-];
+const ALL_CATEGORIES = "All Categories";
+
+/** The database keeps a category as quality_of_care. */
+const categoryLabel = (category: string) => {
+  const words = category.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 const STATUSES = ["All", "suggested", "accepted", "rejected", "included_in_report"];
 
@@ -152,36 +157,36 @@ function statusLabel(status: string) {
 
 export default function CaraReg45Page() {
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("All Categories");
+  const [category, setCategory] = useState(ALL_CATEGORIES);
   const [status, setStatus] = useState("All");
+  const live = isLiveTenant();
+  const nameOf = useStaffName();
+  const queryClient = useQueryClient();
 
-  const filtered = useMemo(() => {
-    return demoSeed(DEMO_EVIDENCE).filter((item) => {
-      if (category !== "All Categories" && item.category !== category) return false;
-      if (status !== "All" && item.status !== status) return false;
-      if (search) {
-        const q = search.toLowerCase();
-        return (
-          item.title.toLowerCase().includes(q) ||
-          (item.description ?? "").toLowerCase().includes(q) ||
-          item.category.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [search, category, status]);
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["cara-reg45-evidence"], enabled: live,
+    queryFn: async () => (await api.get<{ data: Regulation45EvidenceItem[] }>("/api/cara/reg45-evidence")).data,
+  });
+  const decide = useMutation({
+    mutationFn: (change: { id: string; decision: "accept" | "reject" }) => api.patch("/api/cara/reg45-evidence", change),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["cara-reg45-evidence"] }),
+  });
 
-  const stats = useMemo(() => {
-    const total = demoSeed(DEMO_EVIDENCE).length;
-    const accepted = demoSeed(DEMO_EVIDENCE).filter((e) => e.status === "accepted" || e.status === "included_in_report").length;
-    const avgQuality = total > 0
-      ? Math.round(
-          demoSeed(DEMO_EVIDENCE).reduce((sum, e) => sum + (e.quality_score ?? 0), 0) / total,
-        )
-      : 0;
-    const categories = new Set(demoSeed(DEMO_EVIDENCE).map((e) => e.category));
-    return { total, accepted, avgQuality, categoryCount: categories.size };
-  }, []);
+  const items = live ? data ?? [] : demoSeed(DEMO_EVIDENCE);
+  const categories = [ALL_CATEGORIES, ...new Set(items.map((item) => item.category))];
+  const q = search.toLowerCase();
+  const filtered = items.filter((item) =>
+    (category === ALL_CATEGORIES || item.category === category) &&
+    (status === "All" || item.status === status) &&
+    (!q || [item.title, item.description ?? "", categoryLabel(item.category)].some((text) => text.toLowerCase().includes(q))));
+
+  const scored = items.filter((item) => item.quality_score != null);
+  const stats = {
+    total: items.length,
+    accepted: items.filter((e) => e.status === "accepted" || e.status === "included_in_report").length,
+    avgQuality: scored.length ? `${Math.round(scored.reduce((sum, e) => sum + (e.quality_score ?? 0), 0) / scored.length)}%` : "—",
+    categoryCount: categories.length - 1,
+  };
 
   return (
     <PageShell title="Regulation 45 Evidence Bank">
@@ -207,7 +212,7 @@ export default function CaraReg45Page() {
       <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <StatCard icon={FileText} label="Total Items" value={stats.total} />
         <StatCard icon={CheckCircle2} label="Accepted" value={stats.accepted} color="green" />
-        <StatCard icon={BarChart3} label="Avg Quality" value={`${stats.avgQuality}%`} />
+        <StatCard icon={BarChart3} label="Avg Quality" value={stats.avgQuality} />
         <StatCard icon={Filter} label="Categories" value={stats.categoryCount} />
       </div>
 
@@ -229,8 +234,8 @@ export default function CaraReg45Page() {
             className="rounded-md border px-3 py-2 text-sm"
             style={{ borderColor: "var(--cs-border)" }}
           >
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>{categoryLabel(c)}</option>
             ))}
           </select>
           <select
@@ -248,10 +253,13 @@ export default function CaraReg45Page() {
 
       {/* Evidence Items */}
       <div className="space-y-3">
-        {filtered.length === 0 && (
+        {error && <Card><FeedError error={error} /></Card>}
+        {!error && filtered.length === 0 && (
           <Card>
             <CardContent className="py-8 text-center" style={{ color: "var(--cs-text-muted)" }}>
-              No evidence items match your filters.
+              {live && isLoading ? "Loading…"
+                : items.length === 0 ? "No evidence yet. Open a locked report and choose “Add to Reg 45”."
+                : "No evidence items match your filters."}
             </CardContent>
           </Card>
         )}
@@ -261,7 +269,7 @@ export default function CaraReg45Page() {
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    <Badge variant="outline" className="text-xs">{item.category}</Badge>
+                    <Badge variant="outline" className="text-xs">{categoryLabel(item.category)}</Badge>
                     <Badge variant={statusVariant(item.status)} className="text-xs">
                       {statusLabel(item.status)}
                     </Badge>
@@ -294,9 +302,19 @@ export default function CaraReg45Page() {
                       <Clock className="h-3 w-3" /> {item.source_date}
                     </span>
                     {item.reviewed_by && (
-                      <span>Reviewed by {item.reviewed_by}</span>
+                      <span>Reviewed by {live ? nameOf(item.reviewed_by) : item.reviewed_by}</span>
                     )}
                   </div>
+                  {live && item.status === "suggested" && (
+                    <div className="mt-3 flex gap-2">
+                      <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ id: item.id, decision: "accept" })}>
+                        Accept
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ id: item.id, decision: "reject" })}>
+                        Reject
+                      </Button>
+                    </div>
+                  )}
                 </div>
                 {/* Quality Score */}
                 {item.quality_score != null && (

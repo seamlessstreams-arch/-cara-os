@@ -20,14 +20,15 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { checkAccess } from "./access-decision-service";
-import { buildShiftAwareUserContext } from "./shift-enforcement";
+import { storageFailure } from "@/lib/http/storage-error";
+import { buildShiftAwareUserContext, refreshShiftsFor } from "./shift-enforcement";
 import { writeAuditLog } from "@/lib/supabase/audit";
 import type { ResourceType, Action } from "./types";
 
 /** Handlers may require their route context; the wrapped fn keeps it optional
  *  (Next always supplies it for dynamic routes; tests may omit it). */
-type RouteHandler<Ctx = unknown> = (req: NextRequest, routeCtx: Ctx) => Promise<NextResponse> | NextResponse;
-type WrappedHandler<Ctx> = (req: NextRequest, routeCtx?: Ctx) => Promise<NextResponse> | NextResponse;
+type RouteHandler<Ctx = unknown> = (req: NextRequest, routeCtx: Ctx) => Promise<Response> | Response;
+type WrappedHandler<Ctx> = (req: NextRequest, routeCtx?: Ctx) => Promise<Response> | Response;
 
 const DEFAULT_USER_ID = "staff_darren";
 
@@ -54,6 +55,11 @@ export function withShiftAccess<Ctx>(resourceType: ResourceType, action: Action,
       staffId = session.userId;
       sessionRole = session.role;
       sessionHomeId = session.homeId;
+      try {
+        await refreshShiftsFor(session.role);
+      } catch (err) {
+        return storageFailure("Who is on shift", err as Error);
+      }
     }
     const user = buildShiftAwareUserContext(staffId, { sessionRole, sessionHomeId });
     const decision = checkAccess({ user, resourceType, action });

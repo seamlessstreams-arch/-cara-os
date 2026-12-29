@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/hooks/use-api";
+import { formatRate, rate } from "@/lib/metrics/rate";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
 
@@ -110,11 +111,9 @@ export default function WarmWelcomePacksPage() {
     const total = packs.length;
     const delivered = packs.filter((p) => p.status === "delivered").length;
     const preparing = packs.filter((p) => p.status === "preparing").length;
-    const avgItems = Math.round(packs.reduce((s, p) => s + (p.items?.length ?? 0), 0) / packs.length);
-    const personalisedPct = Math.round(
-      (packs.reduce((s, p) => s + (p.items ?? []).filter((i) => i.personalised).length, 0) /
-        packs.reduce((s, p) => s + (p.items?.length ?? 0), 0)) * 100
-    );
+    const items = packs.flatMap((p) => p.items ?? []);
+    const avgItems = total > 0 ? Math.round(items.length / total) : "—";
+    const personalisedPct = formatRate(rate(items.filter((i) => i.personalised).length, items.length));
     return { total, delivered, preparing, avgItems, personalisedPct };
   }, [packs]);
 
@@ -174,7 +173,7 @@ export default function WarmWelcomePacksPage() {
         </Card>
         <Card>
           <CardContent className="pt-4 pb-4 text-center">
-            <p className="text-2xl font-bold text-purple-700">{stats.personalisedPct}%</p>
+            <p className="text-2xl font-bold text-purple-700">{stats.personalisedPct}</p>
             <p className="text-xs text-muted-foreground">Personalised</p>
           </CardContent>
         </Card>

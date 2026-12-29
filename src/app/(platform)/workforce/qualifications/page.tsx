@@ -9,6 +9,7 @@
 
 import React, { useCallback, useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { Badge } from "@/components/ui/badge";
@@ -64,6 +65,8 @@ function useStaff(params?: { role?: string; status?: string; employment_type?: s
   });
 }
 import { type QualificationStatus } from "@/types/extended";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── useQualifications (inlined from use-workforce) ───────────────────────────
 
@@ -191,7 +194,7 @@ function StaffQualPanel({
                   "h-full rounded-full",
                   (pct ?? 0) === 100 ? "bg-emerald-500" : (pct ?? 0) >= 60 ? "bg-amber-400" : "bg-red-400",
                 )}
-                style={{ width: `${pct}%` }}
+                style={{ width: `${pct ?? 0}%` }}
               />
             </div>
             <span className="text-[10px] text-[var(--cs-text-muted)]">{completed}/{quals.length}</span>
@@ -514,6 +517,7 @@ function Minus({ className }: { className?: string }) {
 
 export default function QualificationsPage() {
   const { currentUser } = useAuthContext();
+  const { can } = usePermissions();
   const [showNew, setShowNew] = useState(false);
   const [view, setView] = useState<"staff" | "list" | "matrix">("staff");
   const [filter, setFilter] = useState<"all" | QualificationStatus | "mandatory">("all");
@@ -588,10 +592,12 @@ export default function QualificationsPage() {
           <ExportButton data={filtered} columns={QUAL_EXPORT_COLS} filename="qualifications" />
           <PrintButton title="Qualifications Tracker" targetId="quals-content" />
           <SmartUploadButton variant="inline" label="Upload Certificate" uploadContext="Qualifications — qualification certificate or evidence upload" />
-          <Button size="sm" className="gap-1.5 h-8 text-xs" onClick={() => setShowNew(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            Add Qualification
-          </Button>
+          {can(PERMISSIONS.MANAGE_TRAINING) && (
+            <Button size="sm" className="gap-1.5 h-8 text-xs" onClick={() => setShowNew(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              Add Qualification
+            </Button>
+          )}
           <CaraStudioQuickActionButton context={{ record_type: "staff_training" }} />
         </div>
       }
@@ -622,7 +628,7 @@ export default function QualificationsPage() {
               "text-sm font-bold",
               (teamPct ?? 0) >= 80 ? "text-emerald-600" : (teamPct ?? 0) >= 60 ? "text-amber-600" : "text-red-600",
             )}>
-              {teamPct}%
+              {formatRate(teamPct)}
             </span>
           </div>
           <Progress value={teamPct} className="h-2" />

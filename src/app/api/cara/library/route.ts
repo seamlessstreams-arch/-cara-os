@@ -8,17 +8,17 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/db/store";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { dal } from "@/lib/db/dal";
+import { loading, saving } from "@/lib/http/storage-error";
 import { generateId } from "@/lib/utils";
-import { actorFromHeaders } from "@/lib/cara-studio/cara-studio-service";
-import { persistLibraryResource } from "@/lib/supabase/cara-persist";
+import { studioActor } from "@/lib/cara-studio/cara-studio-service";
 import type { CaraLibraryResource } from "@/lib/cara-studio/cara-types";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  return NextResponse.json({ data: { resources: db.caraLibraryResources.findAll() } });
-}
+export const GET = loading("The resource library", async () =>
+  NextResponse.json({ data: { resources: await dal.caraLibraryResources.findAll() } }));
 
 const CreateResourceSchema = z.object({
   title: z.string().min(4),
@@ -31,8 +31,9 @@ const CreateResourceSchema = z.object({
   source: z.string().min(2),
 });
 
-export async function POST(req: NextRequest) {
-  const actor = actorFromHeaders(req.headers);
+export const POST = saving("This resource", async (req: NextRequest) => {
+  const actor = await studioActor(req);
+  if (actor instanceof NextResponse) return actor;
   const body = CreateResourceSchema.safeParse(await req.json().catch(() => null));
   if (!body.success) {
     return NextResponse.json({ error: body.error.issues[0]?.message ?? "Invalid resource" }, { status: 422 });
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
     created_at: now,
     updated_at: now,
   };
-  db.caraLibraryResources.create(resource);
-  void persistLibraryResource(resource as unknown as Record<string, unknown>);
+  await dal.caraLibraryResources.create(resource);
+  auditFromRequest(req, { entityType: "cara_library_resource", entityId: resource.id, action: "create", performedBy: actor.userId, after: { ...resource } });
   return NextResponse.json({ data: resource }, { status: 201 });
-}
+});

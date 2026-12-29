@@ -3,6 +3,7 @@
 // Cara narrative on top. Reads the live store like every other engine route.
 import { NextResponse } from "next/server";
 import { safeList } from "@/lib/api/safe-list";
+import { isAbsent } from "@/lib/rota/shift-patterns";
 import { dal } from "@/lib/db/dal";
 import { getStaffName } from "@/lib/seed-data";
 import { getCalendarFeed } from "@/lib/calendar/calendar-service";
@@ -10,6 +11,7 @@ import { computeShiftPlan, type ShiftPeriod, type ShiftPlanChildWatchInput } fro
 import { generateReportNarrative } from "@/lib/cara/report-narrative";
 
 import { londonHour } from "@/lib/utils";
+import { knowPeople } from "@/lib/people/know-people";
 export const dynamic = "force-dynamic";
 
 const EVENT_EXCLUDE = new Set(["task", "training", "shift"]);
@@ -26,6 +28,7 @@ function currentPeriod(now: Date): ShiftPeriod {
 // must degrade to an empty section, never 500 the whole dashboard.
 
 export async function GET(req: Request) {
+  await knowPeople();
   const url = new URL(req.url);
   const now = new Date();
   const date = url.searchParams.get("date") || now.toISOString().slice(0, 10);
@@ -49,7 +52,7 @@ export async function GET(req: Request) {
   // ── On shift (date + period) ──
   const isNightType = (t: string) => /night|waking|sleep/i.test(t || "");
   const onShift = (allShifts)
-    .filter((s) => String(s.date).slice(0, 10) === date && s.status !== "cancelled" && s.status !== "no_show")
+    .filter((s) => String(s.date).slice(0, 10) === date && !isAbsent(s))
     .filter((s) => (period === "night" ? isNightType(s.shift_type) : !isNightType(s.shift_type)))
     .map((s) => ({ staff_name: getStaffName(s.staff_id) || String(s.staff_id), role: s.shift_type ?? null, shift_type: s.shift_type ?? null }));
 
@@ -59,7 +62,7 @@ export async function GET(req: Request) {
   const shortfall = Math.max(0, minimum - onCount);
   const isUnderstaffed = shortfall > 0;
   const hasWaking = (allShifts).some(
-    (s) => String(s.date).slice(0, 10) === date && /waking/i.test(s.shift_type || "") && s.status !== "cancelled",
+    (s) => String(s.date).slice(0, 10) === date && /waking/i.test(s.shift_type || "") && !isAbsent(s),
   );
   const severity: "ok" | "high" | "critical" = onCount === 0 || shortfall >= 2 ? "critical" : shortfall > 0 ? "high" : "ok";
   const alerts: { type: string; severity: string; message: string }[] = [];

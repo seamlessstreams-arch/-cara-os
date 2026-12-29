@@ -5,18 +5,19 @@
 // Respects role permissions and organisation boundaries.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { readJsonBody } from "@/lib/http/read-json";
+import { readActorBody } from "@/lib/http/read-actor";
 import { errorStatus } from "@/lib/http/error-message";
 import { NextRequest, NextResponse } from "next/server";
 import { CaraEvidenceEngine } from "@/lib/cara/evidence/evidence-engine";
 import { sanitiseErrorForClient } from "@/lib/cara/core/errors";
 import type { CaraEvidenceQuery } from "@/lib/cara/core/types";
+import { routerRoleFor } from "@/lib/cara/rbac/ai-permissions";
 
 const evidenceEngine = new CaraEvidenceEngine();
 
 export async function POST(req: NextRequest) {
   try {
-    const __jb0 = await readJsonBody(req); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
+    const __jb0 = await readActorBody(req, routerRoleFor); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
 
     if (!body.query || !body.userId || !body.userRole || !body.organisationId) {
       return NextResponse.json(

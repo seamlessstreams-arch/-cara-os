@@ -219,12 +219,14 @@ export default function CorrespondencePage() {
       child_id: nChild || null,
       recorded_by: currentUser?.id || currentUserId(),
     }, {
-      onSuccess: () => toast.success("Correspondence logged"),
+      onSuccess: () => {
+        toast.success("Correspondence logged");
+        setShowNew(false);
+        setNDir(""); setNMethod(""); setNPriority("normal"); setNSubject("");
+        setNFromName(""); setNFromRole(""); setNToName(""); setNToRole("");
+        setNSummary(""); setNAction(""); setNChild("");
+      },
     });
-    setShowNew(false);
-    setNDir(""); setNMethod(""); setNPriority("normal"); setNSubject("");
-    setNFromName(""); setNFromRole(""); setNToName(""); setNToRole("");
-    setNSummary(""); setNAction(""); setNChild("");
   };
 
   return (
@@ -529,7 +531,7 @@ export default function CorrespondencePage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!nDir || !nMethod || !nSubject || !nSummary}>Save</Button>
+            <Button onClick={handleCreate} disabled={!nDir || !nMethod || !nSubject || !nSummary || createEntry.isPending}>{createEntry.isPending ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

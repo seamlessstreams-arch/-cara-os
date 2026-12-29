@@ -24,9 +24,9 @@ const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD 
 // ── Report Generation Request ──────────────────────────────────────────────
 
 export const reportGenerationRequestSchema = z.object({
-  organisationId: uuid,
-  homeId: uuid,
-  childId: uuid,
+  organisationId: z.string().min(1),
+  homeId: z.string().min(1),
+  childId: z.string().min(1),
   reportType: z.enum(REPORT_TYPES),
   audience: z.enum(REPORT_AUDIENCES),
   dateRangeStart: dateString,

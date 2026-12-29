@@ -1,44 +1,16 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // API — POST /api/cara/reports/[id]/file
-// Files a locked report into the Cara filing cabinet.
+// Files a locked report in the filing cabinet, once.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { reportActor } from "@/lib/cara/reports/report-actor";
 import { fileLockedReport } from "@/lib/cara/reports/report-filing";
+import { saving } from "@/lib/http/storage-error";
 
-export async function POST(
-  _request: NextRequest,
-  { params }: { params: Promise<{ id: string }> },
-) {
-  const { id } = await params;
-
-  if (!id) {
-    return NextResponse.json(
-      { ok: false, error: "Report ID is required" },
-      { status: 400 },
-    );
-  }
-
-  try {
-    const result = await fileLockedReport(id);
-
-    if (!result.success) {
-      return NextResponse.json(
-        { ok: false, error: "Failed to file report. Ensure the report is locked before filing." },
-        { status: 400 },
-      );
-    }
-
-    return NextResponse.json({
-      ok: true,
-      filingPath: result.filingPath,
-      documentId: result.documentId,
-    });
-  } catch (err) {
-    console.error("[api/cara/reports/file] Error:", err);
-    return NextResponse.json(
-      { ok: false, error: "Internal server error" },
-      { status: 500 },
-    );
-  }
-}
+export const POST = saving("The filed copy", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
+  const who = await reportActor(req, "decide");
+  if (who instanceof NextResponse) return who;
+  const { filingPath, documentId } = await fileLockedReport((await params).id, who.userId);
+  return NextResponse.json({ ok: true, filingPath, documentId });
+});

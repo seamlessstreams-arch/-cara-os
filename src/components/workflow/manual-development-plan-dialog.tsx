@@ -121,7 +121,7 @@ export function ManualDevelopmentPlanDialog({
 
         {create.isError && (
           <p className="text-sm text-red-600">
-            No plan was created — {create.error instanceof Error && create.error.message ? create.error.message : "the request failed"}.
+            No plan was created — {create.error instanceof Error && create.error.message ? create.error.message.replace(/\.$/, "") : "the request failed"}.
             Your entries are still here; try again.
           </p>
         )}

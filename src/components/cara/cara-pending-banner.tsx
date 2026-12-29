@@ -13,6 +13,8 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { Sparkles, ChevronRight, AlertTriangle } from "lucide-react";
+import { useAuthContext } from "@/contexts/auth-context";
+import { appRoleToCaraRole, caraCan } from "@/lib/cara/cara-permissions";
 
 // ─── Inlined from the former use-cara-pending hook ───────────────────────────
 // Fetches Cara outputs awaiting human review. Powers the approval queue.
@@ -30,50 +32,23 @@ interface PendingOutput {
   guardrailSummary: string | null;
 }
 
-function useCaraPending(params?: {
-  actorUserId?: string;
-  actorRole?: string;
-  homeId?: string;
-  limit?: number;
-}) {
-  const query = new URLSearchParams();
-  if (params?.actorUserId) query.set("actorUserId", params.actorUserId);
-  if (params?.actorRole) query.set("actorRole", params.actorRole);
-  if (params?.homeId) query.set("homeId", params.homeId);
-  if (params?.limit) query.set("limit", String(params.limit));
-
+function useCaraPending(enabled: boolean) {
   return useQuery({
-    queryKey: ["cara-pending", params],
+    queryKey: ["cara-pending"],
     queryFn: async () => {
-      const res = await fetch(`/api/cara/pending?${query}`);
+      const res = await fetch("/api/cara/pending?limit=50");
       if (!res.ok) throw new Error("Failed to fetch pending Cara outputs");
       const data = await res.json();
       return data.data as PendingOutput[];
     },
     staleTime: 2 * 60 * 1000, // 2 minutes — approval queue should be fresh
-    enabled: !!params?.actorUserId,
+    enabled,
   });
 }
 
-interface CaraPendingBannerProps {
-  actorUserId: string;
-  actorRole: string;
-  homeId?: string;
-  className?: string;
-}
-
-export function CaraPendingBanner({
-  actorUserId,
-  actorRole,
-  homeId,
-  className,
-}: CaraPendingBannerProps) {
-  const { data: pending, isError } = useCaraPending({
-    actorUserId,
-    actorRole,
-    homeId,
-    limit: 50,
-  });
+export function CaraPendingBanner({ className }: { className?: string }) {
+  const canApprove = caraCan(appRoleToCaraRole(useAuthContext().currentRole), "cara.approve_outputs");
+  const { data: pending, isError } = useCaraPending(canApprove);
 
   // Returning null on a failed read would make approvals awaiting a manager
   // simply not appear — indistinguishable from having none waiting.

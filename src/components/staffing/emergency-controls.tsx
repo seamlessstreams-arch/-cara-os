@@ -84,7 +84,7 @@ export function EmergencyButton() {
       </div>
 
       {sent ? (
-        <p className="flex items-center gap-2 text-sm text-[var(--cs-teal-strong)] py-2"><CheckCircle2 className="h-4 w-4" />Alert sent — available staff have been notified.</p>
+        <p className="flex items-center gap-2 text-sm text-[var(--cs-teal-strong)] py-2"><CheckCircle2 className="h-4 w-4" />Alert sent. Everyone with Cara open can see it. If nobody comes, phone for help.</p>
       ) : (
         <>
           <div>
@@ -119,7 +119,9 @@ export function EmergencyButton() {
           <Button onClick={send} disabled={!type || trigger.isPending} className="w-full gap-1.5 bg-[var(--cs-avisaar-coral)] hover:bg-[var(--cs-avisaar-coral)]/90 text-white border-0">
             {trigger.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Siren className="h-4 w-4" />}Send emergency alert
           </Button>
-          {trigger.isError && <p className="text-xs text-red-600">{(trigger.error as Error)?.message ?? "Could not send."}</p>}
+          {trigger.isError && (
+            <p role="alert" className="text-xs font-semibold text-red-600">This alert was not sent. Phone or shout for help now. ({trigger.error.message})</p>
+          )}
         </>
       )}
     </div>

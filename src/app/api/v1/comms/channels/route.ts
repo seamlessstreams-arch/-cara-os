@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/store";
 import { dal } from "@/lib/db/dal";
 import { resolveCommsUser, auditComms } from "@/lib/comms/comms-service";
 import { canViewChannel, isManagerRole } from "@/lib/comms/comms-access";
-import { persistCommsChannel } from "@/lib/supabase/comms";
+import { saving } from "@/lib/http/storage-error";
 import type { CommsChannelSummary } from "@/types/comms";
 import { readJsonBody } from "@/lib/http/read-json";
 import { requireFields } from "@/lib/http/require-fields";
@@ -34,7 +33,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/v1/comms/channels → create a channel (managers only).
-export async function POST(req: NextRequest) {
+export const POST = saving("This channel", async (req: NextRequest) => {
   const user = await resolveCommsUser(req);
   if (!isManagerRole(user.role)) {
     auditComms("access_denied", user, "channel:create", { reason: "managers_only" });
@@ -50,7 +49,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
-  const channel = db.commsChannels.create({
+  const channel = await dal.commsChannels.create({
     home_id: user.home_id,
     type: (body.type as never) ?? "home_announcements",  // seed-actor-ok: "home_announcements" is a channel type, not a home id
     name: (body.name as string) ?? "New Channel",
@@ -63,6 +62,5 @@ export async function POST(req: NextRequest) {
     created_by: user.id,
   });
   auditComms("channel_created", user, channel.id, { type: channel.type, access: channel.access });
-  void persistCommsChannel(channel);
   return NextResponse.json({ data: channel }, { status: 201 });
-}
+});

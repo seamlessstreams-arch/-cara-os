@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { PacePanel } from "@/components/pace/pace-panel";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -148,7 +149,7 @@ export default function PostIncidentDebriefWithChildPage() {
           <Card>
             <CardContent className="pt-4 pb-3">
               <p className={cn("text-2xl font-bold", (childLedPct ?? 0) >= 80 ? "text-green-600" : "text-amber-600")}>
-                {childLedPct}%
+                {formatRate(childLedPct)}
               </p>
               <p className="text-xs text-muted-foreground">Child-Led (Ready)</p>
             </CardContent>
@@ -156,7 +157,7 @@ export default function PostIncidentDebriefWithChildPage() {
           <Card>
             <CardContent className="pt-4 pb-3">
               <p className={cn("text-2xl font-bold", (acceptsOutcomePct ?? 0) >= 80 ? "text-green-600" : "text-amber-600")}>
-                {acceptsOutcomePct}%
+                {formatRate(acceptsOutcomePct)}
               </p>
               <p className="text-xs text-muted-foreground">Accepts Outcome</p>
             </CardContent>

@@ -10,6 +10,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatRate } from "@/lib/metrics/rate";
 import { Badge } from "@/components/ui/badge";
 import {
   HeartHandshake, ChevronRight, AlertTriangle, Brain, Loader2, UserX,
@@ -125,7 +126,7 @@ export function StaffChildContinuityCard() {
                     <Badge className={cn("text-[10px] shrink-0", band.bg, band.text)}>{c.continuity_index} {c.band}</Badge>
                   </div>
                   <div className="mt-1 text-[10px] text-muted-foreground">
-                    KW: {c.key_worker_name ?? "—"}{c.key_worker_id && !c.key_worker_active ? " (inactive)" : ""} · {c.key_worker_share}% of sessions · {c.distinct_staff} staff
+                    KW: {c.key_worker_name ?? "—"}{c.key_worker_id && !c.key_worker_active ? " (inactive)" : ""} · {formatRate(c.key_worker_share)} of sessions · {c.distinct_staff} staff
                   </div>
                   {c.flags[0] && <p className="text-[10px] text-amber-700 mt-0.5 truncate">⚠ {c.flags[0]}</p>}
                 </div>

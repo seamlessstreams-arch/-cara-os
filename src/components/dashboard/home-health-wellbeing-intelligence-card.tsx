@@ -9,6 +9,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatRate } from "@/lib/metrics/rate";
 import { IntelligenceCardEmpty } from "@/components/dashboard/intelligence-card-empty";
 import {
   Loader2, AlertCircle, AlertTriangle,
@@ -116,7 +117,7 @@ export function HomeHealthWellbeingIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.health_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.health_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.health_score)}</span>
             )}
           </CardTitle>
         </div>

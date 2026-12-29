@@ -11,7 +11,6 @@
 import React, { useId, useState } from "react";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -19,16 +18,16 @@ import { AGENT_ID_LABELS } from "@/types/cara-reports";
 import type { AgentId, RiskTier } from "@/types/cara-reports";
 import { CaraActivityCard } from "@/components/cara/cara-activity-card";
 import { CaraFeedbackStats } from "@/components/cara/cara-feedback-stats";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { CaraNotificationPrefs } from "@/components/cara/cara-notification-prefs";
 import {
   Shield,
-  Save,
-  CheckCircle2,
   FileText,
   Bot,
   AlertTriangle,
   Lock,
 } from "lucide-react";
+import { currentUserId } from "@/lib/auth/current-user";
 
 // ── Agent list ──────────────────────────────────────────────────────────────
 
@@ -109,9 +108,6 @@ export default function CaraGovernancePage() {
   // Agent access
   const [blockedAgents, setBlockedAgents] = useState<Set<AgentId>>(new Set());
 
-  // Save feedback
-  const [saved, setSaved] = useState(false);
-
   function toggleAgent(agentId: AgentId) {
     setBlockedAgents((prev) => {
       const next = new Set(prev);
@@ -122,11 +118,6 @@ export default function CaraGovernancePage() {
       }
       return next;
     });
-  }
-
-  function handleSave() {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
   }
 
   return (
@@ -149,26 +140,19 @@ export default function CaraGovernancePage() {
             </p>
           </div>
         </div>
-        <Button onClick={handleSave} className="gap-2" style={{ backgroundColor: "var(--cs-cara-gold)" }}>
-          {saved ? <CheckCircle2 className="h-4 w-4" /> : <Save className="h-4 w-4" />}
-          {saved ? "Saved" : "Save Settings"}
-        </Button>
       </div>
-
-      {saved && (
-        <div className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-          <CheckCircle2 className="mr-2 inline h-4 w-4" />
-          Settings saved successfully.
-        </div>
-      )}
 
       {/* Cara Activity & Feedback */}
       <div className="grid gap-6 lg:grid-cols-2 mb-6">
         <CaraActivityCard days={30} />
-        <CaraFeedbackStats days={30} />
+        {/* Sample figures only, so a live home isn't shown them. */}
+        {!isLiveTenant() && <CaraFeedbackStats days={30} />}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        These switches are a preview. They aren&apos;t connected yet, so none of them shows or changes how Cara works.
+      </p>
+      <fieldset disabled className="grid gap-6 opacity-60 lg:grid-cols-2">
         {/* Report Controls */}
         <Card>
           <CardHeader className="pb-3">
@@ -332,11 +316,11 @@ export default function CaraGovernancePage() {
             </div>
           </CardContent>
         </Card>
-      </div>
+      </fieldset>
 
       {/* Notification Preferences */}
       <div className="mt-6">
-        <CaraNotificationPrefs userId="staff_darren" />
+        <CaraNotificationPrefs userId={currentUserId()} />
       </div>
     </PageShell>
   );

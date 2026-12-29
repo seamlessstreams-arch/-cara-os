@@ -2,6 +2,7 @@ import { readJsonBody } from "@/lib/http/read-json";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
 import { withShiftAccess } from "@/lib/permissions/with-shift-access";
+import { saveFailure } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -46,10 +47,11 @@ async function patchEpisode(
     }
   }
 
-  const updated = await dal.missingEpisodes.patch(id, { ...body, ...extra });
-  if (!updated) return NextResponse.json({ error: "Update failed" }, { status: 500 });
-
-  return NextResponse.json({ data: updated });
+  try {
+    return NextResponse.json({ data: await dal.missingEpisodes.patch(id, { ...body, ...extra }) });
+  } catch (err) {
+    return saveFailure("This change to the missing episode", err);
+  }
 }
 
 // PATCH a missing episode is editing a sensitive operational record — shift-gated

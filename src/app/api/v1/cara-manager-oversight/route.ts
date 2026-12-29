@@ -14,13 +14,16 @@
 
 export const dynamic = "force-dynamic";
 
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { PERMISSIONS } from "@/lib/permissions";
 import { dal } from "@/lib/db";
 import {
   deriveManagerAlerts, detectPatterns, oversightSummary, OVERSIGHT_DISCLAIMER,
   type AlertStateRecord, type OversightInput,
 } from "@/lib/cara-incident/manager-oversight-engine";
-import { currentUserId, logIncidentAudit, childName, staffNameOf } from "@/lib/cara-incident/incident-service";
+import { logIncidentAudit, peopleNames } from "@/lib/cara-incident/incident-service";
+import { saving } from "@/lib/http/storage-error";
 import type { CaraRecordingReview } from "@/lib/cara-incident/cara-incident-engine";
 import { readJsonBody } from "@/lib/http/read-json";
 import { todayStr } from "@/lib/utils";
@@ -43,28 +46,30 @@ async function oversightInput(): Promise<OversightInput> {
 }
 
 export async function GET() {
-  const input = await oversightInput();
+  const [input, names] = await Promise.all([oversightInput(), peopleNames()]);
   const alerts = deriveManagerAlerts(input).map((a) => ({
     ...a,
-    child_name: a.child_id ? childName(a.child_id) : null,
+    child_name: a.child_id ? names.child(a.child_id) : null,
   }));
   const patterns = detectPatterns(input).map((p) => ({
     ...p,
-    child_name: p.child_id ? childName(p.child_id) : null,
+    child_name: p.child_id ? names.child(p.child_id) : null,
   }));
   const awaiting = input.reviews
     .filter((r) => r.manager_review_required && !r.manager_reviewed_at)
-    .map((r) => ({ ...r, child_name: childName(r.child_id), staff_name: staffNameOf(r.user_id) }));
+    .map((r) => ({ ...r, child_name: names.child(r.child_id), staff_name: names.staff(r.user_id) }));
   const summary = oversightSummary(alerts, patterns, awaiting.length);
 
   return NextResponse.json({ data: { summary, alerts, patterns, awaiting_review: awaiting, disclaimer: OVERSIGHT_DISCLAIMER } });
 }
 
-export async function POST(req: Request) {
+export const POST = saving("This decision", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.ADD_OVERSIGHT);
+  if (auth instanceof NextResponse) return auth;
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = (__parsed.data);
-  const user_id = currentUserId(req);
+  const user_id = auth.userId;
   const now = new Date().toISOString();
   const action = String(body.action ?? "");
 
@@ -81,7 +86,7 @@ export async function POST(req: Request) {
         id: key, status: status as AlertStateRecord["status"], resolved_by_user_id: user_id, resolved_at: now,
       });
     }
-    logIncidentAudit({ action_type: "alert_resolved", user_id, source_id: key, note: `status=${status}` });
+    await logIncidentAudit({ action_type: "alert_resolved", user_id, source_id: key, note: `status=${status}` });
     return NextResponse.json({ ok: true });
   }
 
@@ -94,10 +99,10 @@ export async function POST(req: Request) {
       review = (await dal.caraRecordingReviews.update(review_id, {
         manager_reviewed_by: user_id, manager_reviewed_at: now, updated_at: now,
       })) as CaraRecordingReview;
-      logIncidentAudit({ action_type: "manager_review_completed", user_id, child_id: existing.child_id, source_id: existing.id, approval_status: "approved" });
+      await logIncidentAudit({ action_type: "manager_review_completed", user_id, child_id: existing.child_id, source_id: existing.id, approval_status: "approved" });
     }
     return NextResponse.json({ ok: true, data: { review_id, manager_reviewed_at: review.manager_reviewed_at } });
   }
 
   return NextResponse.json({ ok: false, error: "Unknown action." }, { status: 400 });
-}
+});

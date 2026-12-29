@@ -11,6 +11,7 @@
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Badge } from "@/components/ui/badge";
 import { PrintButton } from "@/components/ui/print-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
@@ -187,7 +188,7 @@ export default function StaffHandbookAcknowledgementsPage() {
         {[
           { label: "Documents Issued", value: stats.totalDocs, icon: FileText, c: "text-blue-600" },
           { label: "Fully Acknowledged", value: stats.fullyAcknowledged, icon: CheckCircle2, c: "text-green-600" },
-          { label: "Completion Rate", value: `${stats.fullyAcknowledgedPct}%`, icon: ClipboardCheck, c: "text-emerald-600" },
+          { label: "Completion Rate", value: `${formatRate(stats.fullyAcknowledgedPct)}`, icon: ClipboardCheck, c: "text-emerald-600" },
           { label: "Staff Outstanding", value: stats.staffOutstandingCount, icon: Users, c: "text-amber-600" },
           { label: "Overdue", value: stats.overdueCount, icon: AlertTriangle, c: "text-red-600" },
         ].map(s => (

@@ -1,8 +1,7 @@
 {
- "@typescript-eslint/no-explicit-any": 199,
+ "@typescript-eslint/no-explicit-any": 193,
  "react-hooks/immutability": 1,
  "react-hooks/preserve-manual-memoization": 5,
- "react-hooks/purity": 1,
- "react-hooks/set-state-in-effect": 43,
+ "react-hooks/set-state-in-effect": 38,
  "react-hooks/use-memo": 2
 }

@@ -7,6 +7,7 @@
 
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { childNameOrText, staffNameOrText } from "@/lib/seed-data";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -120,7 +121,7 @@ export default function EventStreamPage() {
                         </CardTitle>
                         <p className="text-[10px] text-[var(--cs-text-muted)] mt-1">
                           {e.occurredAt.slice(0, 10)} {e.occurredAt.slice(11, 16)}
-                          {e.childId ? ` · ${e.childId}` : ""}{e.staffId ? ` · ${e.staffId}` : ""}
+                          {e.childId ? ` · ${childNameOrText(e.childId)}` : ""}{e.staffId ? ` · ${staffNameOrText(e.staffId)}` : ""}
                         </p>
                       </div>
                       <div className="flex flex-col items-end gap-1 shrink-0">

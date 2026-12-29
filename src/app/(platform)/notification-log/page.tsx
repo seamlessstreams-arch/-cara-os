@@ -20,6 +20,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Input } from "@/components/ui/input";
@@ -157,7 +158,7 @@ export default function NotificationLogPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
             { label: "Total Notifications", value: total, icon: Send, colour: "text-blue-600" },
-            { label: "Within Timeframe", value: `${onTimePct}%`, icon: CheckCircle2, colour: "text-green-600" },
+            { label: "Within Timeframe", value: `${formatRate(onTimePct)}`, icon: CheckCircle2, colour: "text-green-600" },
             { label: "Ofsted Notifications", value: ofstedCount, icon: Building2, colour: "text-indigo-600" },
             { label: "Late Notifications", value: lateCount, icon: AlertTriangle, colour: lateCount > 0 ? "text-red-600" : "text-[var(--cs-text-muted)]" },
           ].map((s) => (

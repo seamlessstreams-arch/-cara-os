@@ -67,7 +67,8 @@ export interface MissingEpisode {
   date_returned: string | null;
   time_returned: string | null;
   duration_hours: number | null;
-  risk_level: "low" | "medium" | "high" | "critical";
+  /** "not_assessed" = nobody has judged it yet. Never show or score it as low. */
+  risk_level: "low" | "medium" | "high" | "critical" | "not_assessed";
   location_last_seen: string;
   return_location: string | null;
   reported_to_police: boolean;
@@ -90,10 +91,10 @@ export interface MissingEpisode {
 
 // ── Chronology Entry ──────────────────────────────────────────────────────────
 
-export type ChronologyCategory =
-  | "placement" | "incident" | "missing" | "safeguarding"
-  | "health" | "education" | "contact" | "legal"
-  | "review" | "behaviour" | "other";
+export const CHRONOLOGY_CATEGORIES = [
+  "placement", "incident", "missing", "safeguarding", "health", "education", "contact", "legal", "review", "behaviour", "other",
+] as const;
+export type ChronologyCategory = (typeof CHRONOLOGY_CATEGORIES)[number];
 
 export interface ChronologyEntry {
   id: string;
@@ -112,6 +113,8 @@ export interface ChronologyEntry {
   imported?: boolean;
   /** Free-text provenance for imported entries, e.g. "Imported — LA chronology". */
   source_label?: string | null;
+  /** The care event it was written from, if any. */
+  care_event_id?: string | null;
 }
 
 // ── Building ──────────────────────────────────────────────────────────────────
@@ -421,7 +424,8 @@ export interface MaintenanceItem {
   category: string;
   priority: "urgent" | "high" | "medium" | "low";
   status: "open" | "scheduled" | "completed";
-  due_date: string;
+  /** Null when nobody set one, as on an issue reported through Record anything. */
+  due_date: string | null;
   assigned_to: string | null;
   notes: string;
   recurring: boolean;
@@ -440,17 +444,17 @@ export interface ChildExperienceSnapshot {
   child_id: string;
   period_start: string;   // ISO date
   period_end: string;     // ISO date
-  // scores 0–100
-  safety_score: number;
-  belonging_score: number;
-  regulation_score: number;
-  engagement_score: number;
-  relationships_score: number;
-  participation_score: number;
-  health_score: number;
-  education_score: number;
-  stability_score: number;
-  achievement_score: number;
+  // scores 0–100; null when there was nothing recorded to score it on
+  safety_score: number | null;
+  belonging_score: number | null;
+  regulation_score: number | null;
+  engagement_score: number | null;
+  relationships_score: number | null;
+  participation_score: number | null;
+  health_score: number | null;
+  education_score: number | null;
+  stability_score: number | null;
+  achievement_score: number | null;
   overall_score: number;
   score_delta: number | null;
   narrative: string;
@@ -577,14 +581,15 @@ export interface HomeClimateSnapshot {
   home_id: string;
   period_start: string;
   period_end: string;
-  staffing_consistency_score: number;
-  incident_frequency_score: number;
-  missing_episode_score: number;
-  complaints_score: number;
-  safeguarding_score: number;
-  peer_tension_score: number;
-  training_compliance_score: number;
-  maintenance_score: number;
+  // scores 0–100; null when there was nothing recorded to score it on
+  staffing_consistency_score: number | null;
+  incident_frequency_score: number | null;
+  missing_episode_score: number | null;
+  complaints_score: number | null;
+  safeguarding_score: number | null;
+  peer_tension_score: number | null;
+  training_compliance_score: number | null;
+  maintenance_score: number | null;
   overall_climate_score: number;
   climate_delta: number | null;
   narrative: string;
@@ -1359,6 +1364,8 @@ export interface ContactLog {
   cancelled_reason: string | null;
   social_worker_notified: boolean;
   social_worker_notified_at: string | null;
+  /** What the social worker was told. */
+  social_worker_note?: string | null;
   photos_shared: boolean;
   gifts_received: boolean;
   gifts_detail: string | null;
@@ -1895,6 +1902,7 @@ export interface DevelopmentPlan {
   cara_generated: boolean;
   cara_rationale?: string;
   actions: DevelopmentPlanAction[];
+  review_date?: string | null;
   review_notes?: string;
   reviewed_by?: string;
   reviewed_at?: string;
@@ -2042,6 +2050,7 @@ export interface InductionRecord {
   probation_passed?: boolean;
   probation_passed_at?: string;
   notes?: string;
+  created_by?: string;
   created_at: string;
   updated_at: string;
 }
@@ -2066,6 +2075,7 @@ export interface QualificationRecord {
   certificate_ref?: string;
   evidence_document_id?: string;
   notes?: string;
+  created_by?: string;
   created_at: string;
   updated_at: string;
 }
@@ -2368,7 +2378,9 @@ export interface KeyWorkingSession {
 // instability is a care-planning event, not an education footnote.
 export type EducationRecordType =
   | "attendance" | "exclusion" | "pep_meeting" | "attainment" | "provision_change" | "achievement" | "concern"
-  | "suspension" | "managed_move" | "reduced_timetable" | "informal_send_home";
+  | "suspension" | "managed_move" | "reduced_timetable" | "informal_send_home"
+  // Something recorded about education that nobody has classified. Not a concern.
+  | "note";
 export type EducationAttendanceStatus = "present" | "absent_authorised" | "absent_unauthorised" | "late" | "excluded" | "part_day";
 
 export interface EducationRecord {
@@ -2576,7 +2588,8 @@ export interface FireDrill {
   drill_type: FireDrillType;
   evacuation_time_seconds: number | null;
   result: FireDrillResult;
-  all_present: boolean;
+  /** null when nobody has said, or for an equipment check. */
+  all_present: boolean | null;
   children_present: string[];
   staff_present: string[];
   issues: string;
@@ -2671,8 +2684,33 @@ export interface RestraintRecord {
 
 /* ── Notifiable Events ───────────────────────────────────────────────── */
 
-export type NotifiableEventType = "death" | "serious_illness" | "serious_injury" | "serious_incident" | "child_protection" | "police_involvement" | "absconding" | "allegation_against_staff" | "restraint" | "exclusion_from_school" | "fire" | "outbreak" | "significant_complaint" | "ofsted_referral";
+export const NOTIFIABLE_EVENT_LABELS = {
+  death: "Death of a Child",
+  serious_illness: "Serious Illness",
+  serious_injury: "Serious Injury",
+  serious_incident: "Serious Incident",
+  child_protection: "Child Protection Issue",
+  police_involvement: "Police Involvement",
+  absconding: "Child Absconding",
+  allegation_against_staff: "Allegation Against Staff",
+  restraint: "Use of Restraint",
+  exclusion_from_school: "School Exclusion",
+  fire: "Fire at the Home",
+  outbreak: "Infectious Disease Outbreak",
+  significant_complaint: "Significant Complaint",
+  ofsted_referral: "Ofsted Referral",
+} as const;
+export type NotifiableEventType = keyof typeof NOTIFIABLE_EVENT_LABELS;
+export const NOTIFIABLE_EVENT_TYPES = Object.keys(NOTIFIABLE_EVENT_LABELS) as NotifiableEventType[];
 export type NotifiableStatus = "pending" | "notified_within_24h" | "notified_late" | "not_required";
+
+/** Who can be told, by the name of their part of the record. */
+export const NOTIFIED_PARTY_LABELS = {
+  ofsted: "Ofsted",
+  local_authority: "Local Authority / LADO",
+  placing: "Placing Authority / Social Worker",
+} as const;
+export type NotifiedParty = keyof typeof NOTIFIED_PARTY_LABELS;
 
 export interface NotifiableNotification {
   body: string;
@@ -2703,7 +2741,7 @@ export interface NotifiableEvent {
 export type NightCheckStatus = "asleep" | "awake_settled" | "awake_unsettled" | "not_in_room" | "refused_entry";
 export type NightIncidentType = "disturbance" | "self_harm_concern" | "missing" | "medication" | "property" | "visitor" | "other";
 
-export interface NightCheck {
+export interface NightLogCheck {
   time: string;
   child_id: string;
   status: NightCheckStatus;
@@ -2743,7 +2781,7 @@ export interface NightLogEntry {
   shift_end: string;
   handover_from_day: string;
   handover_to_morning: string;
-  checks: NightCheck[];
+  checks: NightLogCheck[];
   incidents: NightIncident[];
   medication_given: NightMedication[];
   security_checks: NightSecurityCheck[];
@@ -3330,7 +3368,8 @@ export interface AnnualDevelopmentReview {
   review_date: string;
   status: ADRReviewStatus;
   period: string;
-  performance_rating: ADRPerformanceRating;
+  /** Null until the review has taken place. */
+  performance_rating: ADRPerformanceRating | null;
   strengths: string[];
   areas_for_development: string[];
   objectives_set: ADRObjective[];
@@ -5531,7 +5570,8 @@ export interface KeyworkerSessionRecord {
   child_id: string;
   staff_id: string;
   session_date: string;
-  duration_minutes: number;
+  /** Null when nobody said how long it lasted. */
+  duration_minutes: number | null;
   format: KeyworkerSessionFormat | null;
   child_chose_format: boolean | null;
   themes_covered: string[];
@@ -6956,7 +6996,7 @@ export interface ChildrensMeetingRecord {
   child_chair: string | null;
   child_minute_taker: string | null;
   meal_or_snack: string;
-  overall_mood: MeetingMood;
+  overall_mood: MeetingMood | "";
   complaints_raised: boolean;
   complaints_details: string;
   suggestions_box: string[];
@@ -7221,7 +7261,8 @@ export interface ComplaintOutcomeRecord {
   outcome: ComplaintOutcome;
   investigated_by: string;
   date_resolved: string | null;
-  response_time_days: number;
+  /** Null until the complaint is resolved. */
+  response_time_days: number | null;
   child_id: string | null;
   summary: string;
   findings: string;
@@ -10768,15 +10809,16 @@ export interface AgencyFeedback {
   agency: string;
   shift_date: string;
   shift_type: AgencyShiftType;
-  induction_recorded: boolean;
+  /** null, here and for the three "follows" answers, when nobody has said. */
+  induction_recorded: boolean | null;
   permanent_staff_on_shift: string;
   children_interacted_with: string[];
   observations_positive: string[];
   observations_constructive: string[];
   child_feedback: string;
-  follows_routines: boolean;
-  follows_behaviour_support_plans: boolean;
-  follows_sensory_protocols: boolean;
+  follows_routines: boolean | null;
+  follows_behaviour_support_plans: boolean | null;
+  follows_sensory_protocols: boolean | null;
   recording_quality: RecordingQuality;
   professionalism_rating: number;
   relational_skills_rating: number;
@@ -14946,9 +14988,10 @@ export interface MedicationAuditRecord {
   discrepancy: number;
   expiry_date: string | null;
   batch_number: string;
-  storage_correct: boolean;
-  temperature_ok: boolean;
-  labelling_correct: boolean;
+  /** Null means nobody checked it. */
+  storage_correct: boolean | null;
+  temperature_ok: boolean | null;
+  labelling_correct: boolean | null;
   destruction_method: string;
   destruction_witness: string;
   pharmacy_name: string;
@@ -15248,10 +15291,11 @@ export interface MedTrainingRecord {
   assessed_by: string;
   expiry_date: string;
   score: number | null;
-  pass_threshold: number;
+  /** null when nobody has said. */
+  pass_threshold: number | null;
   practical_assessment: boolean;
   written_assessment: boolean;
-  observations: number;
+  observations: number | null;
   notes: string;
   action_plan: string;
   next_assessment_date: string;
@@ -15591,7 +15635,8 @@ export interface NightCheck {
   notes: string;
   concern_raised: boolean;
   concern_detail: string | null;
-  room_temp_ok: boolean;
+  /** null when it wasn't checked. */
+  room_temp_ok: boolean | null;
   door_position: DoorPosition;
   created_at: string;
 }
@@ -18502,7 +18547,8 @@ export interface Reg35Notification {
   actions_taken: string[];
   notified_by_id: string;
   timeliness_compliant: boolean;
-  ofsted_response: Reg35OfstedResponse;
+  /** "" when Ofsted hasn't been told. */
+  ofsted_response: Reg35OfstedResponse | "";
   follow_up_required: boolean;
   follow_up_details: string;
   linked_records: string[];
@@ -18603,6 +18649,25 @@ export interface Reg44ActionRecord {
   management_response: string;
   carried_forward_count: number;
   notes: string;
+  /** The care event it was suggested from, if any. */
+  care_event_id?: string | null;
+}
+
+/* ── record-anything notes ───────────────────────────────────────────────── */
+
+/** What staff wrote in Record anything about a colleague, or about the home. */
+export interface RecordedNote {
+  id: string;
+  /** "supervision", "fire_drill" and so on, as chosen on the form. */
+  kind: string;
+  title: string;
+  text: string;
+  tags: string[];
+  /** Who it is about. Blank on a note about the home. */
+  staff_id: string | null;
+  /** Who wrote it. */
+  created_by: string;
+  created_at: string;
 }
 
 /* ── registration-changes-log ─────────────────────────────────────────────── */
@@ -19198,8 +19263,9 @@ export interface RoomSearchFoundItem {
   item: string;
   description: string;
   action_taken: string;
-  retained: boolean;
-  photo_taken: boolean;
+  /** null when nobody has said. */
+  retained: boolean | null;
+  photo_taken: boolean | null;
 }
 
 export interface RoomSearchFollowUpAction {
@@ -19218,13 +19284,14 @@ export interface RoomSearchRecord {
   reason: string;
   conducted_by: string;
   witnessed_by: string;
-  child_present: boolean;
-  child_informed: boolean;
+  /** null when nobody has said. */
+  child_present: boolean | null;
+  child_informed: boolean | null;
   areas_searched: string[];
   items_found: RoomSearchFoundItem[];
   nothing_found: boolean;
   child_response: string;
-  child_distress_level: RoomSearchDistressLevel;
+  child_distress_level: RoomSearchDistressLevel | "";
   follow_up_required: boolean;
   follow_up_actions: RoomSearchFollowUpAction[];
   social_worker_notified: boolean;
@@ -20187,11 +20254,12 @@ export interface SleepInRecord {
   end_time: string;
   room_used: string;
   disturbances: SleepInDisturbance[];
-  total_disturbance_minutes: number;
-  rest_achieved: boolean;
+  /** null when nobody has said. */
+  total_disturbance_minutes: number | null;
+  rest_achieved: boolean | null;
   handover_notes: string;
   handover_to: string;
-  room_condition: SleepInRoomCondition;
+  room_condition: SleepInRoomCondition | "";
   safety_check_completed: boolean;
   alarms_working: boolean;
   issues_reported: string[];
@@ -21440,12 +21508,13 @@ export interface TransportLogRecord {
   departure_time: string;
   arrival_time: string;
   return_time: string | null;
-  mileage_start: number;
-  mileage_end: number;
+  /** null when nobody wrote it down. */
+  mileage_start: number | null;
+  mileage_end: number | null;
   route_taken: string;
   incident_during_journey: boolean;
   incident_details: string | null;
-  behaviour_during_journey: TransportLogBehaviour;
+  behaviour_during_journey: TransportLogBehaviour | "";
   behaviour_notes: string;
   fuel_added: boolean;
   fuel_amount: number | null;
@@ -21671,11 +21740,12 @@ export interface AdmissionReferral {
   id: string;
   child_name: string;
   date_of_birth: string;
-  age: number;
-  gender: AdmissionGender;
+  /** Null when the referral gives no date of birth. */
+  age: number | null;
+  gender: AdmissionGender | "";
   ethnicity: string;
   referral_date: string;
-  referral_source: AdmissionReferralSource;
+  referral_source: AdmissionReferralSource | "";
   referred_by: string;
   local_authority: string;
   status: AdmissionReferralStatus;

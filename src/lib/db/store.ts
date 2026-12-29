@@ -385,6 +385,7 @@ import type {
   Reg22Record,
   Reg35Notification,
   Reg40StaffEntry,
+  RecordedNote,
   Reg44ActionRecord,
   RegistrationChangeRecord,
   RegulatoryCorrespondenceLetter,
@@ -513,6 +514,7 @@ import type {
   CaraCommittedRecord,
   CaraReg40Triage,
 } from "@/types/cara-studio";
+import type { NewRecord } from "@/types/new-record";
 
 // ── Persisted inspection snapshot envelope (M31) ─────────────────────────────
 // Self-contained immutable record. Payload is the full InspectionSnapshot
@@ -2862,6 +2864,8 @@ const store = {
   reg35Notifications: [] as Reg35Notification[],
   reg40StaffEntries: [] as Reg40StaffEntry[],
   reg44ActionRecords: [] as Reg44ActionRecord[],
+  staffNotes: [] as RecordedNote[],
+  homeNotes: [] as RecordedNote[],
   registrationChangeRecords: [] as RegistrationChangeRecord[],
   regulatoryCorrespondenceLetters: [] as RegulatoryCorrespondenceLetter[],
   religiousFestivalRecords: [] as ReligiousFestivalRecord[],
@@ -3722,7 +3726,7 @@ store.buildingChecks = [
   { id: "bchk_002", building_id: "bld_001", home_id: "home_oak", area: "medication_room", check_type: "medication_room_security", check_date: today, due_date: today, responsible_person: "staff_ryan", status: "completed", result: "pass", risk_level: "low", notes: "Medication room secure. Controlled drugs register checked. Stock counts match MAR.", action_required: null, action_due: null, manager_oversight: false, linked_maintenance_id: null, evidence_urls: [], created_at: new Date().toISOString() },
   { id: "bchk_003", building_id: "bld_001", home_id: "home_oak", area: "kitchen", check_type: "food_hygiene", check_date: today, due_date: today, responsible_person: "staff_edward", status: "completed", result: "pass", risk_level: "low", notes: "Fridge temp 4°C. Freezer -18°C. Surfaces clean. Halal/non-halal separation maintained.", action_required: null, action_due: null, manager_oversight: false, linked_maintenance_id: null, evidence_urls: [], created_at: new Date().toISOString() },
   { id: "bchk_004", building_id: "bld_001", home_id: "home_oak", area: "whole_home", check_type: "fire_alarm_test", check_date: seedDay(-6), due_date: seedDay(1), responsible_person: "staff_darren", status: "completed", result: "pass", risk_level: "low", notes: "Weekly fire alarm test completed. All zones activated and reset correctly.", action_required: null, action_due: null, manager_oversight: false, linked_maintenance_id: null, evidence_urls: [], created_at: new Date().toISOString() },
-  { id: "bchk_005", building_id: "bld_001", home_id: "home_oak", area: "garden", check_type: "external_security", check_date: seedDay(-5), due_date: seedDay(-5), responsible_person: "staff_lackson", status: "completed", result: "fail", risk_level: "medium", notes: "Rear gate latch is loose. Could be forced. Risk to perimeter security.", action_required: "Replace rear gate latch. Interim fix — padlock applied.", action_due: seedDay(-2), manager_oversight: true, linked_maintenance_id: "mnt_001", evidence_urls: [], created_at: new Date().toISOString() },
+  { id: "bchk_005", building_id: "bld_001", home_id: "home_oak", area: "garden", check_type: "external_security", check_date: seedDay(-5), due_date: seedDay(-5), responsible_person: "staff_lackson", status: "failed", result: "fail", risk_level: "medium", notes: "Rear gate latch is loose. Could be forced. Risk to perimeter security.", action_required: "Replace rear gate latch. Interim fix — padlock applied.", action_due: seedDay(-2), manager_oversight: true, linked_maintenance_id: "mnt_001", evidence_urls: [], created_at: new Date().toISOString() },
   { id: "bchk_006", building_id: "bld_001", home_id: "home_oak", area: "whole_home", check_type: "emergency_lighting", check_date: seedDay(-36), due_date: seedDay(-5), responsible_person: "staff_ryan", status: "overdue", result: null, risk_level: "high", notes: null, action_required: "Emergency lighting test overdue — schedule immediately", action_due: today, manager_oversight: true, linked_maintenance_id: null, evidence_urls: [], created_at: new Date().toISOString() },
 ];
 
@@ -12178,8 +12182,14 @@ export const db = {
     administer: (id: string, data: Partial<MedicationAdministration>): MedicationAdministration | null => {
       const idx = store.medicationAdministrations.findIndex((a) => a.id === id);
       if (idx === -1) return null;
-      store.medicationAdministrations[idx] = { ...store.medicationAdministrations[idx], ...data, actual_time: new Date().toISOString() };
+      store.medicationAdministrations[idx] = { ...store.medicationAdministrations[idx], ...data, updated_at: new Date().toISOString() };
       return store.medicationAdministrations[idx];
+    },
+    create: (data: Omit<MedicationAdministration, "id" | "created_at" | "updated_at">): MedicationAdministration => {
+      const now = new Date().toISOString();
+      const dose = { ...data, id: generateId("mar"), created_at: now, updated_at: now };
+      store.medicationAdministrations.push(dose);
+      return dose;
     },
   },
 
@@ -12374,8 +12384,8 @@ export const db = {
           sensitivity: d.sensitivity, is_archived: false, created_by: "system", created_at: now, updated_at: now,
         });
       }
-      // Seed realistic message threads so channels aren't empty (deterministic ids + real staff).
-      db.commsMessages.seedDefaults(homeId);
+      // Demo message threads, by demo staff about demo children: never on a live home.
+      if (!isLiveTenant()) db.commsMessages.seedDefaults(homeId);
     },
     findForHome: (homeId: string): CommsChannel[] => {
       db.commsChannels.seedDefaults(homeId);
@@ -12562,7 +12572,7 @@ export const db = {
     create: (data: Partial<Shift>): Shift => {
       const shift = {
         ...data,
-        id: generateId("shf"),
+        id: data.id ?? generateId("shf"),
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       } as Shift;
@@ -12926,7 +12936,7 @@ export const db = {
     upsertSignature: (docId: string, staffId: string): DocumentReadReceipt => {
       const existing = store.documentReadReceipts.find((r) => r.document_id === docId && r.staff_id === staffId);
       if (existing) {
-        existing.signed_at = new Date().toISOString();
+        existing.signed_at ??= new Date().toISOString(); // the first signature stands
         return existing;
       }
       const receipt: DocumentReadReceipt = { id: generateId("rr"), document_id: docId, staff_id: staffId, read_at: new Date().toISOString(), signed_at: new Date().toISOString() };
@@ -13087,6 +13097,12 @@ export const db = {
       const obs = { ...data, id: generateId("obs"), created_at: new Date().toISOString(), updated_at: new Date().toISOString() } as PracticeObservation;
       store.practiceObservations.push(obs);
       return obs;
+    },
+    update: (id: string, data: Partial<PracticeObservation>): PracticeObservation | null => {
+      const idx = store.practiceObservations.findIndex((o) => o.id === id);
+      if (idx === -1) return null;
+      store.practiceObservations[idx] = { ...store.practiceObservations[idx], ...data, updated_at: new Date().toISOString() };
+      return store.practiceObservations[idx];
     },
   },
 
@@ -13537,7 +13553,7 @@ export const db = {
     findByChild: (childId: string) => store.notifiableEvents.filter((r) => r.child_id === childId),
     findById: (id: string) => store.notifiableEvents.find((r) => r.id === id),
     create: (data: Partial<NotifiableEvent>): NotifiableEvent => {
-      const record = { ...data, id: generateId("ne") } as NotifiableEvent;
+      const record = { ...data, id: data.id ?? generateId("ne") } as NotifiableEvent;
       store.notifiableEvents.push(record);
       return record;
     },
@@ -17492,24 +17508,9 @@ export const db = {
     latest: (): InspectionRecord | undefined =>
       store.inspectionHistory.reduce<InspectionRecord | undefined>((best, r) =>
         !best || r.inspection_date > best.inspection_date ? r : best, undefined),
-    create: (data: Partial<InspectionRecord>): InspectionRecord => {
+    create: (data: NewRecord<InspectionRecord>): InspectionRecord => {
       const now = new Date().toISOString();
-      const record: InspectionRecord = {
-        id: generateId("insp"),
-        home_id: "home_oak",
-        inspection_date: data.inspection_date ?? now.slice(0, 10),
-        inspection_type: data.inspection_type ?? "Full inspection",
-        grade: data.grade ?? "Good",
-        inspector_name: data.inspector_name ?? "",
-        report_reference: data.report_reference ?? null,
-        report_url: data.report_url ?? null,
-        actions_required: data.actions_required ?? 0,
-        actions_completed: data.actions_completed ?? 0,
-        summary: data.summary ?? null,
-        published_at: data.published_at ?? null,
-        created_at: now,
-        updated_at: now,
-      };
+      const record: InspectionRecord = { ...data, id: generateId("insp"), home_id: "home_oak", created_at: now, updated_at: now };
       store.inspectionHistory.push(record);
       return record;
     },

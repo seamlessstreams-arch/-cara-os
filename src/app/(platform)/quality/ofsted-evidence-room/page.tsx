@@ -42,11 +42,16 @@ import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ilFetch } from "@/lib/intelligence/il-fetch";
 import { PageShell } from "@/components/layout/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -75,7 +80,11 @@ import {
   TrendingUp,
   ClipboardCheck,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, todayStr } from "@/lib/utils";
+import { useHomeId } from "@/lib/auth/use-home-id";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { childDisplayName } from "@/lib/people/child-display-name";
+import { useChildren } from "@/components/young-people/child-select";
 import type {
   EvidenceCategory,
   JudgementArea,
@@ -337,9 +346,78 @@ const CHILDREN = [
   { id: "c3", name: "Reece T" },
 ];
 
-/* ── demo evidence ─────────────────────────────────────────────────────────── */
+/* ── adding evidence by hand ───────────────────────────────────────────────── */
 
-/* ── demo evidence gaps ────────────────────────────────────────────────────── */
+function AddEvidenceDialog({ childList, onClose }: { childList: { id: string; name: string }[]; onClose: () => void }) {
+  const save = useCreateEvidence();
+  const homeId = useHomeId();
+  const [form, setForm] = useState({ title: "", summary: "", evidenceCategory: "", judgementArea: "", childId: "", evidenceDate: todayStr() });
+  const set = (change: Partial<typeof form>) => setForm({ ...form, ...change });
+  const missing = [!form.title.trim() && "a title", !form.evidenceCategory && "the category", !form.evidenceDate && "the date"].filter(Boolean).join(", ");
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !save.isPending) onClose(); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Add evidence</DialogTitle></DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="evidence-title">Title *</Label>
+            <Input id="evidence-title" value={form.title} onChange={(e) => set({ title: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="evidence-summary">What does it show?</Label>
+            <Textarea id="evidence-summary" rows={3} value={form.summary} onChange={(e) => set({ summary: e.target.value })} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="evidence-category">Category *</Label>
+              <Select value={form.evidenceCategory} onValueChange={(evidenceCategory) => set({ evidenceCategory })}>
+                <SelectTrigger id="evidence-category"><SelectValue placeholder="Choose a category" /></SelectTrigger>
+                <SelectContent>
+                  {Object.entries(CATEGORY_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="evidence-date">Date *</Label>
+              <Input id="evidence-date" type="date" max={todayStr()} value={form.evidenceDate} onChange={(e) => set({ evidenceDate: e.target.value })} />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="evidence-area">Judgement area</Label>
+            <Select value={form.judgementArea} onValueChange={(judgementArea) => set({ judgementArea })}>
+              <SelectTrigger id="evidence-area"><SelectValue placeholder="Not chosen" /></SelectTrigger>
+              <SelectContent>
+                {Object.entries(JUDGEMENT_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="evidence-child">Child, if it is about one</Label>
+            <Select value={form.childId} onValueChange={(childId) => set({ childId })}>
+              <SelectTrigger id="evidence-child"><SelectValue placeholder="Not about one child" /></SelectTrigger>
+              <SelectContent>
+                {childList.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          {missing && <p className="text-xs text-[var(--cs-text-muted)]">Still needed: {missing}.</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" disabled={save.isPending} onClick={onClose}>Cancel</Button>
+          <Button
+            disabled={!!missing || save.isPending}
+            onClick={() => save.mutate({
+              ...form, homeId, sourceType: "manual", judgementArea: form.judgementArea || null, childId: form.childId || null,
+            }, { onSuccess: onClose })}
+          >
+            {save.isPending ? "Saving…" : "Save evidence"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /* ── period options ────────────────────────────────────────────────────────── */
 
@@ -361,9 +439,11 @@ export default function OfstedEvidenceRoomPage() {
   /* ── API hooks ─────────────────────────────────────────────────────────── */
   const { data: apiData, isError, refetch } = useEvidenceItems();
   const { data: gapsData } = useEvidenceGaps();
-  const createEvidence = useCreateEvidence();
+  const [adding, setAdding] = useState(false);
+  const live = isLiveTenant();
+  const onRoll = useChildren().children;
+  const children = live ? onRoll.map((c) => ({ id: c.id, name: childDisplayName(c) })) : CHILDREN;
 
-    
   const gaps = useMemo<EvidenceGap[]>(
     () => (gapsData?.persisted && Array.isArray(gapsData.gaps)
       ? gapsData.gaps as EvidenceGap[]
@@ -378,15 +458,15 @@ export default function OfstedEvidenceRoomPage() {
         homeId: (row.home_id as string) ?? "",
         childId: (row.child_id as string) ?? undefined,
         staffId: (row.staff_id as string) ?? undefined,
-        sourceType: (row.source_record_type as string) ?? "",
-        sourceLabel: (row.source_record_type as SourceType) ?? "daily_log",
-        sourceId: (row.source_record_id as string) ?? undefined,
+        sourceType: ((row.source_record_type ?? row.source_type) as string) ?? "",
+        sourceLabel: (row.source_record_type ?? row.source_type) as SourceType,
+        sourceId: ((row.source_record_id ?? row.source_id) as string) ?? undefined,
         title: (row.title as string) ?? "",
-        summary: (row.description as string) ?? undefined,
-        evidenceCategory: (row.category as EvidenceCategory) ?? "overall_experiences",
+        summary: ((row.description ?? row.summary) as string) ?? undefined,
+        evidenceCategory: ((row.category ?? row.evidence_category) as EvidenceCategory) ?? "overall_experiences",
         judgementArea: (row.judgement_area as JudgementArea) ?? undefined,
         regulationReference: undefined,
-        confidenceScore: (row.quality_indicator as number) ?? undefined,
+        confidenceScore: ((row.quality_indicator ?? row.confidence_score) as number) ?? undefined,
         evidenceDate: (row.evidence_date as string) ?? undefined,
         createdBy: (row.created_by as string) ?? undefined,
         createdAt: row.created_at as string,
@@ -529,7 +609,7 @@ export default function OfstedEvidenceRoomPage() {
 
   const childName = (childId?: string) => {
     if (!childId) return null;
-    return CHILDREN.find((c) => c.id === childId)?.name ?? childId;
+    return children.find((c) => c.id === childId)?.name ?? childId;
   };
 
   /* ══════════════════════════════════════════════════════════════════════════
@@ -543,24 +623,16 @@ export default function OfstedEvidenceRoomPage() {
       caraContext={{ pageTitle: "Ofsted Evidence Room", sourceType: "document" }}
       actions={
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            className="gap-1.5"
-            disabled={createEvidence.isPending}
-            onClick={() => createEvidence.mutate({
-              homeId: "oak-house",
-              title: "New Evidence Item",
-              category: "general",
-              sourceType: "manual",
-            })}
-          >
+          <Button size="sm" className="gap-1.5" onClick={() => setAdding(true)}>
             <Plus className="h-3.5 w-3.5" />
-            {createEvidence.isPending ? "Adding..." : "Add Evidence"}
+            Add Evidence
           </Button>
           <CaraStudioQuickActionButton context={{ record_type: "ofsted_evidence" }} />
         </div>
       }
     >
+      {adding && <AddEvidenceDialog childList={children} onClose={() => setAdding(false)} />}
+
       {/* ── summary stats ──────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 mb-6">
         <Card>
@@ -598,7 +670,7 @@ export default function OfstedEvidenceRoomPage() {
                 <AlertTriangle className="h-5 w-5 text-amber-600" />
               </div>
               <div>
-                <p className="text-2xl font-semibold text-[var(--cs-navy)]">{gapCount}</p>
+                <p className="text-2xl font-semibold text-[var(--cs-navy)]">{live ? "—" : gapCount}</p>
                 <p className="text-xs text-[var(--cs-text-muted)]">Gaps found</p>
               </div>
             </div>
@@ -710,7 +782,7 @@ export default function OfstedEvidenceRoomPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All children</SelectItem>
-                {CHILDREN.map((child) => (
+                {children.map((child) => (
                   <SelectItem key={child.id} value={child.id}>
                     {child.name}
                   </SelectItem>
@@ -754,6 +826,9 @@ export default function OfstedEvidenceRoomPage() {
           </div>
 
           {/* ── show gaps only view ────────────────────────────────────── */}
+          {showGapsOnly && live && (
+            <p className="text-sm text-[var(--cs-text-muted)]">This home&apos;s records are not checked for gaps yet, so none are listed here.</p>
+          )}
           {showGapsOnly && (
             <div className="space-y-3">
               {gaps.map((gap, i) => (
@@ -888,9 +963,9 @@ export default function OfstedEvidenceRoomPage() {
                 <CardTitle className="flex items-center gap-2 text-sm">
                   <AlertTriangle className="h-4 w-4 text-amber-500" />
                   Evidence Gap Scanner
-                  <Badge variant="warning" className="ml-1">
+                  {!live && <Badge variant="warning" className="ml-1">
                     {gapCount}
-                  </Badge>
+                  </Badge>}
                 </CardTitle>
                 {gapPanelOpen ? (
                   <ChevronUp className="h-4 w-4 text-[var(--cs-text-muted)]" />
@@ -903,8 +978,8 @@ export default function OfstedEvidenceRoomPage() {
             {gapPanelOpen && (
               <CardContent className="space-y-3 pt-0">
                 <p className="text-xs text-[var(--cs-text-muted)]">
-                  Areas where evidence is missing, overdue, or insufficient for
-                  inspection readiness.
+                  {live ? "This home's records are not checked for gaps yet, so none are listed here."
+                    : "Areas where evidence is missing, overdue, or insufficient for inspection readiness."}
                 </p>
                 {gaps.map((gap, i) => (
                   <GapCardCompact key={i} gap={gap} childName={childName(gap.childId)} />
@@ -1035,7 +1110,7 @@ export default function OfstedEvidenceRoomPage() {
                                 <span className="text-[10px] text-muted-foreground">{fmt(ev.evidenceDate)}</span>
                               )}
                               <span className="text-[10px] text-muted-foreground">
-                                {SOURCE_LABELS[ev.sourceType as SourceType] ?? ev.sourceType}
+                                {SOURCE_LABELS[ev.sourceType as SourceType] ?? "Added by hand"}
                               </span>
                             </div>
                           </div>
@@ -1148,7 +1223,7 @@ function EvidenceCard({ item, childName, inPack, onTogglePack }: EvidenceCardPro
             <span
               className={cn("h-2.5 w-2.5 rounded-full shrink-0", CONFIDENCE_DOT[level])}
             />
-            <span className="text-xs text-[var(--cs-text-muted)]">{item.confidenceScore}%</span>
+            <span className="text-xs text-[var(--cs-text-muted)]">{formatRate(item.confidenceScore)}</span>
           </div>
         </div>
 
@@ -1179,7 +1254,7 @@ function EvidenceCard({ item, childName, inPack, onTogglePack }: EvidenceCardPro
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--cs-text-muted)] mb-3">
           <span className="flex items-center gap-1">
             <CircleDot className="h-3 w-3" />
-            {SOURCE_LABELS[item.sourceLabel]}
+            {SOURCE_LABELS[item.sourceLabel] ?? "Added by hand"}
           </span>
           {item.evidenceDate && (
             <span className="flex items-center gap-1">
@@ -1188,7 +1263,7 @@ function EvidenceCard({ item, childName, inPack, onTogglePack }: EvidenceCardPro
             </span>
           )}
           {item.createdBy && (
-            <span>Recorded by {item.createdBy}</span>
+            <span>Recorded by {staffNameOrText(item.createdBy)}</span>
           )}
         </div>
 

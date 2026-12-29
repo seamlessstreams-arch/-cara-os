@@ -17,7 +17,7 @@ import { safeList } from "@/lib/api/safe-list";
 import { dal } from "@/lib/db/dal";
 import type { MissingAbscondingAnalysis, MissingEpisodeSummary, SignalColour } from "@/lib/cara-visual-toolkit/types";
 
-const RISK_LABELS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
+const RISK_LABELS: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical", not_assessed: "Not assessed" };
 const RISK_ORDER = ["critical", "high", "medium", "low"];
 
 const initialsOf = (name: string): string =>
@@ -48,7 +48,7 @@ export async function GET() {
         dateMissing: String(e.date_missing ?? ""),
         dateReturned: e.date_returned ?? null,
         durationHours: hoursBetween(String(e.date_missing ?? ""), e.time_missing ?? null, e.date_returned ?? null, e.time_returned ?? null),
-        riskLevel: String(e.risk_level ?? "medium"),
+        riskLevel: String(e.risk_level ?? "not_assessed"),
         returnInterviewCompleted: !!e.return_interview_completed,
         reportedToPolice: !!e.reported_to_police,
         status: String(e.status ?? ""),
@@ -66,7 +66,9 @@ export async function GET() {
   const highRiskEpisodes = episodes.filter((e) => e.riskLevel === "high" || e.riskLevel === "critical").length;
   const currentlyMissing = episodes.filter((e) => e.currentlyMissing).length;
 
-  const riskLevelBreakdown = RISK_ORDER.map((level) => ({ level, label: RISK_LABELS[level], count: episodes.filter((e) => e.riskLevel === level).length }));
+  const notAssessed = episodes.filter((e) => e.riskLevel === "not_assessed").length;
+
+  const riskLevelBreakdown = [...RISK_ORDER, ...(notAssessed ? ["not_assessed"] : [])].map((level) => ({ level, label: RISK_LABELS[level], count: episodes.filter((e) => e.riskLevel === level).length }));
 
   const insights: string[] = [];
   if (episodes.length === 0) insights.push("No missing episodes are recorded for this home. Nothing here is a judgement about the home; it is an absence of records.");
@@ -74,6 +76,7 @@ export async function GET() {
   if (returned.length > 0 && incompleteReturnInterviews > 0) insights.push(`${incompleteReturnInterviews} of ${returned.length} returned episode${returned.length === 1 ? "" : "s"} ${incompleteReturnInterviews === 1 ? "has" : "have"} no return interview recorded. The independent return interview should be offered within 72 hours of return.`);
   if (returned.length > 0 && incompleteReturnInterviews === 0) insights.push("Every returned episode has a return interview recorded.");
   if (highRiskEpisodes > 0) insights.push(`${highRiskEpisodes} episode${highRiskEpisodes === 1 ? " was" : "s were"} assessed high or critical risk. Check each is reflected in the child's risk assessment and, where relevant, referred for exploitation screening.`);
+  if (notAssessed > 0) insights.push(`${notAssessed} episode${notAssessed === 1 ? " has" : "s have"} no risk assessment recorded. Treat ${notAssessed === 1 ? "it" : "them"} as high risk until somebody has assessed ${notAssessed === 1 ? "it" : "them"}.`);
   const notReported = episodes.filter((e) => !e.reportedToPolice && (e.riskLevel === "high" || e.riskLevel === "critical")).length;
   if (notReported > 0) insights.push(`${notReported} high/critical-risk episode${notReported === 1 ? "" : "s"} ${notReported === 1 ? "is" : "are"} not recorded as reported to the police. Record the report or the reason it was not made.`);
   const repeat = new Map<string, number>();
@@ -84,7 +87,7 @@ export async function GET() {
   const overallSignal: SignalColour =
     episodes.length === 0 ? "grey"
     : currentlyMissing > 0 || notReported > 0 ? "red"
-    : incompleteReturnInterviews > 0 || highRiskEpisodes > 0 ? "amber"
+    : incompleteReturnInterviews > 0 || highRiskEpisodes > 0 || notAssessed > 0 ? "amber"
     : "green";
 
   const result: MissingAbscondingAnalysis = {

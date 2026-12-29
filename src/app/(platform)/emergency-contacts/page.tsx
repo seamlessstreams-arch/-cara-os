@@ -50,6 +50,8 @@ function useHomeName(fallback = "This home"): string {
 }
 import React, { useState } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { demoSeed } from "@/lib/demo/demo-seed";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -82,6 +84,8 @@ import { toast } from "sonner";
 import type { EmergencyChildContact, EmergencyContactRole } from "@/types/extended";
 import type { HomeEmergencyContact } from "@/types/extended";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
+import { FeedError } from "@/components/audit/feed-error";
+import { useChildren } from "@/components/young-people/child-select";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
@@ -190,10 +194,12 @@ export default function EmergencyContactsPage() {
   const createMutation = useCreateEmergencyChildContact();
   const updateMutation = useUpdateEmergencyChildContact();
   const contacts = query.data?.data ?? [];
-  const childIds = [...new Set(contacts.map((c) => c.child_id))];
+  // Every child who lives here, so the first contact for a child can be added.
+  const { children } = useChildren();
+  const childIds = [...new Set([...children.map((c) => c.id), ...contacts.map((c) => c.child_id)])];
   const homeId = useHomeId();
 
-  const { data: homeContactsResult } = useQuery<{ data: HomeEmergencyContact[] }>({
+  const { data: homeContactsResult, error: homeContactsError } = useQuery<{ data: HomeEmergencyContact[] }>({
     queryKey: ["home-emergency-contacts", homeId],
     queryFn: () => api.get<{ data: HomeEmergencyContact[] }>(`/api/v1/home-emergency-contacts?home_id=${homeId}`),
   });
@@ -242,39 +248,27 @@ export default function EmergencyContactsPage() {
     setDialogOpen(true);
   }
 
-  async function handleSave() {
-    try {
-      if (editingContact) {
-        await updateMutation.mutateAsync({
-          id: editingContact.id,
-          child_id: editingChildId!,
-          role: formRole,
-          name: formName,
-          organisation: formOrg || undefined,
-          phone: formPhone,
-          email: formEmail || undefined,
-          notes: formNotes || undefined,
-        });
-        toast.success("Contact updated");
-      } else if (addingForChild) {
-        await createMutation.mutateAsync({
-          child_id: addingForChild,
-          role: formRole,
-          name: formName,
-          organisation: formOrg || undefined,
-          phone: formPhone,
-          email: formEmail || undefined,
-          notes: formNotes || undefined,
-        });
-        toast.success("Contact added");
-      }
-    } catch {
-      toast.error("Failed to save contact");
-    }
-    setDialogOpen(false);
-    setEditingContact(null);
-    setEditingChildId(null);
-    setAddingForChild(null);
+  const saving = createMutation.isPending || updateMutation.isPending;
+
+  // The box closes only once the contact is stored; a refusal is shown for every form in one place.
+  function handleSave() {
+    const contact = {
+      role: formRole,
+      name: formName.trim(),
+      organisation: formOrg.trim(),
+      phone: formPhone.trim(),
+      email: formEmail.trim(),
+      notes: formNotes.trim(),
+    };
+    const done = (what: string) => () => {
+      toast.success(what);
+      setDialogOpen(false);
+      setEditingContact(null);
+      setEditingChildId(null);
+      setAddingForChild(null);
+    };
+    if (editingContact) updateMutation.mutate({ ...contact, id: editingContact.id, child_id: editingChildId! }, { onSuccess: done("Contact updated") });
+    else if (addingForChild) createMutation.mutate({ ...contact, child_id: addingForChild }, { onSuccess: done("Contact added") });
   }
 
   // ── Render helpers ──────────────────────────────────────────────────────────
@@ -366,14 +360,14 @@ export default function EmergencyContactsPage() {
         {/* ── Review status banner ─────────────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--cs-border)] bg-slate-50 px-4 py-3">
           <div className="flex items-center gap-2 text-sm text-[var(--cs-text-secondary)]">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            <span>
+            {!isLiveTenant() && <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
+            {isLiveTenant() ? <span>Cara doesn&apos;t record when this list was last reviewed.</span> : <><span>
               Last reviewed: <strong className="text-[var(--cs-navy)]">{formatDate(LAST_REVIEWED)}</strong>
             </span>
             <span className="text-[var(--cs-text-gentle)]">|</span>
             <span>
               Next review due: <strong className="text-[var(--cs-navy)]">{formatDate(NEXT_REVIEW)}</strong>
-            </span>
+            </span></>}
           </div>
           <div className="flex items-center gap-2">
             <Badge variant="info" className="gap-1">
@@ -392,6 +386,9 @@ export default function EmergencyContactsPage() {
             <AlertTriangle className="h-5 w-5 text-red-600" />
             <h2 className="text-lg font-bold text-[var(--cs-navy)]">Home Emergency Contacts</h2>
           </div>
+          {homeContactsError ? <FeedError error={homeContactsError} /> : homeContactsResult && HOME_CONTACTS.length === 0 && (
+            <p className="mb-4 text-sm text-[var(--cs-text-muted)]">No contacts are recorded for the home itself. In an emergency call 999.</p>
+          )}
 
           {/* 999 / critical — large cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-4">
@@ -463,6 +460,7 @@ export default function EmergencyContactsPage() {
             <User className="h-5 w-5 text-blue-600" />
             <h2 className="text-lg font-bold text-[var(--cs-navy)]">Young People — Key Contacts</h2>
           </div>
+          {query.error && <FeedError error={query.error} />}
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {childIds.map((childId) => {
@@ -491,6 +489,7 @@ export default function EmergencyContactsPage() {
                   <CardContent className="flex-1 pt-0">
                     <div className="divide-y divide-slate-100">
                       {childContacts.map((c) => renderContactRow(c, childId))}
+                      {query.data && childContacts.length === 0 && <p className="py-2 text-sm text-[var(--cs-text-muted)]">No contacts recorded yet.</p>}
                     </div>
                   </CardContent>
                 </Card>
@@ -522,7 +521,10 @@ export default function EmergencyContactsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {ON_CALL_ROTA.map((entry, i) => (
+                    {isLiveTenant() && (
+                      <tr><td colSpan={4} className="px-4 py-3 text-[var(--cs-text-muted)]">Cara doesn&apos;t keep an on-call rota yet.</td></tr>
+                    )}
+                    {demoSeed(ON_CALL_ROTA).map((entry, i) => (
                       <tr
                         key={i}
                         className={cn(
@@ -564,7 +566,7 @@ export default function EmergencyContactsPage() {
               All emergency contacts must be reviewed monthly and kept accurate at all times.
               The Reg 44 independent visitor should verify the accuracy of this board during each visit.
               Any changes to key contacts should be updated immediately and the review date recorded.
-              Last updated by {getStaffName(currentUserId())} on {formatDate(LAST_REVIEWED)}.
+              {!isLiveTenant() && `Last updated by ${getStaffName(currentUserId())} on ${formatDate(LAST_REVIEWED)}.`}
             </p>
           </div>
         </div>
@@ -590,7 +592,7 @@ export default function EmergencyContactsPage() {
 
           <div className="space-y-4 py-2">
             <div>
-              <label htmlFor="b52a-contact-name" className="text-xs font-medium text-[var(--cs-text-secondary)] mb-1 block">Contact Name</label>
+              <label htmlFor="b52a-contact-name" className="text-xs font-medium text-[var(--cs-text-secondary)] mb-1 block">Contact Name *</label>
               <Input id="b52a-contact-name"
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
@@ -629,7 +631,7 @@ export default function EmergencyContactsPage() {
                 />
               </div>
               <div>
-                <label htmlFor="b52a-phone" className="text-xs font-medium text-[var(--cs-text-secondary)] mb-1 block">Phone</label>
+                <label htmlFor="b52a-phone" className="text-xs font-medium text-[var(--cs-text-secondary)] mb-1 block">Phone *</label>
                 <Input id="b52a-phone"
                   value={formPhone}
                   onChange={(e) => setFormPhone(e.target.value)}
@@ -662,8 +664,8 @@ export default function EmergencyContactsPage() {
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleSave}>
-              {editingContact ? "Save Changes" : "Add Contact"}
+            <Button onClick={handleSave} disabled={!formName.trim() || !formPhone.trim() || saving}>
+              {saving ? "Saving…" : editingContact ? "Save Changes" : "Add Contact"}
             </Button>
           </DialogFooter>
         </DialogContent>

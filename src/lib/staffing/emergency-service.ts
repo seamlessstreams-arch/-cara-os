@@ -7,12 +7,27 @@
 // child / safeguarding / medical detail. Acknowledge + resolve tracked.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { db } from "@/lib/db/store";
+import { db, getStore } from "@/lib/db/store";
 import { writeAuditLog } from "@/lib/supabase/audit";
 import { persistCommsMessage } from "@/lib/supabase/comms";
-import { persistEmergencyAlert } from "@/lib/supabase/workforce";
+import { logRecordingFailure, RecordingError } from "@/lib/supabase/recording";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { tenantHomeId } from "@/lib/supabase/tenant";
+import { persistEmergencyAlert, readEmergencyAlerts } from "@/lib/supabase/workforce";
 import { sendPushToAll } from "@/lib/push/web-push";
 import { EMERGENCY_TYPE_LABEL, type EmergencyAlert, type EmergencyType } from "./emergency-types";
+
+/** On a live home the table holds the alerts, so an alert raised on one device can
+ *  be answered from another, and survives a restart. Await this first. */
+export async function loadEmergencyAlerts(): Promise<void> {
+  if (isSupabaseEnabled()) getStore().emergencyAlerts = await readEmergencyAlerts(tenantHomeId());
+}
+
+/** Other people's screens read the table, so an alert that isn't stored reaches nobody. */
+async function store(alert: EmergencyAlert): Promise<void> {
+  const { error } = await persistEmergencyAlert(alert);
+  if (error) throw new RecordingError("emergency_alerts", { message: error });
+}
 
 export interface TriggerEmergencyInput {
   homeId: string;
@@ -34,8 +49,9 @@ function audit(event: string, homeId: string, by: string, entityId: string, deta
   });
 }
 
-/** Post the privacy-safe broadcast into the home's emergency_broadcast channel. */
-function broadcast(input: TriggerEmergencyInput): string | null {
+/** Post the privacy-safe broadcast into the home's emergency_broadcast channel.
+ *  Null if it couldn't be: the alert itself must still go. */
+async function broadcast(input: TriggerEmergencyInput): Promise<string | null> {
   const channels = db.commsChannels?.findForHome?.(input.homeId) ?? [];
   const channel = channels.find((c: { type: string }) => c.type === "emergency_broadcast");
   if (!channel) return null;
@@ -54,8 +70,13 @@ function broadcast(input: TriggerEmergencyInput): string | null {
     priority: "emergency",
     requires_acknowledgement: true,
   });
-  void persistCommsMessage(msg);
-  return msg.id;
+  try {
+    await persistCommsMessage(msg);
+    return msg.id;
+  } catch (err) {
+    logRecordingFailure(`emergency broadcast ${msg.id}`, err);
+    return null;
+  }
 }
 
 export interface TriggerEmergencyResult {
@@ -63,8 +84,8 @@ export interface TriggerEmergencyResult {
   broadcast_message_id: string | null;
 }
 
-export function triggerEmergency(input: TriggerEmergencyInput, _nowIso: string): TriggerEmergencyResult {
-  const broadcastId = broadcast(input);
+export async function triggerEmergency(input: TriggerEmergencyInput): Promise<TriggerEmergencyResult> {
+  const broadcastId = await broadcast(input);
   const alert = db.emergencyAlerts.create({
     home_id: input.homeId,
     type: input.type,
@@ -78,8 +99,6 @@ export function triggerEmergency(input: TriggerEmergencyInput, _nowIso: string):
     resolved_at: null,
     resolved_by: null,
   });
-  audit("raised", input.homeId, input.raisedBy, alert.id, { type: input.type, broadcast: !!broadcastId });
-  void persistEmergencyAlert(alert); // durable persistence (no-op when Supabase off)
   // Ping every subscribed device — operational detail only (no child/medical specifics).
   void sendPushToAll({
     title: "🚨 Emergency",
@@ -88,27 +107,29 @@ export function triggerEmergency(input: TriggerEmergencyInput, _nowIso: string):
     tag: "emergency",
     priority: "critical",
   });
+  await store(alert);
+  audit("raised", input.homeId, input.raisedBy, alert.id, { type: input.type, broadcast: !!broadcastId });
   return { alert, broadcast_message_id: broadcastId };
 }
 
-export function acknowledgeEmergency(
+export async function acknowledgeEmergency(
   alertId: string,
   staffId: string,
   name: string,
   nowIso: string,
-): EmergencyAlert | null {
+): Promise<EmergencyAlert | null> {
   const alert = db.emergencyAlerts.findById(alertId);
   if (!alert || alert.status !== "active") return null;
   if (alert.responders.some((r) => r.staff_id === staffId)) return alert; // idempotent
   const updated = db.emergencyAlerts.patch(alertId, {
     responders: [...alert.responders, { staff_id: staffId, name, at: nowIso }],
   });
+  if (updated) await store(updated);
   audit("acknowledged", alert.home_id, staffId, alertId, {});
-  if (updated) void persistEmergencyAlert(updated);
   return updated;
 }
 
-export function resolveEmergency(alertId: string, staffId: string, nowIso: string): EmergencyAlert | null {
+export async function resolveEmergency(alertId: string, staffId: string, nowIso: string): Promise<EmergencyAlert | null> {
   const alert = db.emergencyAlerts.findById(alertId);
   if (!alert) return null;
   if (alert.status === "resolved") return alert; // idempotent — keep the first resolver/time, don't re-audit
@@ -117,7 +138,7 @@ export function resolveEmergency(alertId: string, staffId: string, nowIso: strin
     resolved_at: nowIso,
     resolved_by: staffId,
   });
+  if (updated) await store(updated);
   audit("resolved", alert.home_id, staffId, alertId, {});
-  if (updated) void persistEmergencyAlert(updated);
   return updated;
 }

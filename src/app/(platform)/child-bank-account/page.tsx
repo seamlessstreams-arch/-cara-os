@@ -16,6 +16,7 @@ import {
   GraduationCap,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { cn } from "@/lib/utils";
@@ -271,7 +272,7 @@ export default function ChildBankAccountPage() {
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {rec.bank_provider} · {rec.account_last4} · Balance {fmtMoney(rec.current_balance)}
-                      {rec.savings_target && ` · Target ${fmtMoney(rec.savings_target)} (${goalProgress}%)`}
+                      {rec.savings_target && ` · Target ${fmtMoney(rec.savings_target)} (${formatRate(goalProgress)})`}
                     </p>
                   </div>
                 </div>

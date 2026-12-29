@@ -9,6 +9,7 @@
 // attachments.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { withSavedLists } from "@/lib/db/saved-lists";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "A request id is required (?id=)." }, { status: 400 });
   }
 
-  const request = getStrategyRequest(id);
+  const request = await withSavedLists(["strategyDiscussionRequests"], () => getStrategyRequest(id));
   if (!request) {
     return NextResponse.json({ error: `No strategy-discussion request "${id}".` }, { status: 404 });
   }

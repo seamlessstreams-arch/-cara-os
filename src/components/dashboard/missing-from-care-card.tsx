@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import type { MissingIntelligenceResult } from "@/lib/engines/missing-from-care-engine";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
 
 interface MissingIntelligenceResponse {
   data: MissingIntelligenceResult;
@@ -162,8 +163,8 @@ export function MissingFromCareCard() {
                     <Badge className={cn("text-[10px]", TYPE_COLOURS[ep.type] ?? "bg-[--cs-bg] text-[--cs-text-secondary]")}>
                       {ep.type}
                     </Badge>
-                    <Badge className={cn("text-[10px]", RISK_COLOURS[ep.risk_level] ?? "")}>
-                      {ep.risk_level}
+                    <Badge className={cn("text-[10px]", RISK_COLOURS[missingRiskForScoring(ep.risk_level)] ?? RISK_COLOURS.very_high)}>
+                      {missingRiskLabel(ep.risk_level)}
                     </Badge>
                     {ep.contextual_safeguarding && (
                       <Badge className="text-[10px] bg-[--cs-oversight-bg] text-[--cs-oversight]">

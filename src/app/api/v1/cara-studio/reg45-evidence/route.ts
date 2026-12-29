@@ -4,8 +4,10 @@
 // POST → run evidence build (RBAC: cara.generate_drafts)
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists } from "@/lib/db/saved-lists";
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import {
   loadReg45Evidence,
   runReg45EvidenceBuild,
@@ -13,21 +15,27 @@ import {
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   const periodStart = searchParams.get("period_start") ?? undefined;
   const periodEnd = searchParams.get("period_end") ?? undefined;
-  const snapshot = loadReg45Evidence(homeId, {
+  const snapshot = await withSavedLists(["caraReg45EvidenceItems"], () => loadReg45Evidence(homeId, {
     periodStart: periodStart ?? undefined,
     periodEnd: periodEnd ?? undefined,
-  });
+  }));
   return NextResponse.json({ data: snapshot });
 }
 
 export async function POST(req: NextRequest) {
+  try {
+    return await record(req);
+  } catch (err) {
+    return saveFailure("This evidence", err);
+  }
+}
+
+async function record(req: NextRequest) {
   let body: Record<string, unknown> = {};
   try {
     const __parsed = await readJsonBody(req);
@@ -37,7 +45,7 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const homeId = typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+  const homeId = homeFor(body.home_id);
   const periodStart = typeof body.period_start === "string" ? body.period_start : undefined;
   const periodEnd = typeof body.period_end === "string" ? body.period_end : undefined;
 
@@ -48,6 +56,6 @@ export async function POST(req: NextRequest) {
   });
   if (!guard.ok) return guard.response;
 
-  const snapshot = runReg45EvidenceBuild(homeId, { periodStart, periodEnd });
+  const snapshot = await withSavedLists(["caraReg45EvidenceItems"], () => runReg45EvidenceBuild(homeId, { periodStart, periodEnd }));
   return NextResponse.json({ data: snapshot }, { status: 201 });
 }

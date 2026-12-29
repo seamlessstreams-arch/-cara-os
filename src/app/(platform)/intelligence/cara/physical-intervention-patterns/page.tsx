@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import type {
   ChildPISignal,
   PITrend,
@@ -176,13 +177,13 @@ function StaffCard({ profile }: { profile: StaffPIProfile }) {
           <div className="flex justify-between items-center mb-0.5">
             <span className="text-xs text-gray-500">De-escalation (on leads)</span>
             <span className={`text-xs font-semibold ${(profile.deEscalationRateOnLeads ?? 0) >= 80 ? "text-emerald-600" : (profile.deEscalationRateOnLeads ?? 0) >= 50 ? "text-amber-600" : "text-red-600"}`}>
-              {profile.deEscalationRateOnLeads}%
+              {formatRate(profile.deEscalationRateOnLeads)}
             </span>
           </div>
           <div className="h-1.5 rounded-full bg-gray-100 overflow-hidden">
             <div
               className={`h-full rounded-full ${(profile.deEscalationRateOnLeads ?? 0) >= 80 ? "bg-emerald-500" : (profile.deEscalationRateOnLeads ?? 0) >= 50 ? "bg-amber-400" : "bg-red-400"}`}
-              style={{ width: `${profile.deEscalationRateOnLeads}%` }}
+              style={{ width: `${profile.deEscalationRateOnLeads ?? 0}%` }}
             />
           </div>
         </div>

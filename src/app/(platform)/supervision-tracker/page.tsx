@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -191,7 +192,7 @@ export default function SupervisionTrackerPage() {
             { label: "Due Soon", value: dueSoon, icon: Clock, clr: "text-amber-600" },
             { label: "Overdue", value: overdue, icon: AlertTriangle, clr: "text-red-600" },
             { label: "Sessions This Year", value: `${totalSessions}/${totalExpected}`, icon: Calendar, clr: "text-blue-600" },
-            { label: "Compliance Rate", value: `${overallRate}%`, icon: Users, clr: "text-purple-600" },
+            { label: "Compliance Rate", value: `${formatRate(overallRate)}`, icon: Users, clr: "text-purple-600" },
           ].map((s) => (
             <Card key={s.label}><CardContent className="pt-4 pb-3 text-center"><s.icon className={cn("h-5 w-5 mx-auto mb-1", s.clr)} /><p className="text-2xl font-bold">{s.value}</p><p className="text-xs text-muted-foreground">{s.label}</p></CardContent></Card>
           ))}

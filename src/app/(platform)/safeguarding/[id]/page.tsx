@@ -28,7 +28,7 @@ import { useAuthContext } from "@/contexts/auth-context";
 import { PERMISSIONS } from "@/lib/permissions";
 import { INCIDENT_TYPE_LABELS } from "@/lib/constants";
 import { getStaffName, getYPName, getYPById } from "@/lib/seed-data";
-import { cn, formatDate, formatRelative, londonDayDiff } from "@/lib/utils";
+import { cn, formatDate, formatDateAndTime, formatRelative, londonDayDiff } from "@/lib/utils";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraUsageBadge } from "@/components/cara/cara-usage-badge";
 import { CaraContextLinker } from "@/components/cara/cara-context-linker";
@@ -272,7 +272,7 @@ export default function SafeguardingConcernPage({ params }: { params: Promise<{ 
     `Type: ${INCIDENT_TYPE_LABELS[concern.type] || concern.type}`,
     `Severity: ${concern.severity}`,
     `Young person: ${ypName}`,
-    `Date: ${formatDate(concern.date)} at ${concern.time}`,
+    `Date: ${formatDateAndTime(concern.date, concern.time)}`,
     concern.location ? `Location: ${concern.location}` : null,
     `Description: ${concern.description}`,
     concern.immediate_action ? `Immediate action: ${concern.immediate_action}` : null,
@@ -374,7 +374,7 @@ export default function SafeguardingConcernPage({ params }: { params: Promise<{ 
                 )}
               </div>
               <div className="text-xs text-[var(--cs-text-secondary)] mt-0.5">
-                {formatDate(concern.date)} at {concern.time}
+                {formatDateAndTime(concern.date, concern.time)}
                 {concern.location && ` · ${concern.location}`}
               </div>
             </div>
@@ -448,7 +448,7 @@ export default function SafeguardingConcernPage({ params }: { params: Promise<{ 
             </div>
             <div className="rounded-xl bg-slate-50 p-3">
               <div className="text-[var(--cs-text-muted)] mb-0.5">Date &amp; Time</div>
-              <div className="font-semibold text-[var(--cs-navy)]">{formatDate(concern.date)} · {concern.time}</div>
+              <div className="font-semibold text-[var(--cs-navy)]">{formatDateAndTime(concern.date, concern.time)}</div>
             </div>
             {concern.location && (
               <div className="rounded-xl bg-slate-50 p-3">

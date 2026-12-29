@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { buildShiftAccessOverview } from "@/lib/permissions/shift-enforcement";
+import { loadCurrentShifts } from "@/lib/attendance/clocking";
 import { getRequestIdentity } from "@/lib/auth-guard";
+import { storageFailure } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,11 @@ export async function GET(req: NextRequest) {
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
   const preview = req.nextUrl.searchParams.get("preview") === "1";
-  const overview = buildShiftAccessOverview(identity.userId, { preview });
+  try {
+    await loadCurrentShifts();
+  } catch (err) {
+    return storageFailure("Who is on shift", err as Error);
+  }
+  const overview = buildShiftAccessOverview(identity.userId, { preview, sessionRole: identity.role, sessionHomeId: identity.homeId });
   return NextResponse.json({ data: overview });
 }

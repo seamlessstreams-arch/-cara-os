@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { staffNameOrText } from "@/lib/seed-data";
 import { PageShell } from "@/components/ui/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CheckCircle, AlertTriangle, Clock } from "lucide-react";
@@ -25,7 +26,7 @@ function IncidentCard({ profile }: { profile: IncidentRepairProfile }) {
       <div className="flex items-start justify-between gap-2">
         <div className="flex-1 min-w-0">
           <p className="font-semibold text-sm">{profile.incidentType}</p>
-          <p className="text-xs text-muted-foreground">{profile.incidentDate} · by {profile.reportedBy}</p>
+          <p className="text-xs text-muted-foreground">{profile.incidentDate} · by {staffNameOrText(profile.reportedBy)}</p>
         </div>
         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${cfg.bg} ${cfg.border} border ${cfg.text}`}>
           {cfg.label}

@@ -86,7 +86,7 @@ function useCreateTask() {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: () => careToast.actionFailed("Create task"),
+    onError: (err) => careToast.actionFailed("Create task", err),
   });
 }
 

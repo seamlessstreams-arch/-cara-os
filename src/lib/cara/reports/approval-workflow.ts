@@ -5,15 +5,16 @@
 //   draft → pending_review → approved → locked → archived
 //                          ↘ rejected (back to draft for edits)
 //
-// Every transition is validated, persisted, and audit-logged. When Supabase
-// is unavailable the functions return demo objects with the updated status
-// so the UI can render the full workflow in offline / preview mode.
+// Every transition is checked, stored and audited. One that isn't allowed, or
+// that somebody else has already made, is refused in words the screen can show.
 //
 // Server-side only — never import in client components.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { InputError } from "@/lib/http/input-error";
 import { createServerClient } from "@/lib/supabase/server";
 import type { ChildReport, ReportStatus } from "@/types/cara-reports";
+import { getReport } from "./report-generator";
 import { writeCaraAudit } from "@/lib/cara/audit/cara-audit";
 
 import { seedDay } from "@/lib/seed-date";
@@ -28,257 +29,119 @@ const VALID_TRANSITIONS: Record<ReportStatus, ReportStatus[]> = {
   archived: [],
 };
 
-function validateTransition(
-  currentStatus: ReportStatus,
-  targetStatus: ReportStatus,
-): void {
-  const allowed = VALID_TRANSITIONS[currentStatus];
-  if (!allowed || !allowed.includes(targetStatus)) {
-    throw new Error(
-      `Invalid status transition: ${currentStatus} → ${targetStatus}. ` +
-      `Allowed transitions from "${currentStatus}": ${allowed?.join(", ") || "none"}.`,
-    );
-  }
-}
+/** How to say what somebody tried to do to a report. */
+const DONE_TO_IT: Record<ReportStatus, string> = {
+  draft: "turned back into a draft", pending_review: "submitted for review", approved: "approved", rejected: "sent back",
+  locked: "locked", archived: "archived",
+};
 
-// ── Fetch Report Helper ───────────────────────────────────────────────────
-
-async function fetchReport(reportId: string): Promise<ChildReport | null> {
+async function fetchReport(reportId: string): Promise<ChildReport> {
   const sb = createServerClient();
-  if (!sb) return buildDemoReport(reportId, "draft");
+  if (!sb) return (await getReport(reportId))?.report ?? buildDemoReport(reportId, "draft");
 
-  const { data, error } = await sb.from("child_reports")
-    .select("*")
-    .eq("id", reportId)
-    .single();
-
-  if (error || !data) return null;
+  const { data, error } = await sb.from("child_reports").select("*").eq("id", reportId).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new InputError("That report can't be found.");
   return data as ChildReport;
 }
 
-// ── Update Report Helper ──────────────────────────────────────────────────
+/** Moves a report on, stores it and audits it. Only from the status it had when it
+ *  was read, so two people deciding at once can't overwrite each other. */
+async function move(
+  report: ChildReport, target: ReportStatus, actor: { userId: string; role?: string }, changes: Omit<Partial<ChildReport>, "created_at">,
+  event: { type: string; summary: string; metadata?: Record<string, unknown> },
+): Promise<ChildReport> {
+  if (!VALID_TRANSITIONS[report.status]?.includes(target)) {
+    const now = report.status === "pending_review" ? "waiting for review" : report.status === "draft" ? "a draft" : DONE_TO_IT[report.status];
+    throw new InputError(report.status === target ? `This report has already been ${DONE_TO_IT[target]}.` : `This report is ${now}, so it can't be ${DONE_TO_IT[target]}.`);
+  }
 
-async function updateReportStatus(
-  reportId: string,
-  updates: Partial<ChildReport>,
-): Promise<ChildReport | null> {
+  const next = { ...changes, status: target, updated_at: new Date().toISOString() };
   const sb = createServerClient();
+  if (!sb) return Object.assign(report, next);
 
-  if (!sb) {
-    // Demo mode — build a report with the updates applied
-    return buildDemoReport(reportId, (updates.status ?? "draft") as ReportStatus, updates);
-  }
+  const { data, error } = await sb.from("child_reports").update(next)
+    .eq("id", report.id).eq("status", report.status).select("*").maybeSingle();
+  if (error) throw error;
+  if (!data) throw new InputError("Somebody else has just changed this report. Please open it again.");
 
-  // Partial<ChildReport> may carry created_at, which the Update type forbids —
-  // strip it rather than widen the contract.
-  const { created_at: _createdAt, id: _id, ...updatable } = updates;
-  const { data, error } = await sb.from("child_reports")
-    .update(updatable)
-    .eq("id", reportId)
-    .select("*")
-    .single();
-
-  if (error || !data) {
-    console.error("[cara-approval] Failed to update report status:", error);
-    return null;
-  }
-
+  await writeCaraAudit({
+    organisationId: report.organisation_id, homeId: report.home_id, childId: report.child_id,
+    actorId: actor.userId, actorRole: actor.role, eventType: event.type, entityType: "report", entityId: report.id,
+    summary: event.summary, metadata: event.metadata,
+  });
   return data as ChildReport;
+}
+
+/** Sections Cara said a manager has to write or check, and nobody has yet. */
+async function sectionsStillNeeded(reportId: string): Promise<string[]> {
+  const full = await getReport(reportId);
+  return (full?.sections ?? []).filter((s) => s.evidence_status === "manager_input_required" && !s.manager_edited).map((s) => s.title);
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
 // SUBMIT FOR REVIEW
 // ══════════════════════════════════════════════════════════════════════════════
 
-export async function submitForReview(
-  reportId: string,
-  submittedBy: string,
-): Promise<ChildReport> {
+export async function submitForReview(reportId: string, submittedBy: string, role?: string): Promise<ChildReport> {
   const report = await fetchReport(reportId);
-  if (!report) throw new Error(`Report not found: ${reportId}`);
-
-  validateTransition(report.status, "pending_review");
-
-  const now = new Date().toISOString();
-  const updated = await updateReportStatus(reportId, {
-    status: "pending_review",
-    updated_at: now,
+  return move(report, "pending_review", { userId: submittedBy, role }, {}, {
+    type: "report_submitted_for_review", summary: `Report "${report.title}" submitted for review`,
   });
-
-  if (!updated) throw new Error(`Failed to submit report for review: ${reportId}`);
-
-  await writeCaraAudit({
-    organisationId: report.organisation_id,
-    homeId: report.home_id,
-    childId: report.child_id,
-    actorId: submittedBy,
-    eventType: "report_submitted_for_review",
-    entityType: "report",
-    entityId: reportId,
-    summary: `Report "${report.title}" submitted for review by ${submittedBy}`,
-  });
-
-  return updated;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
 // APPROVE REPORT
 // ══════════════════════════════════════════════════════════════════════════════
 
-export async function approveReport(
-  reportId: string,
-  approvedBy: string,
-  reviewNote?: string,
-): Promise<ChildReport> {
+export async function approveReport(reportId: string, approvedBy: string, reviewNote?: string, role?: string): Promise<ChildReport> {
   const report = await fetchReport(reportId);
-  if (!report) throw new Error(`Report not found: ${reportId}`);
-
-  validateTransition(report.status, "approved");
-
+  const needed = report.status === "pending_review" ? await sectionsStillNeeded(reportId) : [];
+  if (needed.length > 0) {
+    throw new InputError(`This report can't be approved until somebody has written: ${needed.join(", ")}.`);
+  }
   const now = new Date().toISOString();
-  const updated = await updateReportStatus(reportId, {
-    status: "approved",
-    approved_by: approvedBy,
-    approved_at: now,
-    reviewed_by: approvedBy,
-    reviewed_at: now,
-    review_notes: reviewNote ?? null,
-    rejection_reason: null,
-    updated_at: now,
+  return move(report, "approved", { userId: approvedBy, role }, {
+    approved_by: approvedBy, approved_at: now, reviewed_by: approvedBy, reviewed_at: now,
+    review_notes: reviewNote?.trim() || null, rejection_reason: null,
+  }, {
+    type: "report_approved", summary: `Report "${report.title}" approved`, metadata: reviewNote ? { reviewNote } : undefined,
   });
-
-  if (!updated) throw new Error(`Failed to approve report: ${reportId}`);
-
-  await writeCaraAudit({
-    organisationId: report.organisation_id,
-    homeId: report.home_id,
-    childId: report.child_id,
-    actorId: approvedBy,
-    eventType: "report_approved",
-    entityType: "report",
-    entityId: reportId,
-    summary: `Report "${report.title}" approved by ${approvedBy}`,
-    metadata: reviewNote ? { reviewNote } : undefined,
-  });
-
-  return updated;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
 // REJECT REPORT
 // ══════════════════════════════════════════════════════════════════════════════
 
-export async function rejectReport(
-  reportId: string,
-  rejectedBy: string,
-  reason: string,
-): Promise<ChildReport> {
+export async function rejectReport(reportId: string, rejectedBy: string, reason: string, role?: string): Promise<ChildReport> {
   const report = await fetchReport(reportId);
-  if (!report) throw new Error(`Report not found: ${reportId}`);
-
-  validateTransition(report.status, "rejected");
-
-  if (!reason || reason.trim().length === 0) {
-    throw new Error("A rejection reason is required when rejecting a report.");
-  }
-
-  const now = new Date().toISOString();
-  const updated = await updateReportStatus(reportId, {
-    status: "rejected",
-    reviewed_by: rejectedBy,
-    reviewed_at: now,
-    rejection_reason: reason,
-    approved_by: null,
-    approved_at: null,
-    updated_at: now,
-  });
-
-  if (!updated) throw new Error(`Failed to reject report: ${reportId}`);
-
-  await writeCaraAudit({
-    organisationId: report.organisation_id,
-    homeId: report.home_id,
-    childId: report.child_id,
-    actorId: rejectedBy,
-    eventType: "report_rejected",
-    entityType: "report",
-    entityId: reportId,
-    summary: `Report "${report.title}" rejected by ${rejectedBy}: ${reason}`,
-    metadata: { reason },
-  });
-
-  return updated;
+  const why = reason?.trim();
+  if (!why) throw new InputError("Please say what needs changing.");
+  return move(report, "rejected", { userId: rejectedBy, role }, {
+    reviewed_by: rejectedBy, reviewed_at: new Date().toISOString(), rejection_reason: why, approved_by: null, approved_at: null,
+  }, { type: "report_rejected", summary: `Report "${report.title}" sent back: ${why}`, metadata: { reason: why } });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
 // LOCK REPORT
 // ══════════════════════════════════════════════════════════════════════════════
 
-export async function lockReport(
-  reportId: string,
-  lockedBy: string,
-): Promise<ChildReport> {
+export async function lockReport(reportId: string, lockedBy: string, role?: string): Promise<ChildReport> {
   const report = await fetchReport(reportId);
-  if (!report) throw new Error(`Report not found: ${reportId}`);
-
-  validateTransition(report.status, "locked");
-
-  const now = new Date().toISOString();
-  const updated = await updateReportStatus(reportId, {
-    status: "locked",
-    locked_by: lockedBy,
-    locked_at: now,
-    updated_at: now,
+  return move(report, "locked", { userId: lockedBy, role }, { locked_by: lockedBy, locked_at: new Date().toISOString() }, {
+    type: "report_locked", summary: `Report "${report.title}" locked. No further edits are permitted.`,
   });
-
-  if (!updated) throw new Error(`Failed to lock report: ${reportId}`);
-
-  await writeCaraAudit({
-    organisationId: report.organisation_id,
-    homeId: report.home_id,
-    childId: report.child_id,
-    actorId: lockedBy,
-    eventType: "report_locked",
-    entityType: "report",
-    entityId: reportId,
-    summary: `Report "${report.title}" locked by ${lockedBy}. No further edits are permitted.`,
-  });
-
-  return updated;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ARCHIVE REPORT
 // ══════════════════════════════════════════════════════════════════════════════
 
-export async function archiveReport(
-  reportId: string,
-): Promise<ChildReport> {
+export async function archiveReport(reportId: string, archivedBy?: string, role?: string): Promise<ChildReport> {
   const report = await fetchReport(reportId);
-  if (!report) throw new Error(`Report not found: ${reportId}`);
-
-  validateTransition(report.status, "archived");
-
-  const now = new Date().toISOString();
-  const updated = await updateReportStatus(reportId, {
-    status: "archived",
-    updated_at: now,
+  return move(report, "archived", { userId: archivedBy ?? report.locked_by ?? "system", role }, {}, {
+    type: "report_archived", summary: `Report "${report.title}" archived.`,
   });
-
-  if (!updated) throw new Error(`Failed to archive report: ${reportId}`);
-
-  await writeCaraAudit({
-    organisationId: report.organisation_id,
-    homeId: report.home_id,
-    childId: report.child_id,
-    actorId: report.locked_by ?? "system",
-    eventType: "report_archived",
-    entityType: "report",
-    entityId: reportId,
-    summary: `Report "${report.title}" archived.`,
-  });
-
-  return updated;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

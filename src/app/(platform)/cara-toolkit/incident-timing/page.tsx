@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import type { IncidentTimingAnalysis, PeriodCount, TimePeriod } from "@/lib/cara-visual-toolkit/types";
+import { formatRate } from "@/lib/metrics/rate";
 
 async function fetchIncidentTiming(): Promise<IncidentTimingAnalysis> {
   const res = await fetch("/api/v1/cara-toolkit/incident-timing");
@@ -66,7 +67,7 @@ function PeriodBar({ period, maxCount }: { period: PeriodCount; maxCount: number
         </div>
         <div className="text-right">
           <span className="text-2xl font-bold text-slate-800">{period.count}</span>
-          <p className="text-xs text-slate-400">{period.pct}%</p>
+          <p className="text-xs text-slate-400">{formatRate(period.pct)}</p>
         </div>
       </div>
 

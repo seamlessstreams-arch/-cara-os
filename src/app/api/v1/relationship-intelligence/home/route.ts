@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db";
 import { getStaffName, getYPName } from "@/lib/seed-data";
 import { buildHomeRelationshipOverview } from "@/lib/relationship-intelligence/home-overview";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(_req: NextRequest) {
   try {
+    await knowPeople();
     const [behaviourLogList, childPaceProfilesList, debriefRecordsList, educationRecordsList, familyTimeSessionsList, incidentsList, keyWorkingSessionsList, lacReviewsList, missingEpisodesList, positiveAchievementsList, returnInterviewsList, youngPeopleList] = await Promise.all([
       dal.behaviourLog.findAll(),
       dal.childPaceProfiles.findAll(),

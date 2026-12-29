@@ -4,45 +4,50 @@
 //        for extra cover (over the norm), flipping it from "explain" to "logged"
 // Published shifts UNION pattern projections (published wins), minus anyone on
 // approved leave / sickness, analysed against the home staffing policy.
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { dal } from "@/lib/db";
-import { generateId, todayStr } from "@/lib/utils";
-import { computeStaffingCoverFromStore, addDays } from "@/lib/rota/compute-cover";
+import { addDays, generateId, todayStr } from "@/lib/utils";
+import { computeStaffingCoverFromStore } from "@/lib/rota/compute-cover";
 import type { ShiftCoverNote } from "@/lib/rota/rota-seeds";
 import { readJsonBody } from "@/lib/http/read-json";
+import { saving, storageFailure } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
 const COVER_REASONS = new Set(["shadow_shift", "induction", "training", "child_plan_adjustment", "extra_support", "higher_ratio", "other"]);
 
-// The store→cover mapping lives in @/lib/rota/compute-cover so Ask CARA and
-// this API share ONE rota-safety read.
-const computeCover = computeStaffingCoverFromStore;
-
-/** Compose exactly the collections computeCover's Pick requires, via the dal.
- *  Called fresh after any write so the recompute reflects the new state. */
-async function loadCoverShape() {
-  const [leaveRequests, shiftCoverNotes, shiftPatterns, shifts, staff, staffSicknessRecords, staffingPolicy] = await Promise.all([
-    dal.leave.findAll(), dal.shiftCoverNotes.findAll(), dal.shiftPatterns.findAll(),
-    dal.shifts.findAll(), dal.staff.findAll(), dal.staffSicknessRecords.findAll(), dal.staffingPolicy.get(),
-  ]);
-  return { leaveRequests, shiftCoverNotes, shiftPatterns, shifts, staff, staffSicknessRecords, staffingPolicy };
+/** The cover picture as it stands now, a fortnight unless told otherwise. The
+ *  store→cover mapping lives in @/lib/rota/compute-cover so Ask CARA and this API
+ *  share ONE rota-safety read. */
+async function cover(askedFrom: unknown, askedTo: unknown): Promise<NextResponse> {
+  const from = String(askedFrom || todayStr());
+  const to = String(askedTo || addDays(from, 13));
+  try {
+    const [leaveRequests, shiftCoverNotes, shiftPatterns, shifts, staff, staffSicknessRecords, staffingPolicy] = await Promise.all([
+      dal.leave.findAll(), dal.shiftCoverNotes.findAll(), dal.shiftPatterns.findAll(),
+      dal.shifts.findBetween(from, to), dal.staff.findAll(), dal.staffSicknessRecords.findAll(), dal.staffingPolicy.get(),
+    ]);
+    const shape = { leaveRequests, shiftCoverNotes, shiftPatterns, shifts, staff, staffSicknessRecords, staffingPolicy };
+    return NextResponse.json({ data: computeStaffingCoverFromStore(shape, from, to) });
+  } catch (err) {
+    return storageFailure("Staffing cover", err as Error);
+  }
 }
 
 export async function GET(req: Request) {
-  const url = new URL(req.url);
-  const today = todayStr();
-  const from = url.searchParams.get("from") || today;
-  const to = url.searchParams.get("to") || addDays(today, 13);
-  return NextResponse.json({ data: computeCover(await loadCoverShape(), from, to) });
+  const { searchParams } = new URL(req.url);
+  return cover(searchParams.get("from"), searchParams.get("to"));
 }
 
-export async function POST(req: Request) {
-  let body: Record<string, unknown> = {};
-  const __parsed2 = await readJsonBody(req);
-  if (!__parsed2.ok) return __parsed2.response;
-  try { body = __parsed2.data; } catch { body = {}; }
+export const POST = saving("This reason", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_ROTA);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const { data: body } = parsed;
 
   const date = String(body.date ?? "").slice(0, 10);
   const period = body.period === "night" ? "night" : "day";
@@ -56,36 +61,30 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "A recognised reason is required." }, { status: 400 });
   }
 
-  const recorded_by = req.headers.get("cs_user_id") || "system";
   const note: ShiftCoverNote = {
     id: generateId("covernote"),
     date,
     period,
     reason,
     comment,
-    recorded_by,
+    recorded_by: auth.userId,
     created_at: new Date().toISOString(),
     home_id: tenantHomeId(),
   };
 
-  // One reason per date+period — replace any existing so re-logging updates it.
-  await dal.shiftCoverNotes.removeByDatePeriod(date, period);
-  await dal.shiftCoverNotes.create(note);
-
-  // Recompute over the same fortnight so the row flips to "logged" in the response.
-  const from = String(body.from ?? "") || todayStr();
-  const to = String(body.to ?? "") || addDays(from, 13);
-  return NextResponse.json({ data: computeCover(await loadCoverShape(), from, to), note });
-}
+  await dal.shiftCoverNotes.save(note);
+  return cover(body.from, body.to);
+});
 
 // PATCH /api/v1/staffing-cover { min_day, min_night, expected_day, expected_night,
 // waking_night_required, from?, to? } — update the home staffing policy
 // ("updatable for need / risk") and recompute the forward picture.
-export async function PATCH(req: Request) {
-  let body: Record<string, unknown> = {};
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  try { body = __parsed.data; } catch { body = {}; }
+export const PATCH = saving("The staffing policy", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_ROTA);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const { data: body } = parsed;
 
   const cur = (((await dal.staffingPolicy.get()) ?? {}));
   const intOr = (v: unknown, fallback: number) => {
@@ -101,8 +100,5 @@ export async function PATCH(req: Request) {
     waking_night_required: typeof body.waking_night_required === "boolean" ? body.waking_night_required : !!cur.waking_night_required,
   };
   await dal.staffingPolicy.set(next);
-
-  const from = String(body.from ?? "") || todayStr();
-  const to = String(body.to ?? "") || addDays(from, 13);
-  return NextResponse.json({ data: computeCover(await loadCoverShape(), from, to) });
-}
+  return cover(body.from, body.to);
+});

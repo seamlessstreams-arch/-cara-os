@@ -12,6 +12,7 @@
 // type carries none); emergency rows carry only operational detail.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { RecordingError } from "./recording";
 import { createServerClient, isSupabaseEnabled } from "./server";
 import type { SignInVerification } from "@/lib/attendance/presence-verification";
 import type { EmergencyAlert } from "@/lib/staffing/emergency-types";
@@ -49,17 +50,20 @@ export function persistEmergencyAlert(a: EmergencyAlert) {
   });
 }
 
-/** Active emergency alerts for a home, live (Supabase). Empty when Supabase is
- *  off — the route falls back to the in-memory store in demo. Mirrors the store
- *  findActive filter: home_id + status "active". */
-export async function getActiveEmergencyAlerts(homeId: string): Promise<EmergencyAlert[]> {
-  if (!isSupabaseEnabled()) return [];
+/** Every alert this home has raised. Throws when they can't be read: an empty list
+ *  would tell the screens that no emergency is going on. */
+export async function readEmergencyAlerts(homeId: string): Promise<EmergencyAlert[]> {
+  return read<EmergencyAlert>("emergency_alerts", (q) => q.eq("home_id", homeId));
+}
+
+export async function readSignInVerifications(homeId: string, since: string): Promise<SignInVerification[]> {
+  return read<SignInVerification>("sign_in_verifications", (q) => q.eq("home_id", homeId).gte("created_at", since));
+}
+
+async function read<T>(table: string, filter: (query: SB) => SB): Promise<T[]> {
   const s = sb();
   if (!s) return [];
-  try {
-    const { data } = await s.from("emergency_alerts").select("*").eq("home_id", homeId).eq("status", "active");
-    return (data ?? []) as unknown as EmergencyAlert[];
-  } catch {
-    return [];
-  }
+  const { data, error } = await filter(s.from(table).select("*"));
+  if (error) throw new RecordingError(table, error);
+  return data as T[];
 }

@@ -4,7 +4,8 @@ import { dal } from "@/lib/db/dal";
 import { todayStr } from "@/lib/utils";
 import { readJsonBody } from "@/lib/http/read-json";
 import { withShiftAccess } from "@/lib/permissions/with-shift-access";
-import { auditFromRequest, getRecordAuditTrail } from "@/lib/audit/audit-recorder";
+import { auditFromRequest, readAuditTrail } from "@/lib/audit/audit-recorder";
+import { logRecordingFailure } from "@/lib/supabase/recording";
 
 export const dynamic = "force-dynamic";
 
@@ -70,9 +71,9 @@ async function getYoungPerson(
       care_forms:      careForms.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5),
       recent_log:      dailyLog,
       // Field-level change history for this child's record (edits + archive),
-      // newest first. Always-on in demo (in-memory trail); durable via
-      // cs_audit_log when Supabase is enabled.
-      audit_trail:     getRecordAuditTrail({ entityType: "young_person", entityId: id, limit: 25 }),
+      // newest first. Null means it could not be read, not that nothing changed.
+      audit_trail:     await readAuditTrail({ entityType: "young_person", entityId: id, limit: 25 }, null)
+        .catch((err) => { logRecordingFailure("change history of a child's record", err); return null; }),
     },
     meta: {
       today,

@@ -19,7 +19,7 @@
 import { describe, it, expect } from "vitest";
 import { CaraApprovalEngine } from "@/lib/cara/approval/approval-engine";
 import { processBuildingCheckFail, processVehicleDefect } from "@/lib/db/linked-updates";
-import { db } from "@/lib/db/store";
+import { db, getStore } from "@/lib/db/store";
 
 // ── Approval submission ─────────────────────────────────────────────────────
 
@@ -52,47 +52,34 @@ describe("submitting a draft for review records who submitted it", () => {
 
 // ── Automation credit ───────────────────────────────────────────────────────
 
-// The credit itself cannot be asserted here, and that is worth stating rather
-// than faking: trackTimeSaved reaches the store through a lazy
-// require("@/lib/db/store") — needed because the store imports this module —
-// and that require silently no-ops under vitest. It is wrapped in `catch {}`,
-// so nothing surfaces. The EXISTING sibling handlers were checked and behave
-// identically (processIncidentCreated records nothing here either), and a
-// vi.mock of the store does not reach the require. So this is a pre-existing
-// limit of the test environment, not a property of the change.
-//
-// What these do assert is that the handlers still complete and still perform
-// their visible work, which is the regression risk of adding calls to them.
+/** What Cara credits itself with for this member of staff. */
+const creditedTo = (staffId: string) => getStore().timeSaved.filter((t) => t.staff_id === staffId).length;
 
-// These handlers are async now: they resolve the assignee from the dal rather
-// than naming a seeded person, and write the notification through the dal so it
-// survives a restart. With Supabase off the dal falls through to the in-memory
-// store, so the assertion below still observes the write — it just has to await
-// it first. Calling them without awaiting asserted before the promise settled.
-describe("linked-update handlers still do their visible work", () => {
-  it("a failed building check still raises a task and a notification", async () => {
+describe("linked-update handlers do their visible work, and credit it", () => {
+  it("a failed building check raises a task and a notification", async () => {
     const before = db.notifications.findAll().length;
+    const credited = creditedTo("staff_edward");
 
-    await expect(
-      processBuildingCheckFail(
-        "bchk_x", "fire_safety", "stairwell", "critical",
-        "Clear the obstruction and re-check.", "staff_edward", "home_oak",
-      ),
-    ).resolves.not.toThrow();
+    const outcome = await processBuildingCheckFail(
+      "bchk_x", "fail", "fire_safety", "stairwell", "critical",
+      "Clear the obstruction and re-check.", "staff_edward",
+    );
 
+    expect(outcome.failed).toEqual([]);
     expect(db.notifications.findAll().length).toBe(before + 1);
+    expect(creditedTo("staff_edward")).toBe(credited + 2); // the task and the alert
   });
 
-  it("a vehicle defect still raises a task and a notification", async () => {
+  it("a vehicle defect takes the vehicle off the road and raises a task and a notification", async () => {
+    const vehicle = db.vehicles.findAll()[0];
     const before = db.notifications.findAll().length;
+    const credited = creditedTo("staff_edward");
 
-    await expect(
-      processVehicleDefect(
-        "veh_x", "AB12 CDE", "Nearside tyre below limit.", "fail",
-        "staff_edward", "home_oak",
-      ),
-    ).resolves.not.toThrow();
+    const outcome = await processVehicleDefect("vchk_x", vehicle, "Nearside tyre below limit.", "fail", "staff_edward");
 
+    expect(outcome.failed).toEqual([]);
     expect(db.notifications.findAll().length).toBe(before + 1);
+    expect(db.vehicles.findAll().find((v) => v.id === vehicle.id)?.status).toBe("restricted");
+    expect(creditedTo("staff_edward")).toBe(credited + 2);
   });
 });

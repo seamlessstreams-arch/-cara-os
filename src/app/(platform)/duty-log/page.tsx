@@ -35,6 +35,7 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 
 import { api } from "@/hooks/use-api";
 import { EmptyState } from "@/components/ui/empty-state";
+import type { NewRecord } from "@/types/new-record";
 /* ── data hooks (inlined from use-duty-log-entries) ────────────────────────── */
 
 const DUTY_LOG_ENTRIES_KEY = "duty-log-entries";
@@ -50,7 +51,7 @@ function useDutyLogEntries() {
 function useCreateDutyLogEntry() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<DutyLogEntry>) =>
+    mutationFn: (data: NewRecord<DutyLogEntry>) =>
       api.post(DUTY_LOG_ENTRIES_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [DUTY_LOG_ENTRIES_KEY] }),
   });
@@ -102,6 +103,35 @@ export default function DutyLogPage() {
     setFormPriority("routine");
     setFormDescription("");
     setFormActionTaken("");
+  };
+
+  const saveEntry = () => {
+    const description = formDescription.trim();
+    if (!formDate || !formTime || !formShift || !formCategory || !description) {
+      toast.error("Please fill in the date, time, shift, category and description.");
+      return;
+    }
+    createEntry.mutate({
+      date: formDate,
+      time: formTime,
+      shift: formShift,
+      category: formCategory,
+      priority: formPriority,
+      recorded_by: currentUserId(),
+      description,
+      action_taken: formActionTaken.trim(),
+      // This form doesn't ask about these.
+      young_person_ids: [],
+      follow_up_required: false,
+      follow_up_notes: "",
+      manager_notified: false,
+      linked_records: [],
+      witnessed_by: null,
+      signed_off: false,
+      signed_off_by: null,
+    }, {
+      onSuccess: () => { toast.success("Duty log entry created"); setDialogOpen(false); resetForm(); },
+    });
   };
 
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
@@ -250,10 +280,12 @@ export default function DutyLogPage() {
                   <FlatListRowDetail>
                     <p className="text-sm">{r.description}</p>
 
-                    <div className="rounded-lg bg-[--cs-info-bg] border border-[--cs-info-soft] p-3">
-                      <p className="text-xs font-semibold text-[--cs-info] mb-1">Action Taken</p>
-                      <p className="text-sm text-[--cs-info]">{r.action_taken}</p>
-                    </div>
+                    {r.action_taken && (
+                      <div className="rounded-lg bg-[--cs-info-bg] border border-[--cs-info-soft] p-3">
+                        <p className="text-xs font-semibold text-[--cs-info] mb-1">Action Taken</p>
+                        <p className="text-sm text-[--cs-info]">{r.action_taken}</p>
+                      </div>
+                    )}
 
                     {r.follow_up_required && (
                       <div className="rounded-lg bg-[--cs-warning-bg] border border-[--cs-warning-soft] p-3">
@@ -305,20 +337,20 @@ export default function DutyLogPage() {
           <DialogHeader><DialogTitle>New Duty Log Entry</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
-              <div><Label htmlFor="0382-date">Date</Label><Input id="0382-date" type="date" value={formDate} onChange={e => setFormDate(e.target.value)} /></div>
-              <div><Label htmlFor="0382-time">Time</Label><Input id="0382-time" type="time" value={formTime} onChange={e => setFormTime(e.target.value)} /></div>
+              <div><Label htmlFor="0382-date">Date *</Label><Input id="0382-date" type="date" value={formDate} onChange={e => setFormDate(e.target.value)} /></div>
+              <div><Label htmlFor="0382-time">Time *</Label><Input id="0382-time" type="time" value={formTime} onChange={e => setFormTime(e.target.value)} /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div><Label htmlFor="0382-shift">Shift</Label><Select value={formShift} onValueChange={v => setFormShift(v as DutyLogShift)}><SelectTrigger id="0382-shift"><SelectValue placeholder="Select shift" /></SelectTrigger><SelectContent>{(Object.entries(DUTY_LOG_SHIFT_LABEL) as [DutyLogShift, string][]).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent></Select></div>
-              <div><Label htmlFor="0382-category-2">Category</Label><Select value={formCategory} onValueChange={v => setFormCategory(v as DutyLogCategory)}><SelectTrigger id="0382-category-2"><SelectValue placeholder="Select category" /></SelectTrigger><SelectContent>{(Object.entries(DUTY_LOG_CATEGORY_LABEL) as [DutyLogCategory, string][]).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent></Select></div>
+              <div><Label htmlFor="0382-shift">Shift *</Label><Select value={formShift} onValueChange={v => setFormShift(v as DutyLogShift)}><SelectTrigger id="0382-shift"><SelectValue placeholder="Select shift" /></SelectTrigger><SelectContent>{(Object.entries(DUTY_LOG_SHIFT_LABEL) as [DutyLogShift, string][]).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent></Select></div>
+              <div><Label htmlFor="0382-category-2">Category *</Label><Select value={formCategory} onValueChange={v => setFormCategory(v as DutyLogCategory)}><SelectTrigger id="0382-category-2"><SelectValue placeholder="Select category" /></SelectTrigger><SelectContent>{(Object.entries(DUTY_LOG_CATEGORY_LABEL) as [DutyLogCategory, string][]).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent></Select></div>
             </div>
             <div><Label htmlFor="0382-priority-2">Priority</Label><Select value={formPriority} onValueChange={v => setFormPriority(v as DutyLogPriority)}><SelectTrigger id="0382-priority-2"><SelectValue /></SelectTrigger><SelectContent>{(["routine", "important", "urgent", "critical"] as DutyLogPriority[]).map(p => <SelectItem key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</SelectItem>)}</SelectContent></Select></div>
-            <div><Label htmlFor="0382-description">Description</Label><Textarea id="0382-description" rows={3} placeholder="What happened…" value={formDescription} onChange={e => setFormDescription(e.target.value)} /></div>
+            <div><Label htmlFor="0382-description">Description *</Label><Textarea id="0382-description" rows={3} placeholder="What happened…" value={formDescription} onChange={e => setFormDescription(e.target.value)} /></div>
             <div><Label htmlFor="0382-action-taken">Action Taken</Label><Textarea id="0382-action-taken" rows={2} placeholder="What was done…" value={formActionTaken} onChange={e => setFormActionTaken(e.target.value)} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button disabled={createEntry.isPending} onClick={() => { createEntry.mutate({ date: formDate, time: formTime, shift: formShift as DutyLogShift, category: formCategory as DutyLogCategory, priority: formPriority, recorded_by: currentUserId(), young_person_ids: [], description: formDescription, action_taken: formActionTaken, follow_up_required: false, follow_up_notes: "", manager_notified: false, linked_records: [], witnessed_by: null, signed_off: false, signed_off_by: null }, { onSuccess: () => { toast.success("Duty log entry created"); setDialogOpen(false); resetForm(); }, onError: () => toast.error("Failed to create duty log entry") }); }}>{createEntry.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Creating...</> : "Save Entry"}</Button>
+            <Button disabled={createEntry.isPending} onClick={saveEntry}>{createEntry.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Creating...</> : "Save Entry"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

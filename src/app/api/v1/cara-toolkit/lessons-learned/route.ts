@@ -13,6 +13,8 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import { dal } from "@/lib/db";
 import { below, meets, rateOf } from "@/lib/metrics/rate";
+import { knowPeople } from "@/lib/people/know-people";
+import { getStaffName } from "@/lib/seed-data";
 import { todayStr } from "@/lib/utils";
 import type {
   LessonsLearnedAnalysis,
@@ -74,6 +76,7 @@ function childInitials(yp: any): string {
 }
 
 export async function GET() {
+  await knowPeople();
   const [incidentsList, reflectiveSupervisionsList, reg44VisitReportsList, youngPeopleList] = await Promise.all([
       dal.incidents.findAll(),
       dal.reflectiveSupervisions.findAll(),
@@ -134,7 +137,7 @@ export async function GET() {
       actionRequired: !!(hasLesson || hasOversight),
       actionDescription,
       actionStatus,
-      actionOwner: inc.oversight_by ?? null,
+      actionOwner: inc.oversight_by ? getStaffName(inc.oversight_by) : null,
       actionDueDate: null,
       evidenceOfChange: inc.status === "closed" ? "Incident closed — review oversight note for evidence of change." : null,
       childId:      inc.child_id ?? null,

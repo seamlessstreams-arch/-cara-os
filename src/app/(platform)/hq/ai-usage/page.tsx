@@ -4,6 +4,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { HqBoundaryNote, HqStat } from "@/components/hq/hq-bits";
 import type { HqAiSummary } from "@/lib/engines/platform-hq-engine";
@@ -169,7 +170,7 @@ export default function HqAiUsagePage() {
           <div className="grid gap-4 sm:grid-cols-3">
             <HqStat
               label="AI calls avoided"
-              value={gLoading ? "—" : g && g.total > 0 ? `${g.avoided_pct}%` : "—"}
+              value={gLoading ? "—" : g && g.total > 0 ? `${formatRate(g.avoided_pct)}` : "—"}
               hint={
                 g && g.total > 0
                   ? `${g.avoided_calls.toLocaleString()} of ${g.total.toLocaleString()} answered without a model`

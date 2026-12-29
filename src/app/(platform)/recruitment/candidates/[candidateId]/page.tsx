@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import { currentUserId } from "@/lib/auth/current-user";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { PageShell } from "@/components/layout/page-shell";
@@ -39,9 +38,9 @@ import { Input } from "@/components/ui/input";
 import { cn, formatDate, todayStr } from "@/lib/utils";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
-import { useAuthContext } from "@/contexts/auth-context";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
+import { getStaffName } from "@/lib/seed-data";
 
 // ── Inlined from use-recruitment ─────────────────────────────────────────────
 
@@ -195,7 +194,6 @@ interface RecruitmentAuditEntry {
   candidate_id: string;
   event_type: string;
   actor: string;
-  actor_role: string;
   summary: string;
   changes: Record<string, { old: unknown; new: unknown }> | null;
   performed_at: string;
@@ -338,8 +336,8 @@ function useUpdateReference() {
 function useUpdateOffer() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ candidateId, action, by }: { candidateId: string; action: string; by?: string }) =>
-      api.patch<{ data: unknown }>("/recruitment/offers", { candidate_id: candidateId, action, by }),
+    mutationFn: ({ candidateId, action }: { candidateId: string; action: string }) =>
+      api.patch<{ data: unknown }>("/recruitment/offers", { candidate_id: candidateId, action }),
     onSuccess: (_result, variables) => {
       qc.invalidateQueries({ queryKey: ["recruitment"] });
       qc.invalidateQueries({ queryKey: ["recruitment", variables.candidateId] });
@@ -482,7 +480,6 @@ const TABS: { id: Tab; label: string }[] = [
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function CandidateDetailPage() {
-  const { currentUser } = useAuthContext();
   const params = useParams();
   const candidateId = params?.candidateId as string;
   const { data, isLoading, error, refetch } = useCandidate(candidateId);
@@ -511,11 +508,7 @@ export default function CandidateDetailPage() {
     updateCheck.mutate({
       checkId: check.id,
       candidateId,
-      data: {
-        status: "verified",
-        verified_by: currentUser?.id ?? "",
-        verified_at: new Date().toISOString(),
-      },
+      data: { status: "verified" },
     });
   }
 
@@ -529,8 +522,7 @@ export default function CandidateDetailPage() {
         concern_flag: true,
         concern_notes: flagConcern.notes,
       },
-    });
-    setFlagConcern(null);
+    }, { onSuccess: () => setFlagConcern(null) });
   }
 
   function handleOverrideSubmit() {
@@ -542,8 +534,7 @@ export default function CandidateDetailPage() {
         status: "override_approved",
         override_reason: requestOverride.reason,
       },
-    });
-    setRequestOverride(null);
+    }, { onSuccess: () => setRequestOverride(null) });
   }
 
   function handleChaseReference(ref: RecruitmentReference) {
@@ -592,13 +583,12 @@ export default function CandidateDetailPage() {
           setAddRefForm({ referee_name: "", referee_org: "", referee_role: "", referee_email: "", relationship: "employer", is_most_recent_employer: false });
           setAddRefError("");
         },
-        onError: () => setAddRefError("Failed to add reference. Please try again."),
       }
     );
   }
 
   function handleGrantFinalClearance() {
-    updateOffer.mutate({ candidateId, action: "grant_final_clearance", by: currentUser?.id ?? currentUserId() });
+    updateOffer.mutate({ candidateId, action: "grant_final_clearance" });
   }
 
   if (isLoading) return (
@@ -955,7 +945,7 @@ export default function CandidateDetailPage() {
                             <div><span className="text-[var(--cs-text-muted)]">Received</span><div className="font-medium text-[var(--cs-text-secondary)]">{formatDate(check.received_date)}</div></div>
                           )}
                           {check.verified_at && (
-                            <div><span className="text-[var(--cs-text-muted)]">Verified</span><div className="font-medium text-[var(--cs-text-secondary)]">{formatDate(check.verified_at)} by {check.verified_by}</div></div>
+                            <div><span className="text-[var(--cs-text-muted)]">Verified</span><div className="font-medium text-[var(--cs-text-secondary)]">{formatDate(check.verified_at)} by {getStaffName(check.verified_by ?? "")}</div></div>
                           )}
                           {check.certificate_number && (
                             <div><span className="text-[var(--cs-text-muted)]">Certificate #</span><div className="font-mono font-medium text-[var(--cs-text-secondary)]">{check.certificate_number}</div></div>
@@ -1409,7 +1399,7 @@ export default function CandidateDetailPage() {
                             <span className="text-[10px] text-[var(--cs-text-muted)]">{formatDate(entry.performed_at)}</span>
                           </div>
                           <div className="text-[10px] text-[var(--cs-text-muted)] mt-0.5">{entry.summary}</div>
-                          <div className="text-[10px] text-[var(--cs-text-muted)]">{entry.actor}</div>
+                          <div className="text-[10px] text-[var(--cs-text-muted)]">{entry.actor === "referee_via_secure_link" ? "The referee, by secure link" : getStaffName(entry.actor)}</div>
                         </div>
                       </div>
                     ))}

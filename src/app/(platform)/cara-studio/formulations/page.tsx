@@ -10,6 +10,7 @@
 
 import React, { useState } from "react";
 import { PageShell } from "@/components/ui/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
@@ -137,7 +138,7 @@ export default function FormulationsPage() {
                 {current.status === "approved" ? "Approved" : "Draft"}
               </Badge>
               <span className="text-[10px] text-[var(--cs-text-muted)]">Framework: {current.framework.replace(/_/g, " ")}</span>
-              {current.approvedBy && <span className="text-[10px] text-[var(--cs-text-muted)]">Approved by {current.approvedBy}</span>}
+              {current.approvedBy && <span className="text-[10px] text-[var(--cs-text-muted)]">Approved by {staffNameOrText(current.approvedBy)}</span>}
               <span className="text-[10px] text-[var(--cs-text-muted)]">Updated: {new Date(current.updatedAt).toLocaleDateString("en-GB")}</span>
             </div>
 

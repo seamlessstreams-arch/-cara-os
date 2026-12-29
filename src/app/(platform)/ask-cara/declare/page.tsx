@@ -27,7 +27,7 @@ const MANAGEMENT = new Set(["registered_manager", "deputy_manager", "responsible
 type DeclarationResult = { declaration: Record<string, unknown>; acknowledgement: string };
 
 export default function DeclarePage() {
-  const { currentUser, currentRole } = useAuthContext();
+  const { currentRole } = useAuthContext();
   const isManager = MANAGEMENT.has(String(currentRole));
   const [declarationType, setDeclarationType] = useState<DeclType>("no");
   const [declaredTaskType, setTask] = useState("");
@@ -44,7 +44,7 @@ export default function DeclarePage() {
       apiFetch<{ data?: DeclarationResult }>("/api/v1/ask-cara/declaration", {
         method: "POST",
         headers: { "x-user-role": String(currentRole) },
-        body: JSON.stringify({ userId: currentUser?.full_name, role: currentRole, declarationType, declaredTaskType, toolName, confidentialDataEntered: confidential, outputCopiedIntoCara: copied, explanation }),
+        body: JSON.stringify({ declarationType, declaredTaskType, toolName, confidentialDataEntered: confidential, outputCopiedIntoCara: copied, explanation }),
       }),
     onSuccess: (d) => setResult(d.data ?? null),
   });
@@ -165,7 +165,7 @@ function ManagerReviewQueue({ role }: { role: string }) {
         <div className="space-y-2">
           {pending.map((d) => (
             <div key={String(d.id)} className="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-sm">
-              <p className="text-[var(--cs-navy,#1e293b)]"><span className="font-semibold">{String(d.userId || "Staff")}</span> · {String(d.declaredTaskType || "unspecified task")}{d.confidentialDataEntered ? " · ⚠ confidential data entered" : ""}</p>
+              <p className="text-[var(--cs-navy,#1e293b)]"><span className="font-semibold">{String(d.declaredByName || "Staff")}</span> · {String(d.declaredTaskType || "unspecified task")}{d.confidentialDataEntered ? " · ⚠ confidential data entered" : ""}</p>
               <div className="mt-1.5 flex gap-2">
                 <button disabled={review.isPending} onClick={() => review.mutate({ id: String(d.id), outcome: "no_concern" })} className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[11px] text-white disabled:opacity-60">No concern</button>
                 <button disabled={review.isPending} onClick={() => review.mutate({ id: String(d.id), outcome: "guidance_given" })} className="rounded-full bg-teal-600 px-2.5 py-0.5 text-[11px] text-white disabled:opacity-60">Guidance given</button>

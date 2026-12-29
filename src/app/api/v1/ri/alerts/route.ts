@@ -1,14 +1,16 @@
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { RiAlertSeverity } from "@/types/extended";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 
 export async function GET(req: NextRequest) {
-  const homeId = req.nextUrl.searchParams.get("home_id") ?? tenantHomeId();
-  const alerts = intelligenceDb.riAlerts.findAll(homeId);
+  const homeId = homeFor(req.nextUrl.searchParams.get("home_id"));
+  const alerts = await intelligenceDal.riAlerts.findAll(homeId);
   const active = alerts.filter((a) => !a.is_resolved);
   const resolved = alerts.filter((a) => a.is_resolved);
 
@@ -75,7 +77,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This alert", async (req: NextRequest) => {
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
@@ -85,8 +87,8 @@ export async function POST(req: NextRequest) {
   const recordedBy = __identity instanceof NextResponse ? "" : __identity.userId;
   const __missing = requireFields(body, ["title"]);
   if (__missing) return __missing;
-  const record = intelligenceDb.riAlerts.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.riAlerts.create({
+    home_id: homeFor(body.home_id),
     alert_type: body.alert_type ?? "rising_risk",
     severity: body.severity ?? "medium",
     title: body.title ?? "Alert",
@@ -96,5 +98,6 @@ export async function POST(req: NextRequest) {
     ...body,
     created_by: recordedBy,
   });
+  auditFromRequest(req, { entityType: "ri_alert", entityId: record.id, action: "create", performedBy: recordedBy, after: { ...record } });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

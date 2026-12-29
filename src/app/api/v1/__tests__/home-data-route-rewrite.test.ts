@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { NextRequest } from "next/server";
 import { GET } from "@/app/api/v1/[...slug]/route";
@@ -28,6 +30,12 @@ describe("catch-all /api/v1 — home-* data routes caught by the rewrite", () =>
   it("a real intelligence engine still routes to the dispatcher", async () => {
     const res = await GET(req("/api/v1/home/wellbeing-intelligence"), ctx(["home", "wellbeing-intelligence"]));
     expect(res.status).toBe(200);
+  });
+
+  // A folder of its own is answered before the catch-all. One stood here, knew only
+  // the engines, and so Emergency Contacts and Policies could never load.
+  it("nothing stands in front of the catch-all for these addresses", () => {
+    expect(existsSync(join(process.cwd(), "src/app/api/v1/home"))).toBe(false);
   });
 
   it("a genuinely unknown home-* slug still 404s (no over-broadening)", async () => {

@@ -15,10 +15,12 @@ import { dal } from "@/lib/db";
 import { getStaffName } from "@/lib/seed-data";
 import { computeComplaintsClock, type ComplaintInput } from "@/lib/engines/complaints-clock-engine";
 import { todayStr } from "@/lib/utils";
+import { knowPeople } from "@/lib/people/know-people";
 
 const CLOSED_STATUSES = new Set(["closed", "resolved", "withdrawn", "not_upheld_closed"]);
 
 export async function GET() {
+  await knowPeople();
   const [complaintsList, youngPeopleList] = await Promise.all([
       dal.complaints.findAll(),
       dal.youngPeople.findAll(),

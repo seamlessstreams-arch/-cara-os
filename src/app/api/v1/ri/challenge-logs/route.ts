@@ -1,13 +1,15 @@
-import { readJsonBody } from "@/lib/http/read-json";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
 
 export async function GET(req: NextRequest) {
-  const homeId = req.nextUrl.searchParams.get("home_id") ?? tenantHomeId();
-  const logs = intelligenceDb.riChallengeLogs.findAll(homeId);
+  const homeId = homeFor(req.nextUrl.searchParams.get("home_id"));
+  const logs = await intelligenceDal.riChallengeLogs.findAll(homeId);
   return NextResponse.json({
     data: logs,
     meta: {
@@ -18,8 +20,8 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
+export const POST = saving("This challenge", async (req: NextRequest) => {
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
   // Statutory/formal record: the author must be the authenticated caller.
@@ -28,8 +30,8 @@ export async function POST(req: NextRequest) {
   if (__identity instanceof NextResponse) return __identity;
   const __missing = requireFields(body, ["title"]);
   if (__missing) return __missing;
-  const record = intelligenceDb.riChallengeLogs.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.riChallengeLogs.create({
+    home_id: homeFor(body.home_id),
     title: body.title ?? "Challenge",
     challenge_area: body.challenge_area ?? "oversight",
     evidence_summary: body.evidence_summary ?? "",
@@ -40,5 +42,6 @@ export async function POST(req: NextRequest) {
     ...body,
     created_by: __identity.userId,
   });
+  auditFromRequest(req, { entityType: "ri_challenge", entityId: record.id, action: "create", performedBy: __identity.userId, after: { ...record } });
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

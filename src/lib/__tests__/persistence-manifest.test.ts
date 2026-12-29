@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readMigrationSchema } from "../../../scripts/lib/migration-schema";
 import { PERSISTENCE_MANIFEST, persistenceSummary } from "../persistence-manifest";
 
 describe("persistence manifest", () => {
@@ -14,9 +15,16 @@ describe("persistence manifest", () => {
     }
   });
 
+  // "Saved in recruitment_audit" was on the page for months, and there was no such table.
+  it("only names tables that a migration creates", () => {
+    const { tables } = readMigrationSchema();
+    const named = PERSISTENCE_MANIFEST.flatMap((e) => (e.table ?? "").split(" / ").filter(Boolean).map((table) => `${e.entity}: ${table}`));
+    expect(named.filter((line) => !tables.has(line.split(": ").at(-1)!))).toEqual([]);
+  });
+
   it("covers the entities the platform promises durability for", () => {
     const names = PERSISTENCE_MANIFEST.map((e) => e.entity.toLowerCase());
-    for (const must of ["daily logs", "incidents", "tasks", "cara studio outputs", "cara ai run", "guardrail", "audit log"]) {
+    for (const must of ["care events", "daily logs", "incidents", "missing from care", "medications", "tasks", "cara studio outputs", "cara ai run", "guardrail", "audit log"]) {
       expect(names.some((n) => n.includes(must)), must).toBe(true);
     }
   });

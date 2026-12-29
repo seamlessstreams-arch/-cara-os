@@ -10,6 +10,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useHomeId } from "@/lib/auth/use-home-id";
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +32,7 @@ interface SummaryResponse { data: ExportHistorySummary }
 
 export default function ExportHistoryPage() {
   const HOME_ID = useHomeId();
-  const { data, refetch, isFetching, isLoading } = useQuery({
+  const { data, refetch, isFetching, isLoading, error } = useQuery({
     queryKey: ["export-history", HOME_ID],
     queryFn: () =>
       apiFetch<SummaryResponse>(
@@ -53,6 +54,7 @@ export default function ExportHistoryPage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading…</p>}
+      {error && !data && <FeedError error={error} />}
       {summary && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-6">

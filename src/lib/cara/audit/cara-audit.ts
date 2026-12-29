@@ -22,6 +22,7 @@ export async function writeCaraAudit(event: {
   homeId: string;
   childId?: string;
   actorId: string;
+  actorRole?: string;
   eventType: string;
   entityType: string;
   entityId?: string;
@@ -32,7 +33,7 @@ export async function writeCaraAudit(event: {
     const sb = createServerClient();
     if (!sb) return;
 
-    await sb.from("cara_audit_events").insert({
+    const { error } = await sb.from("cara_audit_events").insert({
       organisation_id: event.organisationId,
       home_id: event.homeId,
       event_type: event.eventType,
@@ -40,7 +41,7 @@ export async function writeCaraAudit(event: {
       agent_run_id: null,
       report_id: event.entityType === "report" ? event.entityId ?? null : null,
       actor_id: event.actorId,
-      actor_role: "staff",
+      actor_role: event.actorRole ?? "staff",
       action: event.eventType,
       target_type: event.entityType,
       target_id: event.entityId ?? null,
@@ -53,6 +54,7 @@ export async function writeCaraAudit(event: {
       ip_address: null,
       user_agent: null,
     });
+    if (error) throw error;
   } catch (err) {
     // Audit writes must never throw — log and continue
     console.error("[cara-audit] Failed to write audit event:", err);

@@ -2,6 +2,8 @@
 
 import { useState, useMemo } from "react";
 import { ChildSelect } from "@/components/young-people/child-select";
+import { isLiveTenant } from "@/lib/db/live-mode";
+import { FeedError } from "@/components/audit/feed-error";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
@@ -61,7 +63,7 @@ export default function PersonalPassportPage() {
   const [sortBy, setSortBy] = useState("name");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const { data: res, isLoading } = usePersonalPassports();
+  const { data: res, isLoading, error } = usePersonalPassports();
   const records = useMemo(() => res?.data ?? [], [res]);
 
   const filtered = useMemo(() => {
@@ -98,6 +100,7 @@ export default function PersonalPassportPage() {
       }
     >
       {isLoading && <p className="text-center py-12 text-muted-foreground">Loading…</p>}
+      {error && !res && <FeedError error={error} />}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="rounded-xl border bg-white p-4 text-center">
@@ -105,17 +108,18 @@ export default function PersonalPassportPage() {
           <p className="text-xs text-muted-foreground">Active Passports</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allChildAuthored ? "100%" : `${records.filter((p) => p.child_authored).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{records.length === 0 ? "—" : allChildAuthored ? "100%" : `${records.filter((p) => p.child_authored).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">Child Authored</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
           <p className="text-2xl font-bold text-blue-600">{updatedRecently}</p>
           <p className="text-xs text-muted-foreground">Updated (30d)</p>
         </div>
-        <div className="rounded-xl border bg-white p-4 text-center">
+        {/* Nothing records this, so a live home isn't shown a figure for it. */}
+        {!isLiveTenant() && <div className="rounded-xl border bg-white p-4 text-center">
           <p className="text-2xl font-bold text-purple-600">100%</p>
           <p className="text-xs text-muted-foreground">Shared with Team</p>
-        </div>
+        </div>}
       </div>
 
       <div className="rounded-lg bg-pink-50 border border-pink-200 p-3 mb-6 flex items-start gap-2">

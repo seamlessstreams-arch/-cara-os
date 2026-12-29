@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { ChildOptions } from "@/components/young-people/child-select";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -147,9 +148,7 @@ export default function BehaviourMappingPage() {
       <div id="print-area">
         {/* pattern summary per child */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-          {["yp_alex", "yp_jordan", "yp_casey"].map((ypId) => {
-            const patterns = childPatterns.get(ypId);
-            if (!patterns) return null;
+          {[...childPatterns].map(([ypId, patterns]) => {
             const topType = Object.entries(patterns.byType).sort((a, b) => b[1] - a[1])[0];
             const topTime = Object.entries(patterns.byTime).sort((a, b) => b[1] - a[1])[0];
             return (
@@ -179,9 +178,7 @@ export default function BehaviourMappingPage() {
           </div>
           <select className="text-sm border rounded px-2 py-1" value={filterChild} onChange={(e) => setFilterChild(e.target.value)}>
             <option value="all">All Children</option>
-            <option value="yp_alex">{getYPName("yp_alex")}</option>
-            <option value="yp_jordan">{getYPName("yp_jordan")}</option>
-            <option value="yp_casey">{getYPName("yp_casey")}</option>
+            <ChildOptions />
           </select>
           <select className="text-sm border rounded px-2 py-1" value={filterType} onChange={(e) => setFilterType(e.target.value)}>
             <option value="all">All Types</option>

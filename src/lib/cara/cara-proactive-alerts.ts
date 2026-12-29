@@ -38,6 +38,9 @@ export type AlertSource = "pattern_engine" | "voice_gap" | "compliance" | "regul
 
 export interface ProactiveAlert {
   id: string;
+  /** Which alert this is. Alerts are worked out afresh each time, with a new id;
+   *  this stays the same for as long as the facts behind the alert do. */
+  key: string;
   source: AlertSource;
   category: string;
   title: string;
@@ -81,7 +84,7 @@ export function runProactiveAlertScan(input: {
   children: { id: string; name: string }[];
   complianceChecks: ComplianceCheck[];
   homeId: string;
-  patternConfig?: PatternScanConfig;
+  patternConfig?: Partial<PatternScanConfig>;
   voiceConfig?: VoiceGapScanConfig;
 }): AlertScanResult {
   const now = new Date().toISOString();
@@ -97,6 +100,7 @@ export function runProactiveAlertScan(input: {
   for (const p of patterns) {
     alerts.push({
       id: `pa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      key: [p.type, p.childId ?? "home", p.title, p.evidenceRefs.at(-1)?.id].join(":"),
       source: "pattern_engine",
       category: p.type,
       title: p.title,
@@ -123,6 +127,8 @@ export function runProactiveAlertScan(input: {
   for (const g of voiceGaps) {
     alerts.push({
       id: `va_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      // A gap with no date or incident of its own is raised again next month.
+      key: [g.gapType, g.childId, g.incidentId ?? g.lastVoiceDate ?? now.slice(0, 7)].join(":"),
       source: "voice_gap",
       category: g.gapType,
       title: g.title,
@@ -145,6 +151,7 @@ export function runProactiveAlertScan(input: {
     const isHigh = c.overdueDays > 14;
     alerts.push({
       id: `ca_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      key: ["overdue", c.checkType, c.childId ?? "home", c.dueDate].join(":"),
       source: "compliance",
       category: c.checkType,
       title: `${c.label} overdue by ${c.overdueDays} days${c.childName ? ` — ${c.childName}` : ""}`,
@@ -168,6 +175,7 @@ export function runProactiveAlertScan(input: {
   for (const r of regulatoryChecks) {
     alerts.push({
       id: `ra_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      key: ["regulatory", r.checkType, r.dueDate].join(":"),
       source: "regulatory",
       category: r.checkType,
       title: `Regulatory requirement overdue: ${r.label}`,

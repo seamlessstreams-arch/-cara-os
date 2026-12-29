@@ -69,7 +69,7 @@ export async function generateHomeDynamicsSnapshot(hId: string, snapshotDate?: s
   };
 
   const { data, error } = await sb.from("cara_studio_home_dynamics").insert(snapshot).select().single();
-  if (error) { console.error("[cara-studio/home-dynamics] Snapshot error:", error); return getDemoSnapshot(hId, date); }
+  if (error) throw error;
   return data as CaraStudioHomeDynamics;
 }
 

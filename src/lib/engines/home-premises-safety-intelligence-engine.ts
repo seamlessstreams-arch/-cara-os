@@ -188,7 +188,8 @@ export function computeHomePremisesSafety(
   };
 
   // ── Check Profile ─────────────────────────────────────────────────
-  const completedChecks = building_checks.filter(c => c.status === "completed");
+  // "failed" is a check that was done and found a problem nobody has put right yet.
+  const completedChecks = building_checks.filter(c => c.status === "completed" || c.status === "failed");
   const overdueChecks = building_checks.filter(c => c.status === "overdue");
   const passChecks = completedChecks.filter(c => c.result === "pass");
   const failChecks = completedChecks.filter(c => c.result === "fail");

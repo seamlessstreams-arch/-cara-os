@@ -18,6 +18,7 @@ import {
   type NotifiableEventInput,
   type ChildRef,
 } from "@/lib/engines/safeguarding-intelligence-engine";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 export async function GET() {
   const [incidentsList, missingEpisodesList, notifiableEventsList, restraintsList, riskAssessmentsList, youngPeopleList] = await Promise.all([
@@ -47,7 +48,7 @@ export async function GET() {
     child_id: m.child_id,
     date_missing: m.date_missing,
     status: m.status,
-    risk_level: m.risk_level,
+    risk_level: missingRiskForScoring(m.risk_level),
     return_interview_completed: m.return_interview_completed,
     contextual_safeguarding_risk: m.contextual_safeguarding_risk,
   }));

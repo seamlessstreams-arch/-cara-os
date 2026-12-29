@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { PrintButton } from "@/components/ui/print-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -147,7 +148,7 @@ export default function QAAuditPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           {[
             { label: "Total Audits", value: totalAudits, icon: ClipboardCheck, clr: "text-blue-600" },
-            { label: "Average Score", value: `${avgScore}%`, icon: TrendingUp, clr: "text-green-600" },
+            { label: "Average Score", value: `${formatRate(avgScore)}`, icon: TrendingUp, clr: "text-green-600" },
             { label: "Excellent", value: excellentCount, icon: CheckCircle2, clr: "text-emerald-600" },
             { label: "Areas of Concern", value: areasOfConcern, icon: AlertTriangle, clr: "text-amber-600" },
           ].map((s) => (

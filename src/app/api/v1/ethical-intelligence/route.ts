@@ -10,6 +10,8 @@
 // Deterministic; no model calls. Cara never makes the decisions it records.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists, type SavedList } from "@/lib/db/saved-lists";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -30,6 +32,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const LISTS: SavedList[] = ["ethicalIntelligenceEvents"];
+
 export async function GET(req: NextRequest) {
   const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_REPORTS);
   if (auth instanceof NextResponse) return auth;
@@ -37,26 +41,34 @@ export async function GET(req: NextRequest) {
   const params = req.nextUrl.searchParams;
   const eventId = params.get("eventId");
   if (eventId) {
-    const event = getEthicalEvent(eventId);
+    const event = await withSavedLists(LISTS, () => getEthicalEvent(eventId));
     if (!event) return NextResponse.json({ error: "Not found." }, { status: 404 });
     return NextResponse.json({ data: { event, status: computeEthicalCycleStatus(event) } });
   }
 
-  const events = listEthicalEvents({
+  const events = await withSavedLists(LISTS, () => listEthicalEvents({
     childId: params.get("childId") ?? undefined,
     triggerRecordId: params.get("triggerRecordId") ?? undefined,
-  });
+  }));
   return NextResponse.json({
     data: events.map((event) => ({ event, status: computeEthicalCycleStatus(event) })),
     meta: { total: events.length },
   });
 }
 
+export async function POST(req: NextRequest) {
+  try {
+    return await handlePost(req);
+  } catch (err) {
+    return saveFailure("This learning record", err);
+  }
+}
+
 // Body shapes:
 //   { kind: "event", ...CreateEthicalEventInput }
 //   { kind: "insight" | "decision" | "action" | "outcome" | "learning" | "integration",
 //     eventId, actor, ...stage fields }
-export async function POST(req: NextRequest) {
+async function handlePost(req: NextRequest) {
   const auth = await requirePermissionAsync(req, PERMISSIONS.ADD_OVERSIGHT);
   if (auth instanceof NextResponse) return auth;
 
@@ -65,10 +77,10 @@ export async function POST(req: NextRequest) {
   const body = parsed.data as Record<string, unknown>;
 
   const kind = typeof body.kind === "string" ? body.kind : "";
-  const actor = typeof body.actor === "string" && body.actor.trim() ? body.actor : auth.userId;
+  const actor = auth.userId;
 
   if (kind === "event") {
-    const result = createEthicalEvent({
+    const result = await withSavedLists(LISTS, () => createEthicalEvent({
       createdBy: actor,
       homeId: str(body.homeId),
       childId: str(body.childId),
@@ -78,7 +90,7 @@ export async function POST(req: NextRequest) {
       whatHappened: str(body.whatHappened) ?? "",
       childExperience: str(body.childExperience),
       staffObserved: str(body.staffObserved),
-    });
+    }));
     if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 422 });
     return NextResponse.json(
       { data: { event: result.value, status: computeEthicalCycleStatus(result.value) } },
@@ -90,7 +102,7 @@ export async function POST(req: NextRequest) {
   if (!eventId) return NextResponse.json({ error: "eventId is required for stage records." }, { status: 422 });
   const sourceRecords = Array.isArray(body.sourceRecords) ? (body.sourceRecords as never[]) : [];
 
-  const result = (() => {
+  const record = () => {
     switch (kind) {
       case "insight":
         return recordInsight(eventId, actor, {
@@ -136,10 +148,10 @@ export async function POST(req: NextRequest) {
       default:
         return { ok: false as const, reason: `Unknown kind "${kind}". Expected event | insight | decision | action | outcome | learning | integration.` };
     }
-  })();
+  };
+  const { result, event } = await withSavedLists(LISTS, () => ({ result: record(), event: getEthicalEvent(eventId) }));
 
   if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 422 });
-  const event = getEthicalEvent(eventId);
   return NextResponse.json(
     { data: { value: result.value, status: event ? computeEthicalCycleStatus(event) : null } },
     { status: 201 },

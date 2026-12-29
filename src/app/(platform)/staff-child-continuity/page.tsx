@@ -7,6 +7,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -139,7 +140,7 @@ export default function StaffChildContinuityPage() {
                           )}
                         </CardTitle>
                         <p className="text-xs text-[var(--cs-text-muted)] mt-0.5">
-                          Key worker: <span className="font-medium">{c.key_worker_name ?? "—"}</span> · delivers {c.key_worker_share}% of sessions · {c.sessions_90d} session{c.sessions_90d === 1 ? "" : "s"} / 90d · {c.distinct_staff} different staff
+                          Key worker: <span className="font-medium">{c.key_worker_name ?? "—"}</span> · delivers {formatRate(c.key_worker_share)} of sessions · {c.sessions_90d} session{c.sessions_90d === 1 ? "" : "s"} / 90d · {c.distinct_staff} different staff
                         </p>
                       </div>
                       <div className="text-right shrink-0">

@@ -12,6 +12,7 @@
 // definitely required — only that the manager should consider it.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { londonTimeStr } from "@/lib/utils";
 import { scoreProfessionalLanguage } from "@/lib/recording-quality/recording-quality-engine";
 import { FRAMEWORK_GUIDANCE_BLOCK } from "@/lib/cara/practice-frameworks";
 import {
@@ -346,7 +347,7 @@ export function buildDeterministicDraft(input: {
 }): string {
   const { session, entries, child_name } = input;
   const label = INCIDENT_TYPES.find((t) => t.key === session.incident_type)?.label ?? session.incident_type;
-  const hhmm = (iso: string) => (iso && iso.includes("T") ? iso.slice(11, 16) : iso);
+  const hhmm = (iso: string) => (iso && iso.includes("T") ? londonTimeStr(new Date(iso)) : iso);
   const sorted = [...entries].sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
 
   const lines: string[] = [];
@@ -363,7 +364,7 @@ export function buildDeterministicDraft(input: {
   lines.push(voice.length
     ? `Child's voice: ${voice.map((v) => v.raw_text).join(" ")}`
     : "Child's voice: not yet captured — capture when the child is settled, or record that they declined and how this was respected.");
-  lines.push(session.manager_notified ? "Manager notified during the incident." : `Manager notification: not recorded. ${REG40_WORDING}`);
+  lines.push(session.manager_notified ? "Manager alerted in Cara during the incident." : `Manager notification: not recorded. ${REG40_WORDING}`);
   // Contextual safeguarding — flag (but never decide) where the harm may sit in a
   // context beyond the home, so the record carries the contextual lens.
   const fullText = [child_name, ...sorted.map((e) => e.raw_text)].join(" ");

@@ -66,6 +66,7 @@ import {
 } from "lucide-react";
 import { api } from "@/hooks/use-api";
 import { currentUserId } from "@/lib/auth/current-user";
+import { staffNameOrText } from "@/lib/seed-data";
 import type { Incident, Supervision } from "@/types";
 
 type ListResponse<T> = { data: T[]; meta: Record<string, unknown> };
@@ -430,7 +431,7 @@ function LiveEvidencePanel({ onUseContext }: { onUseContext: (text: string) => v
           icon: Users,
           iconColour: "text-indigo-600",
           category: "Supervision",
-          title: `Supervision completed — staff ${s.staff_id.replace("staff_", "")}`,
+          title: `Supervision completed — ${staffNameOrText(s.staff_id)}`,
           detail: `Type: ${s.type.replace(/_/g, " ")}${s.wellbeing_score ? ` | Wellbeing: ${s.wellbeing_score}/10` : ""}`,
           date: s.actual_date!,
         })

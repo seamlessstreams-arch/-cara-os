@@ -8,6 +8,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { PageShell } from "@/components/layout/page-shell";
+import { staffNameOrText } from "@/lib/seed-data";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -169,10 +170,7 @@ function RuleRow({ rule }: { rule: RuleResult }) {
             <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
               <Badge className="text-[10px] bg-gray-100 text-gray-600">{CATEGORY_LABEL[rule.category] ?? rule.category}</Badge>
               {rule.linked_staff_id && (
-                <span className="text-[10px] text-[var(--cs-text-muted)]">staff: {rule.linked_staff_id}</span>
-              )}
-              {rule.linked_event_id && (
-                <span className="text-[10px] text-[var(--cs-text-muted)]">event: {rule.linked_event_id}</span>
+                <span className="text-[10px] text-[var(--cs-text-muted)]">staff: {staffNameOrText(rule.linked_staff_id)}</span>
               )}
             </div>
           </div>

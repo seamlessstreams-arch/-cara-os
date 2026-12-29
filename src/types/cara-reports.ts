@@ -244,6 +244,7 @@ export interface ChildReport {
   rejection_reason: string | null;
   locked_by: string | null;
   locked_at: string | null;
+  filed_document_id?: string | null;
   created_at: string;
   updated_at: string;
 }

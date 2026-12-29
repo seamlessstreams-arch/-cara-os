@@ -1,31 +1,21 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // CARA — CAPTURE EVENT SERVICE (the real write path)
 //
-// Turns "capture once, validate once, route everywhere, never duplicate" from a
-// preview into an executed write. A form submits a DRAFT; this service validates
-// it once, checks for duplicates once, routes it once, and — if it passes the
-// gate — PERSISTS a single canonical CornerstoneEvent to the spine
-// (store.cornerstoneEvents). That one record then surfaces everywhere the spine
-// is read (timeline, intelligence, evidence, conflict/duplicate checks) with no
-// re-keying.
+// "Capture once, validate once, route everywhere, never duplicate."
 //
-// Split for testability:
-//   • draftToEvent / buildCapturePlan — PURE (injected id/now/today; no store).
-//   • captureEvent                    — the write path (reads the live spine,
-//                                       persists on a pass). Mutates only the
-//                                       in-memory store, same class as the
-//                                       existing POST /api/incidents.
-//
-// SAFETY: capture records routing INTENT only. External notifications stay
-// requires_human_approval and are never auto-sent from here.
+//   • draftToEvent / buildCapturePlan — PURE (injected id/now/today; no store):
+//     validates a draft and looks for duplicates before anything is recorded.
+//     The capture page then saves it through Record anything (lib/recording), so
+//     it is an ordinary record with the ordinary alerts.
+//   • captureDomainEvent — the DEMO's timeline entry for a record it has just
+//     made in memory. A live home's timeline reads the saved records themselves.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import type { CornerstoneEvent, CornerstoneEventType, CornerstoneRiskLevel, CornerstoneApprovalLevel } from "@/types/cornerstone-event";
 import { computeEventCapture, validateDraft, type EventCaptureResult, type ValidationIssue } from "./event-capture-engine";
 import { deriveApproval, evidenceCategoriesFor } from "@/lib/event-stream/event-projector";
-import { buildLiveEventStream } from "@/lib/event-stream/live-event-stream";
 import { getStore, db } from "@/lib/db/store";
-import { generateId } from "@/lib/utils";
+import type { RecordedAnything } from "@/lib/recording/anything-types";
 
 const DEFAULT_HOME = "home_oak";
 
@@ -57,9 +47,10 @@ export interface CapturePlan {
 
 export interface CaptureOutcome {
   persisted: boolean;
-  event: CornerstoneEvent | null;
   capture: EventCaptureResult;
   hold_reason: string | null;
+  /** What was saved, once it has been. */
+  recorded: RecordedAnything | null;
 }
 
 /** Lighter outcome for the write-through path (validate-once + upsert by id; no content dedupe). */
@@ -120,36 +111,6 @@ export function buildCapturePlan(
     persist = true;
   }
   return { event: candidate, capture, persist, hold_reason };
-}
-
-/**
- * The write path. Reads the live spine, builds the candidate, runs the
- * validate-once/dedupe-once gate, and persists the canonical event on a pass.
- * id/now/today are injectable for deterministic tests.
- */
-export function captureEvent(
-  draft: CaptureDraft,
-  opts?: { id?: string; now?: string; today?: string; force?: boolean },
-): CaptureOutcome {
-  const now = opts?.now ?? new Date().toISOString();
-  const today = opts?.today ?? now.slice(0, 10);
-  const id = opts?.id ?? `evt_${generateId("cap")}`;
-
-  const store = getStore() as any;
-  const existingEvents = buildLiveEventStream(store).events;
-  const candidate = draftToEvent(draft, { id, now });
-  const plan = buildCapturePlan(candidate, existingEvents, today, { force: opts?.force });
-
-  if (plan.persist) {
-    db.cornerstoneEvents.append(plan.event);
-  }
-
-  return {
-    persisted: plan.persist,
-    event: plan.persist ? plan.event : null,
-    capture: plan.capture,
-    hold_reason: plan.hold_reason,
-  };
 }
 
 /**

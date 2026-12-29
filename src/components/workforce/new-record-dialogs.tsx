@@ -100,7 +100,7 @@ function StaffField({
 }
 
 /** Message from a failed mutation, without leaking an object into the DOM. */
-const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : "the request failed");
+const errText = (e: unknown) => (e instanceof Error && e.message ? e.message.replace(/\.$/, "") : "the request failed");
 
 /**
  * Trim, and drop the key entirely when the user left it blank.

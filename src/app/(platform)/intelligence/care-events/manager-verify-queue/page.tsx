@@ -18,6 +18,10 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { RefreshCw, ShieldAlert, ExternalLink, CheckCircle2, RotateCcw } from "lucide-react";
 import { api } from "@/hooks/use-api";
+import { Tick } from "@/components/forms/questions";
+import { getStaffName, getYPName } from "@/lib/seed-data";
+import { formatDate } from "@/lib/utils";
+import { CARE_EVENT_CATEGORY_LABEL, CARE_EVENT_STATUS_LABEL } from "@/types/care-events";
 import type { ManagerVerifyPriority, ManagerVerifyRow, ManagerVerifyQueue } from "@/lib/care-events/manager-verify-queue";
 import type { BulkActionResult } from "@/lib/care-events/manager-bulk-actions";
 
@@ -37,48 +41,22 @@ function useManagerVerifyQueue(homeId: string) {
   });
 }
 
-interface BulkVerifyInput {
-  home_id: string;
-  care_event_ids: string[];
-  manager_signature: true;
-  manager_notes?: string | null;
-}
+type BulkDecision =
+  | { action: "verify"; manager_signature: boolean }
+  | { action: "return"; return_reason: string };
 
-interface BulkReturnInput {
-  home_id: string;
-  care_event_ids: string[];
-  return_reason: string;
-  manager_notes?: string | null;
-}
-
-function useManagerBulkVerify(homeId: string) {
+function useBulkDecision(homeId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: BulkVerifyInput) =>
-      api.post<ActionResponse>(
-        "/care-events/manager-verify-queue",
-        { action: "verify", ...input },
-      ),
+    mutationFn: (input: BulkDecision & { care_event_ids: string[]; manager_notes: string | null }) =>
+      api.post<ActionResponse>("/care-events/manager-verify-queue", { home_id: homeId, ...input }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["manager-verify-queue", homeId] });
+      for (const list of ["manager-verify-queue", "management-oversight", "care-events", "reg45-evidence", "annex-a-readiness"]) {
+        qc.invalidateQueries({ queryKey: [list] });
+      }
     },
   });
 }
-
-function useManagerBulkReturn(homeId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: BulkReturnInput) =>
-      api.post<ActionResponse>(
-        "/care-events/manager-verify-queue",
-        { action: "return", ...input },
-      ),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["manager-verify-queue", homeId] });
-    },
-  });
-}
-
 
 const PRIORITY_TONE: Record<ManagerVerifyPriority, string> = {
   critical: "bg-rose-100 text-rose-800 border-rose-300",
@@ -89,20 +67,22 @@ const PRIORITY_TONE: Record<ManagerVerifyPriority, string> = {
 
 export default function ManagerVerifyQueuePage() {
   const HOME_ID = useHomeId();
-  const { data, refetch, isFetching, isLoading } = useManagerVerifyQueue(HOME_ID);
-  const verifyMut = useManagerBulkVerify(HOME_ID);
-  const returnMut = useManagerBulkReturn(HOME_ID);
+  const { data, refetch, isFetching, isLoading, isError } = useManagerVerifyQueue(HOME_ID);
+  const bulk = useBulkDecision(HOME_ID);
   const queue = data?.data;
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [returnReason, setReturnReason] = useState("");
   const [managerNotes, setManagerNotes] = useState("");
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [signed, setSigned] = useState(false);
+  const [outcome, setOutcome] = useState<{ action: BulkDecision["action"]; result: BulkActionResult } | null>(null);
 
   const allIds = useMemo(() => queue?.rows.map((r) => r.care_event_id) ?? [], [queue]);
   const allSelected = allIds.length > 0 && allIds.every((id) => selected.has(id));
 
+  // The signature is for the entries ticked when it was given.
   function toggle(id: string) {
+    setSigned(false);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -111,34 +91,24 @@ export default function ManagerVerifyQueuePage() {
   }
 
   function toggleAll() {
+    setSigned(false);
     setSelected(allSelected ? new Set() : new Set(allIds));
   }
 
-  async function doVerify() {
-    if (selected.size === 0) return;
-    const r = await verifyMut.mutateAsync({
-      home_id: HOME_ID,
-      care_event_ids: [...selected],
-      manager_signature: true,
-      manager_notes: managerNotes.trim() || null,
+  function decide(decision: BulkDecision) {
+    bulk.mutate({ ...decision, care_event_ids: [...selected], manager_notes: managerNotes.trim() || null }, {
+      onSuccess: ({ data: result }) => {
+        setOutcome({ action: decision.action, result });
+        // What was not done stays ticked, so it can be put right or tried again.
+        setSelected(new Set(result.items.filter((i) => !i.ok).map((i) => i.care_event_id)));
+        setSigned(false);
+        if (result.failed === 0) {
+          setReturnReason("");
+          setManagerNotes("");
+        }
+      },
     });
-    setFeedback(`Verified ${r.data.success} of ${r.data.total}.${r.data.failed ? ` ${r.data.failed} failed.` : ""}`);
-    setSelected(new Set()); setManagerNotes("");
   }
-
-  async function doReturn() {
-    if (selected.size === 0 || !returnReason.trim()) return;
-    const r = await returnMut.mutateAsync({
-      home_id: HOME_ID,
-      care_event_ids: [...selected],
-      return_reason: returnReason.trim(),
-      manager_notes: managerNotes.trim() || null,
-    });
-    setFeedback(`Returned ${r.data.success} of ${r.data.total}.${r.data.failed ? ` ${r.data.failed} failed.` : ""}`);
-    setSelected(new Set()); setReturnReason(""); setManagerNotes("");
-  }
-
-  const busy = verifyMut.isPending || returnMut.isPending;
 
   return (
     <PageShell
@@ -152,6 +122,11 @@ export default function ManagerVerifyQueuePage() {
       }
     >
       {isLoading && <p className="text-sm text-slate-500">Loading queue…</p>}
+      {isError && !queue && (
+        <p className="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          The queue couldn&apos;t be loaded, so there may be entries waiting that you can&apos;t see here. Press Refresh to try again.
+        </p>
+      )}
 
       {queue && (
         <div className="space-y-6">
@@ -185,11 +160,14 @@ export default function ManagerVerifyQueuePage() {
                 onChange={(e) => setReturnReason(e.target.value)}
                 rows={2}
               />
+              <Tick checked={signed} onChange={setSigned}>
+                I have read every entry I ticked and I am signing them off
+              </Tick>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
-                  onClick={doVerify}
-                  disabled={busy || selected.size === 0}
+                  onClick={() => decide({ action: "verify", manager_signature: signed })}
+                  disabled={bulk.isPending || selected.size === 0 || !signed}
                 >
                   <CheckCircle2 className="mr-1 h-4 w-4" />
                   Verify selected
@@ -197,14 +175,15 @@ export default function ManagerVerifyQueuePage() {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={doReturn}
-                  disabled={busy || selected.size === 0 || !returnReason.trim()}
+                  onClick={() => decide({ action: "return", return_reason: returnReason.trim() })}
+                  disabled={bulk.isPending || selected.size === 0 || !returnReason.trim()}
                 >
                   <RotateCcw className="mr-1 h-4 w-4" />
                   Return selected
                 </Button>
-                {feedback && <span className="text-xs text-slate-500">{feedback}</span>}
+                {bulk.isPending && <span className="text-xs text-slate-500">Saving…</span>}
               </div>
+              {outcome && <Outcome {...outcome} />}
             </CardContent>
           </Card>
 
@@ -248,6 +227,24 @@ export default function ManagerVerifyQueuePage() {
   );
 }
 
+function Outcome({ action, result }: { action: BulkDecision["action"]; result: BulkActionResult }) {
+  const problems = result.items.flatMap((item) => {
+    const name = item.title ?? "An entry";
+    if (!item.ok) return [`${name}: ${item.error}`];
+    return (item.not_updated ?? []).map((what) => `${name} is ${action === "verify" ? "verified" : "returned"}, but ${what}`);
+  });
+  return (
+    <div role="status" className="space-y-1 text-xs text-slate-600">
+      <p>{action === "verify" ? "Verified" : "Returned"} {result.success} of {result.total}.</p>
+      {problems.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4 text-rose-700">
+          {problems.map((problem) => <li key={problem}>{problem}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Counter({
   title, value, accent,
 }: { title: string; value: number; accent?: "rose" | "orange" | "amber" }) {
@@ -282,17 +279,17 @@ function Row({
               sensitive
             </Badge>
           )}
-          <Badge variant="outline" className="text-xs">{row.category}</Badge>
-          <Badge variant="outline" className="text-xs">{row.status}</Badge>
+          <Badge variant="outline" className="text-xs">{CARE_EVENT_CATEGORY_LABEL[row.category]}</Badge>
+          <Badge variant="outline" className="text-xs">{CARE_EVENT_STATUS_LABEL[row.status]}</Badge>
           {row.requires_reg40_triage && <Badge variant="outline" className="text-xs">Reg 40</Badge>}
           {row.contributes_to_reg45 && <Badge variant="outline" className="text-xs">Reg 45</Badge>}
           {row.contributes_to_annex_a && <Badge variant="outline" className="text-xs">Annex A</Badge>}
         </div>
         <p className="text-sm font-medium text-slate-800">{row.title}</p>
         <p className="text-xs text-slate-500">
-          {row.staff_id}
-          {row.child_id && <> · {row.child_id}</>}
-          {" · "}{row.event_date}
+          {getStaffName(row.staff_id)}
+          {row.child_id && <> · {getYPName(row.child_id)}</>}
+          {" · "}{formatDate(row.event_date)}
           {" · "}aged {row.age_hours}h
           {row.failed_routes > 0 && <> · <span className="text-rose-600">{row.failed_routes} failed routes</span></>}
           {row.failed_jobs > 0 && <> · <span className="text-rose-600">{row.failed_jobs} failed jobs</span></>}

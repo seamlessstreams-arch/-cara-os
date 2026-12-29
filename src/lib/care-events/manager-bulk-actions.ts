@@ -1,32 +1,30 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // CARA — Manager Bulk Actions  (Milestone 29 helper)
 //
-// Shared helpers used by the bulk Manager Verify Queue endpoint to perform
-// verify or return on multiple care events safely. Per-event behaviour mirrors
-// the per-event POST in src/app/api/v1/care-events/[id]/route.ts but is
-// deliberately scoped to the operations the queue exposes.
+// Verifies or returns several care events from the Manager Verify Queue. Each one
+// goes through the same step as its own page (manager-decisions.ts), so nothing is
+// checked less because it was done in bulk.
 //
-// Returns per-id success/failure so the caller can render a partial result.
-// Each operation is independent — one failure does not block the others.
+// Returns per-entry success/failure so the caller can show a partial result. One
+// failure does not block the others.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { db } from "@/lib/db/store";
+import { careEventsDb, db } from "@/lib/db";
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
 import { upsertReg45EvidenceForCareEvent } from "@/lib/cara/cara-reg45-evidence";
-import type { CareEventStatus } from "@/types/care-events";
-
-const VERIFIABLE: ReadonlySet<CareEventStatus> = new Set<CareEventStatus>([
-  "routed", "manager_review_required", "routing_failed",
-]);
-const RETURNABLE: ReadonlySet<CareEventStatus> = new Set<CareEventStatus>([
-  "submitted", "routing", "routed", "manager_review_required",
-]);
+import { logRecordingFailure, recordingFailureReason } from "@/lib/supabase/recording";
+import type { CareEvent } from "@/types/care-events";
+import { returnCareEvent, verifyCareEvent, type DecisionOutcome } from "./manager-decisions";
 
 export interface BulkActionResultItem {
   care_event_id: string;
+  /** Null when the entry could not be found. */
+  title: string | null;
   ok: boolean;
-  status?: CareEventStatus;
+  /** Why it was not done, in words for the manager. */
   error?: string;
+  /** Done, but these could not be updated with it. */
+  not_updated?: string[];
 }
 
 export interface BulkActionResult {
@@ -36,159 +34,67 @@ export interface BulkActionResult {
   items: BulkActionResultItem[];
 }
 
-function buildResult(items: BulkActionResultItem[]): BulkActionResult {
+async function decideEach(
+  homeId: string, ids: string[], decide: (event: CareEvent) => Promise<DecisionOutcome>,
+): Promise<BulkActionResult> {
+  const items: BulkActionResultItem[] = [];
+  for (const id of ids) {
+    let title: string | null = null;
+    const refused = (error: string) => items.push({ care_event_id: id, title, ok: false, error });
+    try {
+      const event = await careEventsDb.careEvents.findById(id);
+      if (!event) { refused("This entry could not be found."); continue; }
+      title = event.title;
+      if (event.home_id !== homeId) { refused("This entry belongs to another home."); continue; }
+      const outcome = await decide(event);
+      if (!outcome.ok) { refused(outcome.error); continue; }
+      items.push({ care_event_id: id, title, ok: true, not_updated: outcome.not_updated });
+    } catch (err) {
+      logRecordingFailure(`bulk decision on care event ${id}`, err);
+      refused(recordingFailureReason(err));
+    }
+  }
   const success = items.filter((i) => i.ok).length;
   return { total: items.length, success, failed: items.length - success, items };
 }
 
-// ── verify ────────────────────────────────────────────────────────────────────
-export function verifyCareEventsBulk(
-  homeId: string,
-  ids: string[],
-  actorId: string,
-  opts: { manager_notes?: string | null } = {},
-): BulkActionResult {
-  const items: BulkActionResultItem[] = [];
-  const verifiedAt = new Date().toISOString();
-
-  for (const id of ids) {
-    const e = db.careEvents.findById(id);
-    if (!e) { items.push({ care_event_id: id, ok: false, error: "not_found" }); continue; }
-    if (e.home_id !== homeId) { items.push({ care_event_id: id, ok: false, error: "wrong_home" }); continue; }
-    if (!VERIFIABLE.has(e.status)) {
-      items.push({ care_event_id: id, ok: false, error: `not_verifiable:${e.status}` });
-      continue;
-    }
-
-    db.careEvents.patch(id, {
-      status: "verified",
-      manager_review_completed: true,
-      manager_id: actorId,
-      manager_signature: true,
-      verified_at: verifiedAt,
-      verified_by: actorId,
-      manager_notes: opts.manager_notes ?? e.manager_notes ?? null,
-    });
-
-    // M32: verified care event flagged contributes_to_reg45 → distinct chip.
-    // Created here so the post-verify accept-loop below picks it up and flips
-    // it from ai_draft to accepted in the same transaction.
-    if (e.contributes_to_reg45) {
-      upsertReg45EvidenceForCareEvent(homeId, id);
-    }
-
-    // Approve pending Reg 45 evidence drafted from this event
-    for (const item of db.caraReg45EvidenceItems
-      .findAll(homeId)
-      .filter((r) => r.source_id === id && r.status === "ai_draft")) {
-      db.caraReg45EvidenceItems.patch(item.id, {
-        status: "accepted",
-        decided_by: actorId,
-        decided_at: verifiedAt,
+export async function verifyCareEventsBulk(
+  homeId: string, ids: string[], managerId: string, given: { signed: boolean; notes: string | null },
+): Promise<BulkActionResult> {
+  return decideEach(homeId, ids, async (event) => {
+    const outcome = await verifyCareEvent(event, managerId, { ...given, bulk: true });
+    if (outcome.ok) {
+      acceptStudioEvidence(homeId, event, managerId);
+      appendCaraAudit({
+        homeId, actorId: managerId, actionType: "artifact_committed", artifactId: event.id, sourceIds: [event.id],
+        summary: `Bulk verify: care event "${event.title}"`, after: { status: "verified" },
       });
     }
-
-    // Approve pending Annex A evidence
-    for (const item of db.annexAEvidenceQueue
-      .findAll()
-      .filter((a) => a.care_event_id === id && a.manager_decision === "pending")) {
-      db.annexAEvidenceQueue.patch(item.id, {
-        manager_decision: "approved",
-        reviewed_by: actorId,
-        reviewed_at: verifiedAt,
-        manager_approved_text: item.suggested_text,
-      });
-    }
-
-    // Mark filing items as verified
-    for (const fc of db.filingCabinet.findByCareEvent(id).filter((f) => !f.is_verified)) {
-      db.filingCabinet.patch(fc.id, {
-        is_verified: true,
-        verified_at: verifiedAt,
-        verified_by: actorId,
-      });
-    }
-
-    db.careEventAuditLog.append({
-      care_event_id: id,
-      home_id: homeId,
-      action: "care_event_verified",
-      actor_staff_id: actorId,
-      actor_role: "manager",
-      detail: { bulk: true, manager_notes: opts.manager_notes ?? null },
-      ip_address: null,
-    });
-
-    appendCaraAudit({
-      homeId,
-      actorId,
-      actionType: "artifact_committed",
-      artifactId: id,
-      sourceIds: [id],
-      summary: `Bulk verify: care event "${e.title}"`,
-      after: { status: "verified" },
-    });
-
-    items.push({ care_event_id: id, ok: true, status: "verified" });
-  }
-
-  return buildResult(items);
+    return outcome;
+  });
 }
 
-// ── return ────────────────────────────────────────────────────────────────────
-export function returnCareEventsBulk(
-  homeId: string,
-  ids: string[],
-  actorId: string,
-  opts: { return_reason: string; manager_notes?: string | null },
-): BulkActionResult {
-  const items: BulkActionResultItem[] = [];
-  if (!opts.return_reason?.trim()) {
-    return buildResult(ids.map((id) => ({
-      care_event_id: id, ok: false, error: "return_reason_required",
-    })));
-  }
-  const returnedAt = new Date().toISOString();
-
-  for (const id of ids) {
-    const e = db.careEvents.findById(id);
-    if (!e) { items.push({ care_event_id: id, ok: false, error: "not_found" }); continue; }
-    if (e.home_id !== homeId) { items.push({ care_event_id: id, ok: false, error: "wrong_home" }); continue; }
-    if (!RETURNABLE.has(e.status)) {
-      items.push({ care_event_id: id, ok: false, error: `not_returnable:${e.status}` });
-      continue;
+export async function returnCareEventsBulk(
+  homeId: string, ids: string[], managerId: string, given: { reason: string; notes: string | null },
+): Promise<BulkActionResult> {
+  return decideEach(homeId, ids, async (event) => {
+    const outcome = await returnCareEvent(event, managerId, { ...given, bulk: true });
+    if (outcome.ok) {
+      appendCaraAudit({
+        homeId, actorId: managerId, actionType: "artifact_rejected", artifactId: event.id, sourceIds: [event.id],
+        summary: `Bulk return: care event "${event.title}"`, after: { status: "returned", reason: given.reason },
+      });
     }
+    return outcome;
+  });
+}
 
-    db.careEvents.patch(id, {
-      status: "returned",
-      returned_at: returnedAt,
-      returned_by: actorId,
-      return_reason: opts.return_reason,
-      manager_notes: opts.manager_notes ?? e.manager_notes ?? null,
-    });
-
-    db.careEventAuditLog.append({
-      care_event_id: id,
-      home_id: homeId,
-      action: "care_event_returned",
-      actor_staff_id: actorId,
-      actor_role: "manager",
-      detail: { bulk: true, return_reason: opts.return_reason },
-      ip_address: null,
-    });
-
-    appendCaraAudit({
-      homeId,
-      actorId,
-      actionType: "artifact_rejected",
-      artifactId: id,
-      sourceIds: [id],
-      summary: `Bulk return: care event "${e.title}"`,
-      after: { status: "returned", reason: opts.return_reason },
-    });
-
-    items.push({ care_event_id: id, ok: true, status: "returned" });
+/** M32: Cara Studio's own list of Reg 45 evidence, which is built from the demo's
+ *  entries. A live home's evidence is settled by verifyCareEvent. */
+function acceptStudioEvidence(homeId: string, event: CareEvent, managerId: string): void {
+  if (event.contributes_to_reg45) upsertReg45EvidenceForCareEvent(homeId, event.id);
+  for (const item of db.caraReg45EvidenceItems.findAll(homeId)) {
+    if (item.source_id !== event.id || item.status !== "ai_draft") continue;
+    db.caraReg45EvidenceItems.patch(item.id, { status: "accepted", decided_by: managerId, decided_at: new Date().toISOString() });
   }
-
-  return buildResult(items);
 }

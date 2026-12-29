@@ -129,7 +129,7 @@ export default function ParentalResponsibilityRecordPage() {
           <p className="text-xs text-muted-foreground">Active Records</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{allSignedOff ? "100%" : `${data.filter((r) => r.signed_off_by_la).length}/${total}`}</p>
+          <p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allSignedOff ? "100%" : `${data.filter((r) => r.signed_off_by_la).length}/${total}`}</p>
           <p className="text-xs text-muted-foreground">LA Signed Off</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

@@ -421,9 +421,7 @@ export default function ChildEpilepsySeizurePlanPage() {
                             <Pill className="h-4 w-4 text-[var(--cs-text-muted)]" /> Rescue Medication
                           </p>
                           <div className="bg-slate-50 border border-[var(--cs-border)] rounded p-2 text-xs text-[var(--cs-text-secondary)]">
-                            None currently prescribed. Casey&apos;s seizures are brief absences and self-resolve.
-                            Reassess with neurologist if pattern changes (any prolonged or convulsive seizure
-                            triggers immediate review and likely buccal midazolam prescription).
+                            No rescue medication is recorded on this plan.
                           </div>
                         </div>
                       )}

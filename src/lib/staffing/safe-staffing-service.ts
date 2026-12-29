@@ -5,17 +5,15 @@
 // safe-staffing status. Pure assessment is delegated to safe-staffing.ts.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { isShiftCurrent } from "@/lib/attendance/sign-in-service";
 import { db } from "@/lib/db/store";
+import type { StaffMember } from "@/types";
 import {
   assessStaffing, currentPeriod, getStaffingConfig,
   type StaffOnShiftLite, type SafeStaffingAssessment,
 } from "./safe-staffing";
 
 const DEFAULT_HOME = "home_oak";
-
-function isClockedIn(s: { status?: string; clock_in_at?: string | null; clock_out_at?: string | null }): boolean {
-  return s.status === "in_progress" || (!!s.clock_in_at && !s.clock_out_at);
-}
 
 export interface OnCallContact {
   name: string;
@@ -30,13 +28,6 @@ export interface SafeStaffingStatus {
   assessment: SafeStaffingAssessment;
   on_shift: StaffOnShiftLite[];
   on_call: OnCallContact | null;
-}
-
-function staffName(id: string): string {
-  const s = (db.staff?.findAll?.() ?? []).find((x: { id: string }) => x.id === id) as
-    | { full_name?: string; first_name?: string }
-    | undefined;
-  return s?.full_name || s?.first_name || id;
 }
 
 /** Active on-call contact for the moment (from the on-call rota), if any. */
@@ -58,17 +49,15 @@ function activeOnCall(_homeId: string, nowIso: string): OnCallContact | null {
   };
 }
 
-/** Build the real-time safe-staffing status for a home. */
-export function buildSafeStaffingStatus(homeId: string, nowIso: string): SafeStaffingStatus {
-  const today = nowIso.slice(0, 10);
-  const onShift: StaffOnShiftLite[] = (db.shifts?.findAll?.() ?? [])
-    .filter((s: { date?: string; home_id?: string }) => s.date === today && (s.home_id ?? DEFAULT_HOME) === homeId)
-    .filter(isClockedIn)
-    .map((s: { staff_id: string; shift_type: string }) => ({
-      staff_id: s.staff_id,
-      name: staffName(s.staff_id),
-      shift_type: s.shift_type,
-    }));
+/** Build the real-time safe-staffing status for a home. `people` is who works
+ *  here; a live home's in-memory staff list is empty. */
+export function buildSafeStaffingStatus(
+  homeId: string, nowIso: string, people: Pick<StaffMember, "id" | "full_name" | "first_name">[] = db.staff.findAll(),
+): SafeStaffingStatus {
+  const names = new Map(people.map((p) => [p.id, p.full_name || p.first_name]));
+  const onShift: StaffOnShiftLite[] = db.shifts.findAll()
+    .filter((s) => isShiftCurrent(s, nowIso) && (s.home_id ?? DEFAULT_HOME) === homeId)
+    .map((s) => ({ staff_id: s.staff_id, name: names.get(s.staff_id) || "Unknown staff member", shift_type: s.shift_type }));
 
   const period = currentPeriod(nowIso);
   const assessment = assessStaffing(onShift, period, getStaffingConfig(homeId));

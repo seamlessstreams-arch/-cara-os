@@ -26,6 +26,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import { yesNo } from "@/components/forms/questions";
 /* ── data (inlined from the former use-child-injury-records hook) ──────────── */
 
 const CHILD_INJURY_RECORDS_KEY = "child-injury-records";
@@ -149,7 +150,7 @@ export default function ChildInjuriesLogPage() {
     { header: "Injury Type", accessor: (r: ChildInjuryRecord) => CHILD_INJURY_TYPE_LABEL[r.injury_type] },
     { header: "Severity", accessor: (r: ChildInjuryRecord) => INJURY_SEVERITY_LABEL[r.severity] },
     { header: "How It Happened", accessor: (r: ChildInjuryRecord) => r.how_it_happened },
-    { header: "Account Consistent", accessor: (r: ChildInjuryRecord) => r.child_account_consistent ? "Yes" : "No" },
+    { header: "Account Consistent", accessor: (r: ChildInjuryRecord) => yesNo(r.child_account_consistent) },
     { header: "Witnessed", accessor: (r: ChildInjuryRecord) => r.witnessed ? "Yes" : "No" },
     { header: "Witnesses", accessor: (r: ChildInjuryRecord) => r.witnesses.map((w) => getStaffName(w)).join("; ") },
     { header: "First Aid Given", accessor: (r: ChildInjuryRecord) => r.first_aid_given },
@@ -157,7 +158,7 @@ export default function ChildInjuriesLogPage() {
     { header: "GP Required", accessor: (r: ChildInjuryRecord) => r.gp_required ? "Yes" : "No" },
     { header: "GP Attended", accessor: (r: ChildInjuryRecord) => r.gp_attended ? "Yes" : "No" },
     { header: "Parents Informed", accessor: (r: ChildInjuryRecord) => r.parents_informed ? `Yes (${r.parents_informed_time})` : "No" },
-    { header: "SW Informed", accessor: (r: ChildInjuryRecord) => r.social_worker_informed ? "Yes" : "No" },
+    { header: "SW Informed", accessor: (r: ChildInjuryRecord) => yesNo(r.social_worker_informed) },
     { header: "Staff On Duty", accessor: (r: ChildInjuryRecord) => r.staff_on_duty.map((s) => getStaffName(s)).join("; ") },
     { header: "Recorded By", accessor: (r: ChildInjuryRecord) => getStaffName(r.recorded_by) },
     { header: "Safeguarding Flag", accessor: (r: ChildInjuryRecord) => r.safeguarding_flag ? "Yes" : "No" },
@@ -302,7 +303,7 @@ export default function ChildInjuriesLogPage() {
                             <ShieldAlert className="h-3 w-3 mr-1" /> Safeguarding Review
                           </Badge>
                         )}
-                        {!r.child_account_consistent && (
+                        {r.child_account_consistent === false && (
                           <Badge variant="outline" className="bg-orange-100 text-orange-800">
                             Account Inconsistent
                           </Badge>
@@ -318,14 +319,14 @@ export default function ChildInjuriesLogPage() {
                 {open && (
                   <CardContent className="pt-0 space-y-4 text-sm">
                     {/* concern banner */}
-                    {(r.safeguarding_flag || !r.child_account_consistent) && (
+                    {(r.safeguarding_flag || r.child_account_consistent === false) && (
                       <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
                         <p className="font-semibold text-amber-800 flex items-center gap-1">
                           <ShieldAlert className="h-4 w-4" /> Concerns to review
                         </p>
                         <ul className="list-disc list-inside text-amber-700 text-xs mt-1 space-y-0.5">
-                          {!r.child_account_consistent && <li>Child&apos;s account is not consistent with the injury observed.</li>}
-                          {r.safeguarding_flag && <li>Flagged for safeguarding review by RM. Linked to contextual safeguarding considerations.</li>}
+                          {r.child_account_consistent === false && <li>Child&apos;s account is not consistent with the injury observed.</li>}
+                          {r.safeguarding_flag && <li>Flagged for safeguarding review.</li>}
                           {r.social_worker_informed && <li>Social Worker has been informed.</li>}
                         </ul>
                       </div>
@@ -346,11 +347,11 @@ export default function ChildInjuriesLogPage() {
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                       <div className="bg-muted/40 rounded p-2">
                         <p className="font-medium text-xs flex items-center gap-1"><Eye className="h-3 w-3" /> Witnessed</p>
-                        <p className="text-xs text-muted-foreground">{r.witnessed ? "Yes" : "No"}</p>
+                        <p className="text-xs text-muted-foreground">{yesNo(r.witnessed)}</p>
                       </div>
                       <div className="bg-muted/40 rounded p-2">
                         <p className="font-medium text-xs">Account Consistent</p>
-                        <p className="text-xs text-muted-foreground">{r.child_account_consistent ? "Yes" : "No"}</p>
+                        <p className="text-xs text-muted-foreground">{yesNo(r.child_account_consistent)}</p>
                       </div>
                       <div className="bg-muted/40 rounded p-2">
                         <p className="font-medium text-xs">GP Required</p>
@@ -358,7 +359,7 @@ export default function ChildInjuriesLogPage() {
                       </div>
                       <div className="bg-muted/40 rounded p-2">
                         <p className="font-medium text-xs">SW Informed</p>
-                        <p className="text-xs text-muted-foreground">{r.social_worker_informed ? "Yes" : "No"}</p>
+                        <p className="text-xs text-muted-foreground">{yesNo(r.social_worker_informed)}</p>
                       </div>
                     </div>
 

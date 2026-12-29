@@ -60,7 +60,7 @@ export function HomeLessonsLearnedImprovementIntelligenceCard() {
             <Lightbulb className={cn("h-4 w-4", isAlert ? "text-[--cs-risk]" : "text-purple-600")} />
             <span className="text-slate-900 font-bold">Lessons & Improvement</span>
             <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full border", ratingStyle.bg, ratingStyle.text, ratingStyle.border)}>{ratingStyle.label}</span>
-            {d.lessons_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{d.lessons_score}%</span>}
+            {d.lessons_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.lessons_score)}</span>}
           </CardTitle>
         </div>
         <p className="text-xs text-muted-foreground mt-1">{d.headline}</p>

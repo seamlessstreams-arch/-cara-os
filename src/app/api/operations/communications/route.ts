@@ -2,6 +2,11 @@ import { readJsonBody } from "@/lib/http/read-json";
 import { enumParam } from "@/lib/http/enum-param";
 import { COMMUNICATION_STATUS_VALUES, COMMUNICATION_TYPE_VALUES } from "@/lib/services/communication-intelligence";
 import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
+import { saveFailure } from "@/lib/http/storage-error";
+import { staffName } from "@/lib/staffing/staff-name";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
+import { tenantHomeId } from "@/lib/supabase/tenant";
 import {
   listDrafts, getDraft, createDraft, updateDraft,
   approveDraft, markSent, submitDraftForReview, getCommunicationStats,
@@ -53,9 +58,24 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ ok: true, data: result.data });
 }
 
+/** Drafts keep the names of who wrote, changed and approved them. On a live home
+ *  that is whoever is signed in, whatever the page sent. */
+async function writtenBySignedIn<T extends object>(request: NextRequest, body: T): Promise<T | NextResponse> {
+  if (!isSupabaseEnabled()) return body;
+  const who = await getRequestIdentity(request);
+  if (who instanceof NextResponse) return who;
+  const name = await staffName(who.userId);
+  return { ...body, createdBy: name, editedBy: name, userId: name, homeId: tenantHomeId() };
+}
+
+const notSaved = (error?: string) => saveFailure("This draft", new Error(error));
+
 export async function POST(request: NextRequest) {
   try {
-    const __jb0 = await readJsonBody(request); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return parsed.response;
+    const body = await writtenBySignedIn(request, parsed.data);
+    if (body instanceof NextResponse) return body;
     const { action } = body;
 
     // Generate draft (pure — no DB)
@@ -95,7 +115,7 @@ export async function POST(request: NextRequest) {
         childId, staffId, linkedEntityType, linkedEntityId,
         recipientContext, caraGenerated, caraPromptUsed,
       });
-      if (!result.ok) return NextResponse.json({ error: result.error }, { status: 500 });
+      if (!result.ok) return notSaved(result.error);
       return NextResponse.json({ ok: true, data: result.data }, { status: 201 });
     }
 
@@ -105,7 +125,7 @@ export async function POST(request: NextRequest) {
       if (!id || !editedBy) return NextResponse.json({ error: "id and editedBy required" }, { status: 400 });
 
       const result = await updateDraft(id, { content, title, editedBy });
-      if (!result.ok) return NextResponse.json({ error: result.error }, { status: 500 });
+      if (!result.ok) return notSaved(result.error);
       return NextResponse.json({ ok: true, data: result.data });
     }
 
@@ -114,7 +134,7 @@ export async function POST(request: NextRequest) {
       const { id, userId } = body;
       if (!id || !userId) return NextResponse.json({ error: "id and userId required" }, { status: 400 });
       const result = await submitDraftForReview(id, userId);
-      if (!result.ok) return NextResponse.json({ error: result.error }, { status: 500 });
+      if (!result.ok) return notSaved(result.error);
       return NextResponse.json({ ok: true, data: result.data });
     }
 
@@ -124,7 +144,7 @@ export async function POST(request: NextRequest) {
       if (!id || !userId) return NextResponse.json({ error: "id and userId required" }, { status: 400 });
 
       const result = await approveDraft(id, userId);
-      if (!result.ok) return NextResponse.json({ error: result.error }, { status: 500 });
+      if (!result.ok) return notSaved(result.error);
       return NextResponse.json({ ok: true, data: result.data });
     }
 
@@ -134,12 +154,12 @@ export async function POST(request: NextRequest) {
       if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
 
       const result = await markSent(id);
-      if (!result.ok) return NextResponse.json({ error: result.error }, { status: 500 });
+      if (!result.ok) return notSaved(result.error);
       return NextResponse.json({ ok: true, data: result.data });
     }
 
     return NextResponse.json({ error: "action must be generate, create, update, submit_for_review, approve, or mark_sent" }, { status: 400 });
-  } catch {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  } catch (err) {
+    return saveFailure("This draft", err);
   }
 }

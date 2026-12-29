@@ -35,6 +35,9 @@ import type {
   CaraPatternSeverity,
   CaraEarlyWarning,
 } from "@/types/cara-studio";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
+import { knowPeople } from "@/lib/people/know-people";
+import { getYPName } from "@/lib/seed-data";
 
 // The scan reads its inputs through the DAL (live Supabase on a live tenant, the
 // in-memory store otherwise). Type the detector inputs off the DAL's own return
@@ -108,19 +111,19 @@ function detectRepeatMissing(
   for (const [childId, list] of Object.entries(byChild)) {
     if (list.length < MIN_REPEAT_MISSING) continue;
     const highRisk = list.some(
-      (e) => e.risk_level === "high" || e.risk_level === "critical",
+      (e) => ["high", "critical"].includes(missingRiskForScoring(e.risk_level)),
     );
     out.push({
       pattern_type: "repeat_missing",
       child_id: childId,
       title: `${list.length} missing episodes — ${childId}`,
-      description: `Child has gone missing ${list.length} times in the current window. ${highRisk ? "At least one episode was high or critical risk." : ""} Consider whether contextual safeguarding factors, peer influence, or unmet need are driving the pattern.`,
+      description: `Child has gone missing ${list.length} times in the current window. ${highRisk ? "At least one episode was high or critical risk, or has not been risk assessed." : ""} Consider whether contextual safeguarding factors, peer influence, or unmet need are driving the pattern.`,
       severity: highRisk ? "critical" : "high",
       evidence_refs: list.slice(0, 5).map((e) => ({
         source_table: "missing_episodes",
         source_id: e.id,
         date: e.date_missing,
-        excerpt: `${e.reference} — risk ${e.risk_level}, last seen ${e.location_last_seen}`,
+        excerpt: `${e.reference} — ${missingRiskLabel(e.risk_level).toLowerCase()}, last seen ${e.location_last_seen}`,
       })),
       reflective_prompt:
         "Has a contextual safeguarding assessment been refreshed? Has the child been spoken to about who they are with when missing? Are return interviews completed and analysed for themes?",
@@ -549,13 +552,20 @@ export async function runSafeguardingScan(
 // memory. The empty-home_id guard mirrors the suggested-records fix: an empty id
 // must never reach the uuid filter (it throws → 503); both paths yield empty.
 
+/** A scan titles what it found with the child's record number. People read it, so they get the name. */
+async function withNames<T extends { child_id: string | null; title: string }>(found: T[]): Promise<T[]> {
+  await knowPeople();
+  return found.map((one) =>
+    one.child_id ? { ...one, title: one.title.replace(one.child_id, getYPName(one.child_id)) } : one,
+  );
+}
+
 export async function listSafeguardingPatterns(
   homeId: string,
 ): Promise<CaraSafeguardingPattern[]> {
   if (!homeId) return [];
   const sb = createServerClient();
-  if (sb) return loadPatternsLive(sb, homeId);
-  return db.caraSafeguardingPatterns.findAll(homeId);
+  return withNames(sb ? await loadPatternsLive(sb, homeId) : db.caraSafeguardingPatterns.findAll(homeId));
 }
 
 export async function findSafeguardingPatternById(
@@ -580,8 +590,7 @@ export async function listEarlyWarnings(
 ): Promise<CaraEarlyWarning[]> {
   if (!homeId) return [];
   const sb = createServerClient();
-  if (sb) return loadWarningsLive(sb, homeId);
-  return db.caraEarlyWarnings.findAll(homeId);
+  return withNames(sb ? await loadWarningsLive(sb, homeId) : db.caraEarlyWarnings.findAll(homeId));
 }
 
 export async function findEarlyWarningById(

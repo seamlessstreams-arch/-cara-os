@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { currentUserId } from "@/lib/auth/current-user";
+import { formatRate } from "@/lib/metrics/rate";
 import {
   ChevronDown,
   ChevronUp,
@@ -19,7 +20,7 @@ import { PageShell }    from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
 import { cn, todayStr }           from "@/lib/utils";
-import { getStaffName, STAFF } from "@/lib/seed-data";
+import { getStaffName, STAFF, staffNameOrText } from "@/lib/seed-data";
 import { toast } from "sonner";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -160,7 +161,7 @@ export default function StaffInductionPage() {
     staffName: r.staff_name,
     role: r.role,
     startDate: r.start_date,
-    inductionLead: getStaffName(r.induction_lead),
+    inductionLead: r.induction_lead ? staffNameOrText(r.induction_lead) : "Not recorded",
     task: t.task,
     phase: STAFF_INDUCTION_PHASE_LABEL[t.phase],
     status: STAFF_INDUCTION_TASK_STATUS_LABEL[t.status],
@@ -273,12 +274,12 @@ export default function StaffInductionPage() {
                         "bg-blue-100 text-blue-700"
                       )}>{rec.overall_status === "in_progress" ? "In Progress" : rec.overall_status.charAt(0).toUpperCase() + rec.overall_status.slice(1)}</span>
                     </div>
-                    <p className="text-xs text-muted-foreground">Started {rec.start_date} · {done}/{total} tasks ({pct}%) · Lead: {getStaffName(rec.induction_lead)}</p>
+                    <p className="text-xs text-muted-foreground">Started {rec.start_date} · {done}/{total} tasks ({formatRate(pct)}) · Lead: {rec.induction_lead ? staffNameOrText(rec.induction_lead) : "Not recorded"}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
                   <div className="w-24 h-2 rounded-full bg-gray-100 overflow-hidden hidden sm:block">
-                    <div className="h-full bg-green-400 rounded-full" style={{ width: `${pct}%` }} />
+                    <div className="h-full bg-green-400 rounded-full" style={{ width: `${pct ?? 0}%` }} />
                   </div>
                   {expanded === rec.id ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
                 </div>

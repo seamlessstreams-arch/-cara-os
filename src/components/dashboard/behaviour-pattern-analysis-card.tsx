@@ -118,7 +118,7 @@ export function BehaviourPatternAnalysisCard() {
                 <div key={cat.category} className="flex items-center gap-2 text-xs">
                   <span className="w-24 truncate capitalize text-muted-foreground">{cat.category.replace(/_/g, " ")}</span>
                   <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
-                    <div className="h-full bg-red-300 rounded-full" style={{ width: `${cat.percentage}%` }} />
+                    <div className="h-full bg-red-300 rounded-full" style={{ width: `${cat.percentage ?? 0}%` }} />
                   </div>
                   <span className="text-[10px] tabular-nums font-medium w-8 text-right">{cat.count}</span>
                 </div>

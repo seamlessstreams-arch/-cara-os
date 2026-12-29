@@ -23,7 +23,8 @@ import {
   TrendingUp,
   ArrowRight,
 } from "lucide-react";
-import { cn, formatDate, daysFromNow } from "@/lib/utils";
+import { cn, formatDate, daysFromNow, londonTimeStr, todayStr } from "@/lib/utils";
+import { isAbsent, shiftMinutes } from "@/lib/rota/shift-patterns";
 
 // ── useStaff (inlined from use-staff) ───────────────────────────────────────
 
@@ -87,13 +88,6 @@ function hoursLabel(mins: number) {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-function shiftDurationMins(shift: Shift): number {
-  const [sh, sm] = shift.start_time.split(":").map(Number);
-  const [eh, em] = shift.end_time.split(":").map(Number);
-  const raw = (eh * 60 + em) - (sh * 60 + sm);
-  return Math.max(0, raw - shift.break_minutes);
-}
-
 function shiftStatusConfig(s: Shift["status"]) {
   switch (s) {
     case "completed":   return { label: "Completed",   colour: "bg-emerald-100 text-emerald-700 border-emerald-200" };
@@ -113,7 +107,7 @@ const SHIFT_TYPE_LABEL: Record<string, string> = {
 // ── Shift Row ─────────────────────────────────────────────────────────────────
 
 function ShiftRow({ shift }: { shift: Shift }) {
-  const dur = shiftDurationMins(shift);
+  const dur = shiftMinutes(shift);
   const sc = shiftStatusConfig(shift.status);
   const hasOvertime = shift.overtime_minutes > 0;
 
@@ -143,12 +137,12 @@ function ShiftRow({ shift }: { shift: Shift }) {
           <div className="space-y-0.5">
             <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
               <Play className="h-2.5 w-2.5" />
-              {shift.clock_in_at}
+              {londonTimeStr(new Date(shift.clock_in_at))}
             </div>
             {shift.clock_out_at && (
               <div className="flex items-center gap-1 text-[11px] text-[var(--cs-text-muted)]">
                 <Square className="h-2.5 w-2.5" />
-                {shift.clock_out_at}
+                {londonTimeStr(new Date(shift.clock_out_at))}
               </div>
             )}
           </div>
@@ -237,7 +231,7 @@ export default function TimesheetDetailPage({
   const staffShifts = useMemo(
     () =>
       allShifts
-        .filter((s) => s.staff_id === staffId && s.date >= daysFromNow(-14))
+        .filter((s) => s.staff_id === staffId && s.date >= daysFromNow(-14) && s.date <= todayStr())
         .sort((a, b) => b.date.localeCompare(a.date)),
     [allShifts, staffId]
   );
@@ -246,7 +240,7 @@ export default function TimesheetDetailPage({
 
   // Computed totals
   const totals = useMemo(() => {
-    const scheduledMins = staffShifts.reduce((acc, s) => acc + shiftDurationMins(s), 0);
+    const scheduledMins = staffShifts.filter((s) => !isAbsent(s)).reduce((acc, s) => acc + shiftMinutes(s), 0);
     const overtimeMins = staffShifts.reduce((acc, s) => acc + (s.overtime_minutes ?? 0), 0);
     const completedShifts = staffShifts.filter((s) => s.status === "completed" || s.clock_in_at).length;
     const noShows = staffShifts.filter((s) => s.status === "no_show").length;

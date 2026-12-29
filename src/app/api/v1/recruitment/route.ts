@@ -1,181 +1,113 @@
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
 import { requirePermissionAsync } from "@/lib/auth-guard";
-import { PERMISSIONS } from "@/lib/permissions";
-import { persistRecruitmentCandidate } from "@/lib/supabase/recruitment-persist";
-import { evaluateCandidateRules } from "@/lib/recruitment-rules";
-import type { CandidateProfile } from "@/types/recruitment";
+import { meanOf } from "@/lib/metrics/rate";
+import { dal } from "@/lib/db/dal";
 import { readJsonBody } from "@/lib/http/read-json";
-import { todayStr } from "@/lib/utils";
+import { loading, saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { readChoice, requireText, textOf } from "@/lib/recording/read-input";
+import { candidateRules, candidateView } from "@/lib/recruitment/candidate-view";
+import { CHECK_TYPE_LABELS, DEFAULT_REQUIRED_CHECKS, newCheck } from "@/lib/recruitment-rules";
+import { loadCandidateFiles } from "@/lib/safer-recruitment/command-data";
+import { logRecordingFailure } from "@/lib/supabase/recording";
+import { createRecruitmentAuditRecord } from "@/lib/supabase/recruitment-persist";
+import { CANDIDATE_SOURCES, type CandidateCheck } from "@/types/recruitment";
+import { londonDayDiff } from "@/lib/utils";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Base recruitment endpoint — the recruitment overview dashboard.
-//
-// IMPORTANT: this dedicated route exists because there was no base
-// `recruitment/route.ts`, so GET /api/v1/recruitment fell through to the generic
-// catch-all (`/api/v1/[...slug]`), whose SLUG_MAP maps "recruitment" → the
-// conditionalOffers collection. That returned a raw `{ data: ConditionalOffer[] }`
-// list, but the page consumes a RecruitmentOverview ({ candidates, vacancies,
-// alerts, stats }). Its defensive `data?.candidates ?? []` fallbacks meant the
-// dashboard rendered SILENTLY EMPTY (no candidates, zero stats) regardless of
-// the real data. This route returns the real overview.
-// ─────────────────────────────────────────────────────────────────────────────
+const FINISHED = new Set(["appointed", "unsuccessful", "withdrawn"]);
 
-const TERMINAL_STAGES = new Set(["appointed", "unsuccessful", "withdrawn"]);
-
-function daysBetweenDays(fromIso: string, today: string): number {
-  return Math.max(0, Math.floor(
-    (new Date(today).getTime() - new Date((fromIso ?? today).slice(0, 10)).getTime()) / 86_400_000,
-  ));
-}
-
-// Build the candidate SUMMARY for the overview list. Compliance score, risk and
-// blockers are computed from real data via the same rules engine the detail route
-// uses; the heavy per-record detail arrays (checks/references/…) are left empty —
-// they are only shown on the per-candidate detail page (/recruitment/[id]).
-function buildCandidateSummary(candidate: CandidateProfile, today: string) {
-  const checks = db.candidateChecks.findByCandidate(candidate.id);
-  const references = db.candidateReferences.findByCandidate(candidate.id);
-  const gaps = db.gapExplanations.findByCandidate(candidate.id);
-  const offerRaw = db.conditionalOffers.findByCandidate(candidate.id) ?? null;
-  const vacancy = candidate.vacancy_id ? db.vacancies.findById(candidate.vacancy_id) : null;
-  const role_applied = (vacancy as { title?: string } | undefined)?.title ?? "Care Worker";
-
-  const rules = evaluateCandidateRules(candidate, checks, references, gaps, offerRaw);
-
-  const requiredChecks = checks.filter((c) => c.required);
-  const verifiedChecks = requiredChecks.filter(
-    (c) => c.status === "verified" || c.status === "override_approved",
-  );
-  const compliance_score = requiredChecks.length > 0
-    ? Math.round((verifiedChecks.length / requiredChecks.length) * 100)
-    : null;
-
-  const days_in_stage = daysBetweenDays(candidate.updated_at, today);
-
-  const detail = {
-    id: candidate.id,
-    first_name: candidate.first_name,
-    last_name: candidate.last_name,
-    email: candidate.email,
-    phone: candidate.phone ?? null,
-    role_applied,
-    stage: candidate.current_stage,
-    source: candidate.source ?? null,
-    cv_url: candidate.cv_url ?? null,
-    compliance_score,
-    risk_level: candidate.risk_level,
-    days_in_stage,
-    days_total: daysBetweenDays(candidate.created_at, today),
-    manager_assigned: candidate.assigned_manager_id ?? null,
-    interview_date: null,
-    interview_notes: null,
-    offer_date: offerRaw?.conditional_offer_sent_at ?? null,
-    start_date: offerRaw?.proposed_start_date ?? null,
-    notes: candidate.notes ?? null,
-    blocker_summary: rules.blockers.map((b) => b.message),
-    next_actions: rules.auto_tasks.map((t) => t.title),
-    checks: [],
-    references: [],
-    employment_history: [],
-    employment_gaps: [],
-    interviews: [],
-    offer: null,
-    audit: [],
-    home_id: candidate.home_id,
-    created_at: candidate.created_at,
-    updated_at: candidate.updated_at,
-    created_by: candidate.created_by,
-    updated_by: candidate.created_by,
-  };
-
-  return {
-    detail,
-    isActive: !TERMINAL_STAGES.has(candidate.current_stage),
-    isBlocked: rules.blockers.length > 0,
-    exceptionalStart: !!offerRaw?.exceptional_start,
-    isAppointed: candidate.current_stage === "appointed",
-    daysToAppoint: detail.days_total,
-  };
-}
-
-// ── GET /api/v1/recruitment ──────────────────────────────────────────────────
-export async function GET(_req: NextRequest) {
-  const today = todayStr();
-
-  const profiles = db.candidateProfiles.findAll();
-  const built = profiles.map((c) => buildCandidateSummary(c, today));
-  const candidates = built.map((b) => b.detail);
-
-  const vacancies = db.vacancies.findAll();
-
-  // Compliance alerts: each blocker on each candidate surfaces as an alert.
-  const alerts = built.flatMap((b) =>
-    b.detail.blocker_summary.map((issue) => ({
-      candidate_id: b.detail.id,
-      candidate_name: `${b.detail.first_name} ${b.detail.last_name}`,
-      issue,
-      severity: "critical" as const,
-      check_type: null,
-    })),
-  );
-
-  const appointed = built.filter((b) => b.isAppointed);
-  const avgDaysToAppoint = appointed.length > 0
-    ? Math.round(appointed.reduce((s, b) => s + b.daysToAppoint, 0) / appointed.length)
-    : null;
-
-  const stats = {
-    total_active: built.filter((b) => b.isActive).length,
-    blocked: built.filter((b) => b.isBlocked).length,
-    exceptional_starts: built.filter((b) => b.exceptionalStart).length,
-    avg_days_to_appoint: avgDaysToAppoint,
-  };
-
-  return NextResponse.json({ data: { candidates, vacancies, alerts, stats } });
-}
-
-// ── POST /api/v1/recruitment ─────────────────────────────────────────────────
-// Creates a new candidate at the "enquiry" stage.
-export async function POST(req: NextRequest) {
-  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_RECRUITMENT);
+// GET /api/v1/recruitment → { candidates, vacancies, alerts, stats }, with no
+// `data` around them: that is how all eleven screens that ask for it read it.
+// Each candidate comes with their whole file, for the checks, references, DBS,
+// right to work, interviews, offers and audit pages.
+export const GET = loading("Recruitment", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_RECRUITMENT);
   if (auth instanceof NextResponse) return auth;
 
-  let body: Record<string, unknown>;
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
+  const [files, vacancies] = await Promise.all([loadCandidateFiles(), dal.vacancies.findAll()]);
+  const candidates = files.map(candidateView);
+  const appointed = candidates.filter((c) => c.stage === "appointed");
 
-  const first_name = typeof body.first_name === "string" ? body.first_name.trim() : "";
-  const last_name = typeof body.last_name === "string" ? body.last_name.trim() : "";
-  const email = typeof body.email === "string" ? body.email.trim() : "";
-  if (!first_name || !last_name) {
-    return NextResponse.json({ error: "first_name and last_name are required" }, { status: 400 });
-  }
+  return NextResponse.json({
+    candidates,
+    vacancies: vacancies.map((v) => ({
+      id: v.id, home_id: v.home_id, role_title: v.title, employment_type: v.employment_type,
+      salary_min: v.salary_min, salary_max: v.salary_max, hours_per_week: v.hours,
+      status: v.status === "open" ? "active" : v.status === "filled" ? "filled" : "closed",
+      posted_date: v.created_at, created_at: v.created_at,
+      applications_count: files.filter((f) => f.profile.vacancy_id === v.id).length,
+      days_open: Math.max(0, -londonDayDiff(v.created_at)),
+    })),
+    alerts: files.flatMap((file) => {
+      const { blockers, warnings } = candidateRules(file);
+      const about = { candidate_id: file.profile.id, candidate_name: `${file.profile.first_name} ${file.profile.last_name}`, check_type: null };
+      return [
+        ...blockers.map((b) => ({ ...about, issue: b.message, severity: "critical" as const })),
+        ...warnings.map((w) => ({ ...about, issue: w.message, severity: "warning" as const })),
+      ];
+    }),
+    stats: {
+      total_active: candidates.filter((c) => !FINISHED.has(c.stage)).length,
+      blocked: candidates.filter((c) => c.blocker_summary.length > 0).length,
+      exceptional_starts: candidates.filter((c) => c.offer?.exceptional_start).length,
+      avg_days_to_appoint: meanOf(appointed.map((c) => c.days_total)),
+    },
+  });
+});
 
-  const created = db.candidateProfiles.create({
-    home_id: tenantHomeId(),
-    first_name,
-    last_name,
-    email,
-    phone: typeof body.phone === "string" ? body.phone : null,
-    source: (typeof body.source === "string" ? body.source : null) as CandidateProfile["source"],
-    vacancy_id: typeof body.vacancy_id === "string" ? body.vacancy_id : null,
+// POST /api/v1/recruitment → a new candidate, with the standard checks to carry out.
+export const POST = saving("This candidate", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_RECRUITMENT);
+  if (auth instanceof NextResponse) return auth;
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+
+  const vacancy = textOf(body.vacancy_id) ? await dal.vacancies.findById(textOf(body.vacancy_id)) : null;
+  const profile = await dal.candidateProfiles.create({
+    first_name: requireText(body.first_name, "A first name"),
+    last_name: requireText(body.last_name, "A last name"),
+    preferred_name: null,
+    email: textOf(body.email),
+    phone: textOf(body.phone) || null,
+    dob: null,
+    current_address: null,
+    source: textOf(body.source) ? readChoice(body.source, CANDIDATE_SOURCES, "source") : null,
+    vacancy_id: vacancy?.id ?? null,
+    role_applied: textOf(body.role_applied) || null,
     current_stage: "enquiry",
+    compliance_status: "not_started",
     risk_level: "low",
+    shortlisted: false,
+    appointed: false,
     assigned_manager_id: null,
-    notes: null,
     cv_url: null,
+    application_form_url: null,
+    cover_letter_url: null,
+    adjustments_requested: false,
+    adjustments_notes: null,
+    notes: null,
     created_by: auth.userId,
-  } as Partial<CandidateProfile>);
+  });
 
-  void persistRecruitmentCandidate(created); // best-effort write-through (no-op when off)
+  // The candidate is stored now. A check that couldn't be is named, and is made
+  // the first time somebody records it.
+  const checks: CandidateCheck[] = [];
+  const not_updated: string[] = [];
+  await Promise.all(DEFAULT_REQUIRED_CHECKS.map(async (check_type) => {
+    try {
+      checks.push(await dal.candidateChecks.create(newCheck(profile.id, check_type)));
+    } catch (err) {
+      logRecordingFailure(`${check_type} check for a new candidate`, err);
+      not_updated.push(`The ${CHECK_TYPE_LABELS[check_type]} check isn't on their list yet.`);
+    }
+  }));
+  await createRecruitmentAuditRecord({
+    candidate_id: profile.id, vacancy_id: profile.vacancy_id, actor_id: auth.userId, event_type: "candidate_added",
+    entity_type: "candidate_profile", entity_id: profile.id, before_state: null, after_state: null,
+    notes: `${profile.first_name} ${profile.last_name} added`,
+  });
 
-  const today = todayStr();
-  return NextResponse.json({ data: buildCandidateSummary(created, today).detail }, { status: 201 });
-}
+  const data = candidateView({ profile, vacancy, checks, references: [], employment_history: [], gaps: [], interviews: [], offer: null, audit: [] });
+  return NextResponse.json({ data, not_updated }, { status: 201 });
+});

@@ -5,8 +5,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { invokeCaraCommand } from "@/lib/cara/cara-service";
-import type { CaraActor, CaraRole } from "@/lib/cara/cara-permissions";
-import { readJsonBody } from "@/lib/http/read-json";
+import { appRoleToCaraRole, type CaraActor, type CaraRole } from "@/lib/cara/cara-permissions";
+import { readActorBody } from "@/lib/http/read-actor";
 
 function actorFromBody(body: Record<string, unknown>): CaraActor | null {
   const userId = typeof body.actorUserId === "string" ? body.actorUserId : "";
@@ -17,7 +17,7 @@ function actorFromBody(body: Record<string, unknown>): CaraActor | null {
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readActorBody(req, appRoleToCaraRole);
   if (!__parsed.ok) return __parsed.response;
   try { body = __parsed.data; } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
 

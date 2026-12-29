@@ -130,7 +130,7 @@ describe("deterministic draft", () => {
     const draft = buildDeterministicDraft({ session: SESSION, entries, child_name: "Alex" });
     for (const e of entries) expect(draft).toContain(e.raw_text);
     expect(draft).toContain("Alex");
-    expect(draft).toContain("19:42");
+    expect(draft).toContain("20:42"); // the home's clock: 19:42 UTC in June
     expect(draft).toMatch(/review, complete and confirm accuracy/);
   });
 

@@ -1,22 +1,17 @@
 // CARA STUDIO — GET /api/cara/review  (manager review centre)
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/store";
+import { dal } from "@/lib/db/dal";
+import { loading } from "@/lib/http/storage-error";
 import { isSupabaseEnabled } from "@/lib/supabase/server";
-import {
-  getCaraStudioOutputsForHome,
-  getRecentCaraGuardrailEvents,
-  getRecentCaraAiRuns,
-} from "@/lib/supabase/cara-persist";
+import { getRecentCaraGuardrailEvents, getRecentCaraAiRuns } from "@/lib/supabase/cara-persist";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  // Live-safe: the review centre read the emptied-on-live store, so on a live
-  // tenant the queue, recent drafts, guardrail events and AI runs were all empty
-  // even though the cara_studio_* tables hold them. Read durably when live.
+export const GET = loading("Cara's review centre", async () => {
   const live = isSupabaseEnabled();
 
-  const allOutputs = live ? await getCaraStudioOutputsForHome() : db.caraStudioOutputs.findAll();
+  const allOutputs = await dal.caraStudioOutputs.findAll();
   const queue = allOutputs
     .filter((o) => o.manager_review_status === "review_required")
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -33,4 +28,4 @@ export async function GET() {
     : db.caraAiRuns.findAll().slice(-30).reverse();
 
   return NextResponse.json({ data: { queue, recent, guardrail_events, ai_runs } });
-}
+});

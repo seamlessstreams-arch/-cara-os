@@ -34,6 +34,8 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 import { londonDisplay } from "@/lib/utils";
 
 import { api } from "@/hooks/use-api";
+import { StaffSelect } from "@/components/staff/staff-select";
+import type { NewRecord } from "@/types/new-record";
 /* ── data (inlined from the former use-cctv-accesses hook) ─────────────── */
 
 const CCTV_ACCESSES_KEY = "cctv-accesses";
@@ -49,7 +51,7 @@ function useCCTVAccesses() {
 function useCreateCCTVAccess() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<CCTVAccess>) =>
+    mutationFn: (data: NewRecord<CCTVAccess>) =>
       api.post(CCTV_ACCESSES_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [CCTV_ACCESSES_KEY] }),
   });
@@ -69,6 +71,7 @@ const CAMERA_LABELS: Record<CCTVCamera, string> = {
   hallway_ground: "Ground Floor Hallway", hallway_first: "First Floor Hallway",
   kitchen: "Kitchen", lounge: "Lounge", office_corridor: "Office Corridor",
 };
+const CAMERAS = Object.keys(CAMERA_LABELS) as CCTVCamera[];
 
 /* ── component ─────────────────────────────────────────────────────────── */
 
@@ -83,6 +86,8 @@ export default function CCTVLogPage() {
   const [filterReason, setFilterReason] = useState("all");
   const [sortBy, setSortBy] = useState("date");
   const [showDialog, setShowDialog] = useState(false);
+  const [authorisedBy, setAuthorisedBy] = useState("");
+  const [witness, setWitness] = useState("");
 
   const today = todayStr();
   const thirtyDaysAgo = (() => { const dt = new Date(); dt.setDate(dt.getDate() - 30); return dt.toISOString().slice(0, 10); })();
@@ -220,7 +225,7 @@ export default function CCTVLogPage() {
                     {access.footage_copied && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">Footage Copied</span>}
                     {access.external_reference && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700">{access.external_reference}</span>}
                   </div>
-                  <p className="text-xs text-muted-foreground">{access.date} at {access.time_accessed} · Footage: {access.footage_date} ({access.footage_time_range}) · {getStaffName(access.accessed_by)}</p>
+                  <p className="text-xs text-muted-foreground">{access.date} at {access.time_accessed} · Footage: {access.footage_date} ({access.footage_time_range || "time not recorded"}) · {getStaffName(access.accessed_by)}</p>
                 </div>
               </div>
               {expanded === access.id ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
@@ -232,13 +237,13 @@ export default function CCTVLogPage() {
                   <div><span className="text-muted-foreground">Accessed By:</span> {getStaffName(access.accessed_by)}</div>
                   <div><span className="text-muted-foreground">Authorised By:</span> {getStaffName(access.authorised_by)}</div>
                   <div><span className="text-muted-foreground">Witness:</span> {access.witness_present ? getStaffName(access.witness_present) : "None"}</div>
-                  <div><span className="text-muted-foreground">Footage Date:</span> {access.footage_date} ({access.footage_time_range})</div>
+                  <div><span className="text-muted-foreground">Footage Date:</span> {access.footage_date} ({access.footage_time_range || "time not recorded"})</div>
                 </div>
 
-                <div>
+                {access.cameras.length > 0 && <div>
                   <h4 className="text-xs font-semibold text-muted-foreground mb-1">Cameras Viewed</h4>
                   <div className="flex flex-wrap gap-1">{access.cameras.map((c) => <span key={c} className="rounded bg-gray-100 px-2 py-0.5 text-xs">{CAMERA_LABELS[c]}</span>)}</div>
-                </div>
+                </div>}
 
                 <div className="rounded-lg bg-gray-50 p-3">
                   <h4 className="text-sm font-semibold mb-1">Detail</h4>
@@ -248,13 +253,13 @@ export default function CCTVLogPage() {
                 {access.footage_copied && (
                   <div className="rounded-lg bg-amber-50 p-3">
                     <h4 className="text-sm font-semibold text-amber-800 mb-1">Footage Copied</h4>
-                    <p className="text-sm text-amber-900">{access.copied_to}</p>
+                    <p className="text-sm text-amber-900">{access.copied_to || "Not recorded where to"}</p>
                   </div>
                 )}
 
                 <div className="rounded-lg bg-blue-50 p-3">
                   <h4 className="text-sm font-semibold text-blue-800 mb-1">Outcome</h4>
-                  <p className="text-sm text-blue-900">{access.outcome}</p>
+                  <p className="text-sm text-blue-900">{access.outcome || "Not recorded yet."}</p>
                 </div>
               </div>
             )}
@@ -267,34 +272,35 @@ export default function CCTVLogPage() {
       </div>
 
       <Dialog open={showDialog} onOpenChange={setShowDialog}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Log CCTV Access</DialogTitle></DialogHeader>
           <form onSubmit={(e) => {
             if (!currentUser || identityUnresolved) return;
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
+            if (!authorisedBy) {
+              toast.error("Please say who authorised this.");
+              return;
+            }
             createAccess.mutate({
               date: today,
               time_accessed: londonDisplay({ hour: "2-digit", minute: "2-digit" }),
               reason: fd.get("reason") as CCTVAccessReason,
               footage_date: fd.get("footage_date") as string,
               footage_time_range: fd.get("footage_time_range") as string,
-              cameras: [] as CCTVCamera[],
+              cameras: CAMERAS.filter((camera) => fd.get(`camera_${camera}`) === "on"),
               detail: fd.get("detail") as string,
               external_reference: fd.get("external_reference") as string || "",
               footage_copied: fd.get("footage_copied") === "on",
-              copied_to: "",
-              // Who the witness was is a fact the form does not collect; it used
-              // to be stamped with the seed id "staff_ryan".
-              witness_present: null,
+              copied_to: fd.get("copied_to") as string || "",
               // Who viewed the footage, and who authorised it, is the whole
               // point of a CCTV access log.
               accessed_by: currentUser.id,
-              authorised_by: currentUser.id,
+              authorised_by: authorisedBy,
+              witness_present: witness || null,
               outcome: fd.get("outcome") as string || "",
-            } as Partial<CCTVAccess>, {
-              onSuccess: () => { toast.success("CCTV access logged"); setShowDialog(false); },
-              onError: () => toast.error("Failed to save"),
+            }, {
+              onSuccess: () => { toast.success("CCTV access logged"); setShowDialog(false); setAuthorisedBy(""); setWitness(""); },
             });
           }} className="grid gap-3 py-2">
             <select name="reason" required className="rounded border px-3 py-2 text-sm">
@@ -307,9 +313,19 @@ export default function CCTVLogPage() {
             </div>
             <textarea name="detail" placeholder="Detail / reason for access" rows={3} className="rounded border px-3 py-2 text-sm" required />
             <input name="external_reference" placeholder="External reference (if applicable)" className="rounded border px-3 py-2 text-sm" />
-            <div className="flex gap-4">
+            <fieldset className="flex flex-wrap gap-x-4 gap-y-1">
+              <legend className="text-xs text-muted-foreground mb-1">Cameras viewed</legend>
+              {CAMERAS.map((camera) => (
+                <label key={camera} className="flex items-center gap-1 text-sm"><input type="checkbox" name={`camera_${camera}`} className="rounded border" /> {CAMERA_LABELS[camera]}</label>
+              ))}
+            </fieldset>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><label htmlFor="cctv-authorised-by" className="text-xs text-muted-foreground">Authorised by *</label><StaffSelect id="cctv-authorised-by" value={authorisedBy} onChange={setAuthorisedBy} /></div>
+              <div className="space-y-1"><label htmlFor="cctv-witness" className="text-xs text-muted-foreground">Witness (if there was one)</label><StaffSelect id="cctv-witness" value={witness} onChange={setWitness} /></div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-1 text-sm"><input type="checkbox" name="footage_copied" className="rounded border" /> Footage copied</label>
-              <label className="flex items-center gap-1 text-sm"><input type="checkbox" name="witness_present" className="rounded border" /> Witness present</label>
+              <input name="copied_to" placeholder="Copied to (if it was)" className="flex-1 rounded border px-3 py-2 text-sm" />
             </div>
             <textarea name="outcome" placeholder="Outcome" rows={2} className="rounded border px-3 py-2 text-sm" />
             <DialogFooter>

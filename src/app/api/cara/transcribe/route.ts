@@ -13,10 +13,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
 import { transcribeAudio, getCaraProviderConfig } from "@/lib/cara/cara-provider";
-import { checkCaraAccess, type CaraActor, type CaraRole } from "@/lib/cara/cara-permissions";
+import { appRoleToCaraRole, checkCaraAccess, type CaraActor, type CaraRole } from "@/lib/cara/cara-permissions";
 import { writeAuditEvent } from "@/lib/cara/cara-service";
 
 import type { SB as LooseSupabase } from "@/lib/supabase/loose-client";
+import { actAsSignedIn } from "@/lib/http/read-actor";
 function loose(client: ReturnType<typeof createServerClient>): LooseSupabase {
   return client as unknown as LooseSupabase;
 }
@@ -70,6 +71,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Expected multipart/form-data" }, { status: 400 });
   }
 
+  const refused = await actAsSignedIn(req, form, appRoleToCaraRole);
+  if (refused) return refused;
   const actorUserId = String(form.get("actorUserId") ?? "");
   const actorRole = (String(form.get("actorRole") ?? "none") as CaraRole) || "none";
   const homeId = (form.get("homeId") as string | null) ?? undefined;

@@ -231,9 +231,9 @@ export default function MedicationErrorsPage() {
   const hasFilters = search || typeFilter !== "all" || severityFilter !== "all" || statusFilter !== "all";
 
   // ── Create handler ────────────────────────────────────────────────────────
-  const handleCreate = (error: Partial<MedicationError>) => {
+  const handleCreate = (error: Partial<MedicationError>, done: () => void) => {
     createMutation.mutate(error, {
-      onSuccess: () => toast.success("Medication error reported"),
+      onSuccess: () => { toast.success("Medication error reported"); done(); },
     });
   };
 
@@ -459,7 +459,7 @@ export default function MedicationErrorsPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap mb-1">
                     <span className="text-xs font-medium text-[var(--cs-text-muted)]">{formatDate(error.date_occurred)}</span>
-                    <span className="text-[10px] text-[var(--cs-text-muted)]">{error.time_occurred}</span>
+                    <span className="text-[10px] text-[var(--cs-text-muted)]">{error.time_occurred || "Time not recorded"}</span>
                     <span className="text-xs font-semibold text-[var(--cs-navy)]">— {error.medication}</span>
                     <span className="text-[11px] text-[var(--cs-text-muted)]">({getYPName(error.child_id)})</span>
                   </div>
@@ -676,7 +676,8 @@ function NewErrorDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (error: Partial<MedicationError>) => void;
+  /** `done` clears and closes the form: call it once the report is saved. */
+  onSubmit: (error: Partial<MedicationError>, done: () => void) => void;
 }) {
   const { currentUser, identityUnresolved } = useAuthContext();
   // Was "yp_alex", a seeded child. On a live tenant that attached a medication
@@ -710,7 +711,7 @@ function NewErrorDialog({
     const error: Partial<MedicationError> = {
       child_id,
       date_occurred,
-      time_occurred: time_occurred || "00:00",
+      time_occurred,
       // Who reported a medication error is part of the error record.
       reported_by: currentUser.id,
       reported_date: todayStr(),
@@ -733,9 +734,7 @@ function NewErrorDialog({
       outcome: "",
     };
 
-    onSubmit(error);
-    onClose();
-    resetForm();
+    onSubmit(error, () => { onClose(); resetForm(); });
   }
 
   function resetForm() {

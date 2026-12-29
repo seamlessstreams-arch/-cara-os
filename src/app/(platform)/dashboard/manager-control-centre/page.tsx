@@ -94,6 +94,10 @@ import type {
   Urgency,
   AttentionStatus,
 } from "@/types/intelligence.layer";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { childNameOrText, getStaffName, staffNameOrText } from "@/lib/seed-data";
+import { careToast, toastSuccess } from "@/lib/toast";
 
 // ── Key-working sessions query (inlined from the former hook wrapper) ────────
 
@@ -149,10 +153,16 @@ function useAttentionItems(params?: {
 function useUpdateAttentionItem() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Record<string, unknown>) =>
-      ilFetch("/attention-items", { method: "PATCH", body: JSON.stringify(data) }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["il", "attention-items"] });
+    mutationFn: (data: { item: AttentionItem; status: AttentionStatus; oversightNote?: string }) =>
+      api.patch<{ not_updated: string[] }>("/api/intelligence/attention-items", {
+        status: data.status,
+        oversightNote: data.oversightNote,
+        ...(data.item.alert ? { alert: data.item.alert } : { id: data.item.id }),
+      }),
+    onSuccess: ({ not_updated }, { status }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("The escalation", not_updated);
+      else toastSuccess(status === "escalated" ? "Escalated. The Responsible Individual has been told in Cara." : "Recorded in your name.");
+      return qc.invalidateQueries({ queryKey: ["il", "attention-items"] });
     },
   });
 }
@@ -1810,6 +1820,10 @@ interface AttentionItem {
   sourceRecordType?: string;
   sourceRecordId?: string;
   createdAt: string;
+  /** What a manager has already written about it. */
+  oversightNote?: string;
+  /** One of Cara's own alerts. It is stored the first time a manager acts on it. */
+  alert?: { key: string; title: string; urgency: Urgency; childId: string | null; reason: string; suggestedAction: string };
 }
 
 /* ── where an attention item points ────────────────────────────────────────── */
@@ -2012,6 +2026,10 @@ export default function ManagerControlCentrePage() {
       return runProactiveAlertScan({
         incidents: incidentRecords, childRecords, incidentSummaries,
         children, complianceChecks: [], homeId: "oak-house",
+        patternConfig: {
+          homeId: "oak-house",
+          nameOf: (id) => children.find((c) => c.id === id)?.name ?? getStaffName(id),
+        },
       }).alerts;
     } catch { return []; }
   }, [incidentsData, ypData, kwData]);
@@ -2025,12 +2043,12 @@ export default function ManagerControlCentrePage() {
   const [taskFor, setTaskFor] = useState<AttentionItem | null>(null);
   const [oversightScaffoldFor, setOversightScaffoldFor] = useState<AttentionItem | null>(null);
   const updateItem = useUpdateAttentionItem();
+  const canDecide = usePermissions().can(PERMISSIONS.ADD_OVERSIGHT);
 
   // Server rows and Cara proactive alerts are both DERIVED and merged in one
   // place. The old pair of effects was order-dependent — the hydrate replaced
-  // the whole list (dropping merged Cara items) and the merge re-added them —
-  // and a refetch could undo a manager's optimistic status change. Optimistic
-  // flips now live in an override map on top.
+  // the whole list (dropping merged Cara items) and the merge re-added them.
+  // A status only changes on screen once the server has kept it.
   const serverItems = useMemo<AttentionItem[]>(
     () => (apiData?.persisted && Array.isArray(apiData.items)
       ? (apiData.items as Record<string, unknown>[]).map((item) => ({
@@ -2042,13 +2060,14 @@ export default function ManagerControlCentrePage() {
         reason: (item.reason as string) ?? "",
         suggestedAction: (item.suggested_action as string) ?? "",
         dueDate: item.due_date as string | undefined,
-        childName: item.child_id as string | undefined,
-        staffName: item.staff_id as string | undefined,
+        childName: item.child_id ? childNameOrText(item.child_id as string) : undefined,
+        staffName: item.staff_id ? staffNameOrText(item.staff_id as string) : undefined,
         // The row has carried a record reference all along; the mapping just
         // dropped it, which is why "Open Record" had nothing to open.
         sourceRecordType: (item.source_record_type as string) ?? undefined,
         sourceRecordId: (item.source_record_id as string) ?? undefined,
         createdAt: item.created_at as string,
+        oversightNote: (item.oversight_note as string) ?? undefined,
       }))
       : []),
     [apiData],
@@ -2056,24 +2075,31 @@ export default function ManagerControlCentrePage() {
   const caraItems = useMemo<AttentionItem[]>(() => {
     const severityToUrgency = (s: string): Urgency =>
       s === "urgent" ? "critical" : s === "high" ? "high" : s === "medium" ? "medium" : "low";
-    return caraAlerts.map((a) => ({
-      id:             `cara_${a.id}`,
-      title:          a.title,
-      category:       "cara_pattern" as AttentionCategory,
-      urgency:        severityToUrgency(a.severity),
-      status:         "open" as AttentionStatus,
-      reason:         a.description,
-      suggestedAction: a.recommendation,
-      childName:      undefined,
-      staffName:      undefined,
-      createdAt:      a.detectedAt,
-    }));
-  }, [caraAlerts]);
-  const [statusOverrides, setStatusOverrides] = useState<Record<string, AttentionStatus>>({});
+    // Cara works these out afresh each time; what a manager did about one is stored.
+    const stored = new Map((apiData?.items as Record<string, unknown>[] | undefined)?.map((row) => [row.source_key, row]));
+    return caraAlerts.map((a) => {
+      const urgency = severityToUrgency(a.severity);
+      const kept = stored.get(a.key);
+      return {
+        id:             `cara_${a.key}`,
+        title:          a.title,
+        category:       "cara_pattern" as AttentionCategory,
+        urgency,
+        status:         (kept?.status as AttentionStatus) ?? "open",
+        reason:         a.description,
+        suggestedAction: a.recommendation,
+        createdAt:      (kept?.created_at as string) ?? a.detectedAt,
+        oversightNote:  (kept?.oversight_note as string) ?? undefined,
+        alert: {
+          key: a.key, title: a.title, urgency, childId: a.childId,
+          reason: a.description, suggestedAction: a.recommendation,
+        },
+      };
+    });
+  }, [caraAlerts, apiData]);
   const items = useMemo<AttentionItem[]>(
-    () => [...serverItems.filter((i) => i.category !== "cara_pattern"), ...caraItems]
-      .map((i) => (statusOverrides[i.id] ? { ...i, status: statusOverrides[i.id] } : i)),
-    [serverItems, caraItems, statusOverrides],
+    () => [...serverItems.filter((i) => i.category !== "cara_pattern"), ...caraItems],
+    [serverItems, caraItems],
   );
 
   const toggle = (id: string) => setExpandedId((prev) => (prev === id ? null : id));
@@ -2529,6 +2555,13 @@ export default function ManagerControlCentrePage() {
                       </p>
                     </div>
 
+                    {item.oversightNote && (
+                      <div className="rounded-lg border border-[var(--cs-border)] p-3">
+                        <p className="mb-1 text-xs font-semibold text-[var(--cs-text-secondary)]">Management oversight</p>
+                        <p className="whitespace-pre-wrap text-sm text-[var(--cs-navy)]">{item.oversightNote}</p>
+                      </div>
+                    )}
+
                     {/* context strip */}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
                       {item.childName && (
@@ -2573,15 +2606,17 @@ export default function ManagerControlCentrePage() {
                           </Button>
                         </Link>
                       )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="gap-1.5"
-                        onClick={(e) => { e.stopPropagation(); setOversightFor(item); }}
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        Add Oversight
-                      </Button>
+                      {canDecide && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5"
+                          onClick={(e) => { e.stopPropagation(); setOversightFor(item); }}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          Add Oversight
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -2598,6 +2633,7 @@ export default function ManagerControlCentrePage() {
                           a note Cara wrote would be a manager's oversight in
                           name only, which is the one thing this record cannot
                           be. Scaffold, never verdict. */}
+                      {canDecide && (<>
                       <Button
                         variant="outline"
                         size="sm"
@@ -2610,11 +2646,11 @@ export default function ManagerControlCentrePage() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={updateItem.isPending}
                         className="gap-1.5 border-[var(--cs-success-soft)] text-[var(--cs-success)] hover:bg-[var(--cs-success-bg)]"
                         onClick={(e) => {
                           e.stopPropagation();
-                          updateItem.mutate({ id: item.id, status: "reviewed" });
-                          setStatusOverrides((prev) => ({ ...prev, [item.id]: "reviewed" }));
+                          updateItem.mutate({ item, status: "reviewed" });
                         }}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
@@ -2623,16 +2659,17 @@ export default function ManagerControlCentrePage() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={updateItem.isPending}
                         className="gap-1.5 border-[var(--cs-risk-soft)] text-[var(--cs-risk)] hover:bg-[var(--cs-risk-bg)]"
                         onClick={(e) => {
                           e.stopPropagation();
-                          updateItem.mutate({ id: item.id, status: "escalated" });
-                          setStatusOverrides((prev) => ({ ...prev, [item.id]: "escalated" }));
+                          updateItem.mutate({ item, status: "escalated" });
                         }}
                       >
                         <ArrowUpRight className="h-3.5 w-3.5" />
                         Escalate to RI
                       </Button>
+                      </>)}
                     </div>
                   </div>
                 )}
@@ -2975,13 +3012,8 @@ export default function ManagerControlCentrePage() {
           error={updateItem.isError ? (updateItem.error as Error).message : ""}
           onSave={(note) =>
             updateItem.mutate(
-              { id: oversightFor.id, status: "reviewed", oversightNote: note },
-              {
-                onSuccess: () => {
-                  setStatusOverrides((prev) => ({ ...prev, [oversightFor.id]: "reviewed" }));
-                  setOversightFor(null);
-                },
-              },
+              { item: oversightFor, status: "reviewed", oversightNote: note },
+              { onSuccess: () => setOversightFor(null) },
             )
           }
         />
@@ -2998,13 +3030,8 @@ export default function ManagerControlCentrePage() {
           error={updateItem.isError ? (updateItem.error as Error).message : ""}
           onSave={(note) =>
             updateItem.mutate(
-              { id: oversightScaffoldFor.id, status: "reviewed", oversightNote: note },
-              {
-                onSuccess: () => {
-                  setStatusOverrides((prev) => ({ ...prev, [oversightScaffoldFor.id]: "reviewed" }));
-                  setOversightScaffoldFor(null);
-                },
-              },
+              { item: oversightScaffoldFor, status: "reviewed", oversightNote: note },
+              { onSuccess: () => setOversightScaffoldFor(null) },
             )
           }
         />

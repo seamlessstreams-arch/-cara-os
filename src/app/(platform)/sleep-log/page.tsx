@@ -32,6 +32,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import type { NewRecord } from "@/types/new-record";
 type ListResponse = { data: SleepLogEntry[]; meta: { total: number } };
 type SingleResponse = { data: SleepLogEntry };
 
@@ -48,7 +49,7 @@ function useSleepLog() {
 function useCreateSleepLogEntry() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<SleepLogEntry>) =>
+    mutationFn: (data: NewRecord<SleepLogEntry>) =>
       api.post<SingleResponse>("/sleep-log", data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sleep-log"] });
@@ -126,7 +127,7 @@ export default function SleepLogPage() {
     { header: "Disturbance Details", accessor: (r: SleepLogEntry) => r.disturbances.map((d: SleepDisturbance) => `${d.time} — ${d.young_person}: ${d.description}`).join("; ") },
     { header: "Building Secure", accessor: (r: SleepLogEntry) => r.building_secure ? "Yes" : "No" },
     { header: "Alarms Set", accessor: (r: SleepLogEntry) => r.alarms_set ? "Yes" : "No" },
-    { header: "Hours Slept", accessor: (r: SleepLogEntry) => r.hours_slept?.toString() ?? "N/A (Waking)" },
+    { header: "Hours Slept", accessor: (r: SleepLogEntry) => r.hours_slept?.toString() ?? (r.shift_type === "waking_night" ? "N/A (Waking)" : "Not recorded") },
     { header: "Handover Notes", accessor: (r: SleepLogEntry) => r.handover_notes },
     { header: "Morning Handover", accessor: (r: SleepLogEntry) => r.morning_handover },
   ];
@@ -285,7 +286,7 @@ export default function SleepLogPage() {
                     </div>
 
                     {/* checks completed */}
-                    <div>
+                    {entry.checks_completed.length > 0 && <div>
                       <p className="text-sm font-medium mb-2">Checks Completed</p>
                       <div className="grid grid-cols-2 md:grid-cols-3 gap-1">
                         {entry.checks_completed.map((check: string, idx: number) => (
@@ -295,7 +296,7 @@ export default function SleepLogPage() {
                           </div>
                         ))}
                       </div>
-                    </div>
+                    </div>}
 
                     {/* disturbances */}
                     {entry.disturbances.length > 0 && (
@@ -323,7 +324,7 @@ export default function SleepLogPage() {
                         <Sun className="h-4 w-4 text-amber-600" />
                         <p className="text-xs font-medium text-amber-700">Morning Handover</p>
                       </div>
-                      <p className="text-sm">{entry.morning_handover}</p>
+                      <p className="text-sm">{entry.morning_handover || "Not recorded"}</p>
                     </div>
                   </div>
                 )}
@@ -353,20 +354,20 @@ export default function SleepLogPage() {
             createEntry.mutate({
               date: fd.get("date") as string,
               shift_type: fd.get("shift_type") as SleepShiftType,
-              staff_id: fd.get("staff_id") as string || currentUserId(),
+              staff_id: currentUserId(),
               start_time: fd.get("start_time") as string,
               end_time: fd.get("end_time") as string,
-              disturbance_level: "none" as SleepDisturbanceLevel,
+              disturbance_level: fd.get("disturbance_level") as SleepDisturbanceLevel,
+              building_secure: fd.has("building_secure"),
+              alarms_set: fd.has("alarms_set"),
+              handover_notes: fd.get("handover_notes") as string,
+              morning_handover: fd.get("morning_handover") as string,
+              // This form doesn't ask for these.
               disturbances: [],
               checks_completed: [],
-              building_secure: true,
-              alarms_set: true,
-              handover_notes: fd.get("handover_notes") as string,
-              morning_handover: "",
               hours_slept: null,
-            } as Partial<SleepLogEntry>, {
+            }, {
               onSuccess: () => { toast.success("Entry saved"); setShowNew(false); },
-              onError: () => toast.error("Failed to save"),
             });
           }} className="space-y-3 py-2">
             <div className="grid grid-cols-2 gap-3">
@@ -381,7 +382,21 @@ export default function SleepLogPage() {
               <div><Label htmlFor="ed0f-start-time">Start Time</Label><Input id="ed0f-start-time" type="time" name="start_time" defaultValue="22:00" required /></div>
               <div><Label htmlFor="ed0f-end-time">End Time</Label><Input id="ed0f-end-time" type="time" name="end_time" defaultValue="07:00" required /></div>
             </div>
-            <div><Label htmlFor="ed0f-handover-notes">Handover Notes</Label><Textarea id="ed0f-handover-notes" name="handover_notes" placeholder="Evening handover notes…" rows={3} /></div>
+            <div><Label htmlFor="ed0f-disturbance">Was the night disturbed? *</Label>
+              <select id="ed0f-disturbance" name="disturbance_level" required defaultValue="" className="w-full rounded-md border px-3 py-2 text-sm">
+                <option value="" disabled>Choose…</option>
+                <option value="none">No</option>
+                <option value="minor">Yes, a little</option>
+                <option value="moderate">Yes, more than once or for a while</option>
+                <option value="significant">Yes, seriously</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-1">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="building_secure" className="rounded border" /> Building secure</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="alarms_set" className="rounded border" /> Alarms set</label>
+            </div>
+            <div><Label htmlFor="ed0f-handover-notes">Evening handover notes *</Label><Textarea id="ed0f-handover-notes" name="handover_notes" rows={3} required /></div>
+            <div><Label htmlFor="ed0f-morning-handover">Morning handover</Label><Textarea id="ed0f-morning-handover" name="morning_handover" placeholder="How the night went, and anything the day staff need to know" rows={2} /></div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
               <Button type="submit" disabled={createEntry.isPending}>

@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { ChildOptions } from "@/components/young-people/child-select";
 import { PrintButton } from "@/components/ui/print-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
@@ -107,9 +108,7 @@ export default function DailyRoutinePlansPage() {
           onChange={(e) => setFilterYP(e.target.value)}
         >
           <option value="all">All Young People</option>
-          <option value="yp_alex">{getYPName("yp_alex")}</option>
-          <option value="yp_jordan">{getYPName("yp_jordan")}</option>
-          <option value="yp_casey">{getYPName("yp_casey")}</option>
+          <ChildOptions />
         </select>
 
         <div className="flex items-center gap-1 ml-auto border rounded-md overflow-hidden">

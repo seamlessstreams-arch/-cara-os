@@ -15,12 +15,14 @@
 // Nothing in the projection invents a judgement the record does not carry. See
 // ofstedStatus().
 //
-// Errors are READ and reported, not swallowed. supabase-js does not throw on a
+// Errors are READ and thrown, not swallowed. supabase-js does not throw on a
 // missing table or a bad column: it resolves with the failure in `error`, so a
 // bare try/catch around these calls would catch nothing and hide everything.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { createServerClient, isSupabaseEnabled } from "./server";
+import { addDays } from "@/lib/utils";
+import { everyRow, RecordingError } from "./recording";
+import { createServerClient } from "./server";
 import { tenantHomeId } from "./tenant";
 import type { RawClient } from "@/lib/supabase/loose-client";
 import type {
@@ -28,6 +30,7 @@ import type {
   NotifiableNotification,
   NotifiableEventType,
   NotifiableStatus,
+  NotifiedParty,
 } from "@/types/extended";
 
 function raw(c: NonNullable<ReturnType<typeof createServerClient>>): RawClient {
@@ -63,11 +66,11 @@ export type EventRow = {
 };
 
 /** The three recipients the flat shape can express, and their stored names. */
-const FLAT_RECIPIENTS = {
+export const FLAT_RECIPIENTS = {
   ofsted: "ofsted",
   local_authority: "local_authority",
   placing: "placing_authority",
-} as const;
+} as const satisfies Record<NotifiedParty, string>;
 
 const EMPTY_NOTIFICATION: NotifiableNotification = {
   body: "",
@@ -194,80 +197,72 @@ export function notificationLegs(
   return legs;
 }
 
-/** Every Reg 40 event for this tenant, newest first, in the flat app shape. */
-export async function getNotifiableEvents(filters?: { child_id?: string }): Promise<NotifiableEvent[]> {
-  if (!isSupabaseEnabled()) return [];
-  const c = createServerClient();
-  if (!c) return [];
-
-  let q = raw(c).from("cs_notifiable_events").select("*").eq("home_id", tenantHomeId());
-  if (filters?.child_id) q = q.eq("child_id", filters.child_id);
-  const { data: events, error: eventsError } = await q.order("event_date", { ascending: false });
-
-  if (eventsError) {
-    console.error("[notifiable-events] event read failed — returning empty:", eventsError.message ?? eventsError);
-    return [];
-  }
-  const rows = (events ?? []) as EventRow[];
-  if (rows.length === 0) return [];
-
-  const { data: notifications, error: notificationsError } = await raw(c)
-    .from("cs_event_notifications")
-    .select("*")
-    .eq("home_id", tenantHomeId())
-    .in("event_id", rows.map((e) => e.id ?? ""));
-
-  if (notificationsError) {
-    // The events are real and their notifications are unreadable. Returning the
-    // events with empty notification legs would show every one of them as
-    // un-notified, which is a worse lie than showing nothing.
-    console.error(
-      "[notifiable-events] notification read failed — refusing to report events as un-notified:",
-      notificationsError.message ?? notificationsError,
-    );
-    return [];
-  }
-
-  const all = (notifications ?? []) as NotificationRow[];
-  return rows.map((e) => toFlatEvent(e, all.filter((n) => n.event_id === e.id)));
+/**
+ * Whether Ofsted was told in time, from the two dates on the record.
+ *
+ * Regulation 40 says "without delay". The forms ask for dates, not times, so the
+ * same day or the next counts as within 24 hours.
+ */
+export function ofstedOutcome(eventDate: string, notifiedDate: string | null): NotifiableStatus {
+  if (!notifiedDate) return "pending";
+  return notifiedDate.slice(0, 10) <= addDays(eventDate, 1) ? "notified_within_24h" : "notified_late";
 }
 
-/** Upsert an event and its notification legs by their application ids. */
-export async function persistNotifiableEvent(
-  event: EventRow & { id: string },
-  notifications: Array<NotificationRow & { recipient_type: string }> = [],
-): Promise<void> {
-  if (!isSupabaseEnabled()) return;
+function client(): RawClient {
   const c = createServerClient();
-  if (!c) return;
+  if (!c) throw new RecordingError("cs_notifiable_events", "Cara isn't connected to its database.");
+  return raw(c);
+}
 
-  const { error: eventError } = await raw(c).from("cs_notifiable_events").upsert(
-    { ...event, home_id: tenantHomeId(), updated_at: new Date().toISOString() },
+/** Every Reg 40 event for this tenant, newest first, in the flat app shape.
+ *  A failed read throws: "no notifications" would be a claim about the home. */
+export async function getNotifiableEvents(filters?: { child_id?: string }): Promise<NotifiableEvent[]> {
+  const c = client();
+  const events = await everyRow<EventRow>("cs_notifiable_events", (from, to) => {
+    const q = c.from("cs_notifiable_events").select("*").eq("home_id", tenantHomeId());
+    return (filters?.child_id ? q.eq("child_id", filters.child_id) : q)
+      .order("event_date", { ascending: false }).order("id").range(from, to);
+  });
+  if (events.length === 0) return [];
+  const notifications = await everyRow<NotificationRow>("cs_event_notifications", (from, to) =>
+    c.from("cs_event_notifications").select("*").eq("home_id", tenantHomeId()).order("id").range(from, to));
+  return events.map((e) => toFlatEvent(e, notifications.filter((n) => n.event_id === e.id)));
+}
+
+/** Stores the event and who was told about it. */
+export async function saveNotifiableEvent(event: NotifiableEvent, createdBy: string): Promise<void> {
+  // First, so an event is never on the list without the record of who was told.
+  await saveNotifications(event.id, notificationLegs(event));
+  const { error } = await client().from("cs_notifiable_events").insert({
+    id: event.id,
+    home_id: tenantHomeId(),
+    event_type: event.event_type,
+    event_date: event.date,
+    child_id: event.child_id,
+    summary: event.summary,
+    description: event.detail,
+    immediate_actions_taken: event.immediate_action,
+    reported_by: event.reported_by,
+    follow_up: event.follow_up,
+    lesson_learned: event.lesson_learned,
+    created_by: createdBy,
+  });
+  if (error) throw new RecordingError("cs_notifiable_events", error);
+}
+
+export async function saveNotifications(
+  eventId: string, notifications: ReturnType<typeof notificationLegs>,
+): Promise<void> {
+  if (notifications.length === 0) return;
+  const { error } = await client().from("cs_event_notifications").upsert(
+    notifications.map((n) => ({
+      ...n,
+      id: `${eventId}_${n.recipient_type}`,
+      event_id: eventId,
+      home_id: tenantHomeId(),
+      updated_at: new Date().toISOString(),
+    })),
     { onConflict: "id" },
   );
-  if (eventError) {
-    console.error("[notifiable-events] event write failed:", eventError.message ?? eventError);
-    return;
-  }
-
-  if (notifications.length === 0) return;
-
-  const rows = notifications.map((n) => ({
-    ...n,
-    id: n.id ?? `${event.id}_${n.recipient_type}`,
-    event_id: event.id,
-    home_id: tenantHomeId(),
-    met_deadline: n.met_deadline ?? metDeadline(n.sent_date ?? null, n.deadline ?? null),
-    updated_at: new Date().toISOString(),
-  }));
-
-  const { error: notificationError } = await raw(c)
-    .from("cs_event_notifications")
-    .upsert(rows, { onConflict: "id" });
-  if (notificationError) {
-    console.error(
-      "[notifiable-events] notification write failed — the event saved without its notification record:",
-      notificationError.message ?? notificationError,
-    );
-  }
+  if (error) throw new RecordingError("cs_event_notifications", error);
 }

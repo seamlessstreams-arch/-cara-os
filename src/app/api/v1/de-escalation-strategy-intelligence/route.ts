@@ -267,6 +267,7 @@ export async function GET() {
     // Time-of-day risk
     const slotMap = new Map<string, { concerning: number; positive: number }>();
     for (const e of entries) {
+      if (!e.time) continue; // nobody said when
       const slot = timeSlot(e.time);
       const current = slotMap.get(slot) ?? { concerning: 0, positive: 0 };
       if (e.direction === "positive") current.positive++;
@@ -356,6 +357,7 @@ export async function GET() {
   // High-risk time slots (across home)
   const homeSlotMap = new Map<string, { concerning: number; positive: number }>();
   for (const e of allEntries) {
+    if (!e.time) continue;
     const slot = timeSlot(e.time);
     const current = homeSlotMap.get(slot) ?? { concerning: 0, positive: 0 };
     if (e.direction === "positive") current.positive++;

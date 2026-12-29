@@ -326,7 +326,7 @@ export default function AgencyStaffLogPage() {
                     )}
                     {!r.induction_completed && (
                       <div className="bg-[--cs-risk-bg] border border-[--cs-risk-soft] rounded p-2">
-                        <p className="text-xs font-medium text-[--cs-risk]">⚠ Full induction NOT completed — verbal briefing only</p>
+                        <p className="text-xs font-medium text-[--cs-risk]">⚠ Full induction not recorded as completed</p>
                       </div>
                     )}
 

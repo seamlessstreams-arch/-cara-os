@@ -9,6 +9,7 @@
 
 import React, { useCallback, useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -82,6 +83,8 @@ function useStaff(params?: { role?: string; status?: string; employment_type?: s
   });
 }
 import { type InductionCheckStatus } from "@/types/extended";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── useInductionRecords (inlined from use-workforce) ─────────────────────────
 
@@ -186,7 +189,7 @@ function PhaseTimeline({ items }: {
                       "text-[10px] font-bold tabular-nums",
                       isComplete ? "text-emerald-600" : "text-[var(--cs-text-muted)]",
                     )}>
-                      {pct}%
+                      {pct === null ? "—" : `${pct}%`}
                     </span>
                   </div>
                 </div>
@@ -315,7 +318,7 @@ function InductionCard({
               "text-xs font-bold",
               (pct ?? 0) === 100 ? "text-emerald-600" : (pct ?? 0) >= 60 ? "text-blue-600" : "text-amber-600",
             )}>
-              {completedItems}/{totalItems} ({pct}%)
+              {pct === null ? "No checklist yet" : `${completedItems}/${totalItems} (${pct}%)`}
             </span>
           </div>
           <Progress value={pct} className="h-2.5" />
@@ -346,7 +349,7 @@ function InductionCard({
                   "text-[10px] font-bold",
                   phasePct === 100 ? "text-emerald-600" : "text-[var(--cs-text-muted)]",
                 )}>
-                  {phasePct}%
+                  {formatRate(phasePct)}
                 </div>
               </div>
             );
@@ -395,6 +398,7 @@ function InductionCard({
 
 export default function InductionTrackerPage() {
   const { currentUser } = useAuthContext();
+  const { can } = usePermissions();
   const [showNew, setShowNew] = useState(false);
   const [filter, setFilter] = useState<"all" | InductionCheckStatus>("all");
   const [search, setSearch] = useState("");
@@ -477,10 +481,12 @@ export default function InductionTrackerPage() {
             targetId="induction-content"
           />
           <SmartUploadButton variant="inline" label="Upload" uploadContext="Induction — staff induction evidence or certificate upload" />
-          <Button size="sm" className="gap-1.5" onClick={() => setShowNew(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            New Induction
-          </Button>
+          {can(PERMISSIONS.MANAGE_SUPERVISION) && (
+            <Button size="sm" className="gap-1.5" onClick={() => setShowNew(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              New Induction
+            </Button>
+          )}
           <CaraStudioQuickActionButton context={{ record_type: "staff_training" }} />
         </div>
       }
@@ -533,7 +539,7 @@ export default function InductionTrackerPage() {
                         "text-[10px] font-bold tabular-nums w-10 text-right",
                         (pct ?? 0) === 100 ? "text-emerald-600" : (pct ?? 0) >= 60 ? "text-blue-600" : "text-amber-600",
                       )}>
-                        {pct}%
+                        {pct === null ? "—" : `${pct}%`}
                       </span>
                       <span className="text-[10px] text-[var(--cs-text-muted)] w-12 text-right">
                         Day {daysSinceStart}

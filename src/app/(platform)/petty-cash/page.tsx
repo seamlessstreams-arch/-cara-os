@@ -37,8 +37,15 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 
 import { api } from "@/hooks/use-api";
 import { EmptyState } from "@/components/ui/empty-state";
+import type { NewRecord } from "@/types/new-record";
 const PETTY_CASH_KEY = "petty-cash-entries";
 const PETTY_CASH_API = "/api/v1/petty-cash-entries";
+
+/** What is in the tin: everything put in, less everything taken out. */
+function balanceOf(entries: Pick<PettyCashEntry, "type" | "amount">[]): number {
+  const pence = entries.reduce((sum, e) => sum + Math.round(e.amount * 100) * (e.type === "withdrawal" ? -1 : 1), 0);
+  return pence / 100;
+}
 
 function usePettyCashEntries() {
   return useQuery<{ data: PettyCashEntry[] }>({
@@ -50,8 +57,10 @@ function usePettyCashEntries() {
 function useCreatePettyCashEntry() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<PettyCashEntry>) =>
-      api.post(PETTY_CASH_API, data),
+    mutationFn: async (entry: Omit<NewRecord<PettyCashEntry>, "balance_after">) => {
+      const { data } = await api.get<{ data: PettyCashEntry[] }>(PETTY_CASH_API);
+      return api.post(PETTY_CASH_API, { ...entry, balance_after: balanceOf([...data, entry]) });
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: [PETTY_CASH_KEY] }),
   });
 }
@@ -107,7 +116,7 @@ export default function PettyCashPage() {
     const amount = parseFloat(pcForm.amount);
     if (!pcForm.description.trim()) { toast.error("Description is required."); return; }
     if (isNaN(amount) || amount <= 0) { toast.error("Valid amount is required."); return; }
-    await createEntry.mutateAsync({ date: pcForm.date, type: pcForm.type, category: pcForm.category, amount, description: pcForm.description.trim(), receipt_ref: pcForm.receipt_ref.trim(), receipt_attached: false, child_id: "", authorised_by: currentUserId(), recorded_by: currentUserId(), notes: pcForm.notes.trim(), balance_after: 0, created_at: new Date().toISOString() });
+    await createEntry.mutateAsync({ date: pcForm.date, type: pcForm.type, category: pcForm.category, amount, description: pcForm.description.trim(), receipt_ref: pcForm.receipt_ref.trim(), receipt_attached: false, child_id: "", authorised_by: currentUserId(), recorded_by: currentUserId(), notes: pcForm.notes.trim() });
     toast.success("Petty cash entry saved.");
     setPcForm({ date: todayStr(), type: "withdrawal", amount: "", category: "activities", description: "", receipt_ref: "", notes: "" });
     setShowNew(false);
@@ -137,7 +146,7 @@ export default function PettyCashPage() {
   }, [records, search, categoryFilter, tab, sortBy]);
 
   const stats = useMemo(() => {
-    const currentBalance = records[0]?.balance_after || 0;
+    const currentBalance = balanceOf(records);
     const sevenDaysAgo = daysFromNow(-7);
     const weekSpend = records.filter((e) => e.type === "withdrawal" && e.date >= sevenDaysAgo).reduce((a, e) => a + e.amount, 0);
     const missingReceipts = records.filter((e) => e.type === "withdrawal" && !e.receipt_attached).length;

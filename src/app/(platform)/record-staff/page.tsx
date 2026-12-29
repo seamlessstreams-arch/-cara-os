@@ -17,7 +17,7 @@ export default function RecordStaffIndexPage() {
       <div className="mb-6">
         <h1 className="text-lg font-bold text-[var(--cs-navy)]">Record for a Staff Member</h1>
         <p className="text-sm text-[var(--cs-text-muted)]">
-          Choose the staff member, then just write what happened. Cara will classify it and route it everywhere.
+          Choose the staff member, then just write what happened. You can also read the notes you have already written about them.
         </p>
       </div>
       <label htmlFor="record-staff" className="text-sm font-medium mb-1 block">Staff member</label>

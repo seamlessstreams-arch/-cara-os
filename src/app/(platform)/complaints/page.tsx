@@ -11,6 +11,7 @@ import { useHomeId } from "@/lib/auth/use-home-id";
 import { currentUserId } from "@/lib/auth/current-user";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { ChildOptions } from "@/components/young-people/child-select";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -473,12 +474,14 @@ function NewComplaintDialog({
             </div>
             <div>
               <label htmlFor="6ecf-young-person-if-applicable" className="text-xs text-[var(--cs-text-muted)] font-medium mb-1 block">Young person (if applicable)</label>
-              <Input id="6ecf-young-person-if-applicable"
+              <select id="6ecf-young-person-if-applicable"
                 value={form.child_id}
                 onChange={(e) => setForm((p) => ({ ...p, child_id: e.target.value }))}
-                placeholder="YP ID e.g. yp_jordan"
-                className="h-8 text-xs"
-              />
+                className="h-8 w-full rounded-md border bg-white px-2 text-xs"
+              >
+                <option value="">Not about one child</option>
+                <ChildOptions />
+              </select>
             </div>
           </div>
 

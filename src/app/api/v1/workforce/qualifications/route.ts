@@ -1,11 +1,14 @@
 import { readJsonBody } from "@/lib/http/read-json";
-import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { requireFields } from "@/lib/http/require-fields";
+import { homeFor } from "@/lib/supabase/tenant";
+import { loading, saving } from "@/lib/http/storage-error";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { PERMISSIONS } from "@/lib/permissions";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { readQualification } from "@/lib/recording/workforce";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db";
 
-export async function GET(req: NextRequest) {
+export const GET = loading("Qualifications", async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const staffId = searchParams.get("staff_id");
   const expiring = searchParams.get("expiring_days");
@@ -30,23 +33,18 @@ export async function GET(req: NextRequest) {
       expired: results.filter((q) => q.status === "expired").length,
     },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  const body = __parsed.data;
-  // Statutory/formal record: the author must be the authenticated caller.
-  // Reject rather than file it under a seed default or an anonymous author.
-  const __identity = await getRequestIdentity(req);
-  if (__identity instanceof NextResponse) return __identity;
-  const __missing = requireFields(body, ["staff_id"]);
-  if (__missing) return __missing;
-  const qual = await dal.qualifications.create({
-    ...body,
-    created_by: __identity.userId,
-    home_id: body.home_id ?? tenantHomeId(),
-    mandatory: body.mandatory ?? false,
+export const POST = saving("This qualification", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_TRAINING);
+  if (auth instanceof NextResponse) return auth;
+  const sent = await readJsonBody(req);
+  if (!sent.ok) return sent.response;
+  const qualification = await dal.qualifications.create({
+    ...(await readQualification(sent.data)),
+    home_id: homeFor(sent.data.home_id),
+    created_by: auth.userId,
   });
-  return NextResponse.json({ data: qual }, { status: 201 });
-}
+  auditFromRequest(req, { entityType: "qualification", entityId: qualification.id, action: "create", performedBy: auth.userId });
+  return NextResponse.json({ data: qualification }, { status: 201 });
+});

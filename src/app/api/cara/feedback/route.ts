@@ -2,14 +2,17 @@
 // POST /api/cara/feedback
 //
 // Records user feedback on an Cara output (thumbs up/down, optional tags and
-// free-text note). Stored in cara_feedback for quality improvement analytics.
+// free-text note). Stored as a general record, for improving what Cara writes.
 //
 // Body: { outputId, commandId, rating, note?, tags? }
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { NextRequest, NextResponse } from "next/server";
+import { getRequestIdentity } from "@/lib/auth-guard";
 import { readJsonBody } from "@/lib/http/read-json";
-import { NextResponse } from "next/server";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
+import { saving } from "@/lib/http/storage-error";
+import { saveGenericRecord } from "@/lib/supabase/recording";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
 
 // ── Pure helpers (exported for testing) ────────────────────────────────────
 
@@ -29,70 +32,31 @@ export function sanitiseNote(note: unknown): string | null {
 
 // ── Route handler ──────────────────────────────────────────────────────────
 
-export async function POST(request: Request) {
-  try {
-    const __jb0 = await readJsonBody(request); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
-    const { outputId, commandId, rating, note, tags } = body;
+export const POST = saving("Your feedback", async (request: NextRequest) => {
+  const identity = await getRequestIdentity(request);
+  if (identity instanceof NextResponse) return identity;
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const { outputId, commandId, rating, note, tags } = parsed.data;
 
-    // Validate required fields
-    if (!outputId || typeof outputId !== "string") {
-      return NextResponse.json(
-        { ok: false, error: "outputId is required" },
-        { status: 400 },
-      );
-    }
-    if (!commandId || typeof commandId !== "string") {
-      return NextResponse.json(
-        { ok: false, error: "commandId is required" },
-        { status: 400 },
-      );
-    }
-    if (!validateRating(rating)) {
-      return NextResponse.json(
-        { ok: false, error: "rating must be 'positive' or 'negative'" },
-        { status: 400 },
-      );
-    }
-
-    const sanitisedNote = sanitiseNote(note);
-    const sanitisedTags = validateTags(tags) ? tags : [];
-
-    // Attempt to store in Supabase
-    if (isSupabaseEnabled()) {
-      const sb = createServerClient();
-      if (sb) {
-        const { error } = await (sb.from("cara_feedback") as any).insert({
-          output_id: outputId,
-          command_id: commandId,
-          rating,
-          note: sanitisedNote,
-          tags: sanitisedTags,
-          created_at: new Date().toISOString(),
-        });
-
-        if (error) {
-          console.error("[cara/feedback] Insert error:", error.message);
-          // Non-fatal — still return success since feedback is best-effort
-        }
-      }
-    }
-
-    return NextResponse.json({
-      ok: true,
-      data: {
-        outputId,
-        commandId,
-        rating,
-        note: sanitisedNote,
-        tags: sanitisedTags,
-        recordedAt: new Date().toISOString(),
-      },
-    });
-  } catch (err) {
-    console.error("[cara/feedback] Error:", err);
-    return NextResponse.json(
-      { ok: false, error: "Failed to record feedback" },
-      { status: 500 },
-    );
+  if (!outputId || typeof outputId !== "string") {
+    return NextResponse.json({ ok: false, error: "outputId is required" }, { status: 400 });
   }
-}
+  if (!commandId || typeof commandId !== "string") {
+    return NextResponse.json({ ok: false, error: "commandId is required" }, { status: 400 });
+  }
+  if (!validateRating(rating)) {
+    return NextResponse.json({ ok: false, error: "rating must be 'positive' or 'negative'" }, { status: 400 });
+  }
+
+  const feedback = {
+    outputId, commandId, rating,
+    note: sanitiseNote(note),
+    tags: validateTags(tags) ? tags : [],
+    recordedAt: new Date().toISOString(),
+  };
+  if (isSupabaseEnabled()) {
+    await saveGenericRecord({ recordType: "caraFeedback", data: feedback, createdBy: identity.userId });
+  }
+  return NextResponse.json({ ok: true, data: feedback });
+});

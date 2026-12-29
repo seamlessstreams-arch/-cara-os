@@ -1,8 +1,9 @@
-import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { Intervention } from "@/types/extended";
 
 export async function GET(req: NextRequest) {
@@ -13,15 +14,15 @@ export async function GET(req: NextRequest) {
   if (identity instanceof NextResponse) return identity;
   const denied = assertChildHomeAccess(identity, childId);
   if (denied) return denied;
-  const homeId = searchParams.get("home_id") ?? tenantHomeId();
+  const homeId = homeFor(searchParams.get("home_id"));
   const status = searchParams.get("status");
 
   let results: Intervention[];
 
   if (childId) {
-    results = intelligenceDb.interventions.findByChild(childId);
+    results = await intelligenceDal.interventions.findByChild(childId);
   } else {
-    results = intelligenceDb.interventions.findAll(homeId);
+    results = await intelligenceDal.interventions.findAll(homeId);
   }
 
   if (status) {
@@ -38,11 +39,11 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This intervention", async (req: NextRequest) => {
 
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<Intervention>;
   const denied = assertChildHomeAccess(identity, (body as { child_id?: string }).child_id);
@@ -55,8 +56,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const intervention = intelligenceDb.interventions.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const intervention = await intelligenceDal.interventions.create({
+    home_id: homeFor(body.home_id),
     child_id: body.child_id!,
     title: body.title!,
     description: body.description!,
@@ -75,4 +76,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: intervention }, { status: 201 });
-}
+});

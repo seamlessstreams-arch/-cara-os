@@ -328,7 +328,7 @@ export default function ChildSchoolEngagementEventsPage() {
                         <span className="font-medium">Taken with consent.</span> Stored: {r.photos_location ?? "location not recorded"}
                       </p>
                     ) : (
-                      <p className="text-sm italic text-amber-700/70">No photos taken / kept on this occasion.</p>
+                      <p className="text-sm italic text-amber-700/70">No photos recorded.</p>
                     )}
                   </div>
 

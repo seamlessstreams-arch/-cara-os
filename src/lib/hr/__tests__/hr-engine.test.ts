@@ -1242,9 +1242,10 @@ describe("suspensionDecision.ts", () => {
 
   describe("written reasons draft", () => {
     it("suspension draft references the concern and effective date", () => {
-      const result = analyseSuspensionDecision(baseSuspensionInput());
+      const result = analyseSuspensionDecision(baseSuspensionInput({ staffName: "Test Person" }));
       expect(result.writtenReasonsDraft).toContain("Cara suggested draft");
-      expect(result.writtenReasonsDraft).toContain("staff-jw-001");
+      expect(result.writtenReasonsDraft).toContain("Test Person");
+      expect(result.writtenReasonsDraft).not.toContain("staff-jw-001");
       expect(result.writtenReasonsDraft).toContain("2024-08-16");
     });
 

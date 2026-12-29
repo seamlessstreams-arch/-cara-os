@@ -41,6 +41,7 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 
 import { api } from "@/hooks/use-api";
 import { EmptyState } from "@/components/ui/empty-state";
+import { toast } from "sonner";
 /* ── constants ─────────────────────────────────────────────────────────── */
 
 const CATEGORIES: InventoryCategory[] = [
@@ -167,11 +168,15 @@ export default function InventoryPage() {
       checked_by: currentUserId(),
       serial_number: fSerial.trim() || null,
       notes: fNotes.trim(),
+    }, {
+      onSuccess: () => {
+        toast.success("Item added");
+        setShowNew(false);
+        setFName(""); setFCategory("furniture"); setFLocation("lounge");
+        setFCondition("new"); setFQuantity("1"); setFCost(""); setFSupplier("");
+        setFSerial(""); setFNotes("");
+      },
     });
-    setShowNew(false);
-    setFName(""); setFCategory("furniture"); setFLocation("lounge");
-    setFCondition("new"); setFQuantity("1"); setFCost(""); setFSupplier("");
-    setFSerial(""); setFNotes("");
   };
 
   if (isLoading) return <PageShell title="Inventory & Assets" subtitle="Loading…"><div className="flex items-center justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div></PageShell>;
@@ -444,7 +449,7 @@ export default function InventoryPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={!fName.trim()}>Save Item</Button>
+            <Button onClick={handleSave} disabled={!fName.trim() || createItem.isPending}>{createItem.isPending ? "Saving…" : "Save Item"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

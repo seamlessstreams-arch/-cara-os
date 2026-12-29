@@ -22,6 +22,7 @@ import {
   type ActivityInput,
   type PlacementMoveInput,
 } from "@/lib/engines/child-placement-quality-engine";
+import { knowPeople } from "@/lib/people/know-people";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -35,6 +36,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "childId is required" }, { status: 400 });
   }
 
+  await knowPeople();
   const [youngPeopleList, dailyLogList, keyWorkingSessionsList, welfareChecksList, welfareCheckRoundsList, activitiesList] = await Promise.all([
     dal.youngPeople.findAll(),
     dal.dailyLog.findAll(),
@@ -112,7 +114,7 @@ export async function GET(request: NextRequest) {
     welfareCheckRoundsList.forEach((round) => {
       if (Array.isArray(round.checks)) {
         round.checks
-          .filter((c) => c.child_id === childId)
+          .filter((c) => c.child_id === childId && !welfare_checks.some((w) => w.id === c.id))
           .forEach((c) => {
             welfare_checks.push({
               id: c.id ?? `${round.id}_${c.child_id}`,

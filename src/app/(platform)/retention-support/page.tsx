@@ -122,7 +122,7 @@ export default function RetentionSupportPage() {
                           )}
                         </>
                       ) : (
-                        <p className="mt-1.5 flex items-center gap-1.5 text-sm text-[var(--cs-text-muted)]"><CheckCircle2 className="h-4 w-4 text-[var(--cs-teal)]" /> No support indicators — settled and well-supported.</p>
+                        <p className="mt-1.5 flex items-center gap-1.5 text-sm text-[var(--cs-text-muted)]"><CheckCircle2 className="h-4 w-4 text-[var(--cs-teal)]" /> No support indicators on record.</p>
                       )}
                     </CardContent>
                   </Card>

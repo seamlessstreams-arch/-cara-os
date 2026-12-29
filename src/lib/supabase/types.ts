@@ -187,6 +187,8 @@ export interface Database {
           parent_task_id: string | null;
           tags: string[];
           auto_generated: boolean;
+          care_event_id: string | null;
+          care_event_task_type: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
@@ -227,12 +229,13 @@ export interface Database {
           linked_task_ids: string[];
           linked_document_ids: string[];
           cara_oversight_used: boolean;
+          care_event_id: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
           updated_by: string | null;
         };
-        Insert: Omit<Database["public"]["Tables"]["incidents"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Omit<Database["public"]["Tables"]["incidents"]["Row"], "id" | "created_at" | "updated_at" | "care_event_id"> & Partial<Pick<Database["public"]["Tables"]["incidents"]["Row"], "care_event_id">> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["incidents"]["Insert"]>;
         Relationships: [];
       };
@@ -259,7 +262,7 @@ export interface Database {
           updated_at: string;
           created_by: string | null;
         };
-        Insert: Omit<Database["public"]["Tables"]["shifts"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Partial<Database["public"]["Tables"]["shifts"]["Row"]> & Pick<Database["public"]["Tables"]["shifts"]["Row"], "home_id" | "date" | "shift_type" | "start_time" | "end_time">;
         Update: Partial<Database["public"]["Tables"]["shifts"]["Insert"]>;
         Relationships: [];
       };
@@ -358,11 +361,12 @@ export interface Database {
           linked_incident_id: string | null;
           is_significant: boolean;
           auto_generated: boolean;
+          care_event_id: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
         };
-        Insert: Omit<Database["public"]["Tables"]["daily_log_entries"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Omit<Database["public"]["Tables"]["daily_log_entries"]["Row"], "id" | "created_at" | "updated_at" | "care_event_id"> & Partial<Pick<Database["public"]["Tables"]["daily_log_entries"]["Row"], "care_event_id">> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["daily_log_entries"]["Insert"]>;
         Relationships: [];
       };
@@ -438,7 +442,7 @@ export interface Database {
           created_by: string | null;
         };
         Insert: Omit<Database["public"]["Tables"]["supervisions"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
-        Update: Partial<Database["public"]["Tables"]["supervisions"]["Insert"]>;
+        Update: Partial<Database["public"]["Tables"]["supervisions"]["Insert"]> & { updated_at?: string };
         Relationships: [];
       };
 
@@ -741,11 +745,12 @@ export interface Database {
           linked_incident_id: string | null;
           pattern_notes: string | null;
           status: string;
+          care_event_id: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
         };
-        Insert: Omit<Database["public"]["Tables"]["missing_episodes"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Omit<Database["public"]["Tables"]["missing_episodes"]["Row"], "id" | "created_at" | "updated_at" | "care_event_id"> & Partial<Pick<Database["public"]["Tables"]["missing_episodes"]["Row"], "care_event_id">> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["missing_episodes"]["Insert"]>;
         Relationships: [];
       };
@@ -763,9 +768,12 @@ export interface Database {
           significance: string;
           recorded_by: string;
           linked_incident_id: string | null;
+          care_event_id: string | null;
+          imported: boolean | null;
+          source_label: string | null;
           created_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["chronology_entries"]["Row"], "id" | "created_at"> & { id?: string };
+        Insert: Omit<Database["public"]["Tables"]["chronology_entries"]["Row"], "id" | "created_at" | "care_event_id" | "imported" | "source_label"> & Partial<Pick<Database["public"]["Tables"]["chronology_entries"]["Row"], "care_event_id" | "imported" | "source_label">> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["chronology_entries"]["Insert"]>;
         Relationships: [];
       };
@@ -989,6 +997,20 @@ export interface Database {
           cara_suggested_routes: Json | null;
           cara_suggested_summary: string | null;
           submitted_at: string | null;
+          event_date: string | null;
+          event_time: string | null;
+          mood_score: number | null;
+          is_significant: boolean | null;
+          evidence_prompts: Json | null;
+          staff_signature: boolean | null;
+          staff_signed_at: string | null;
+          submitted_by: string | null;
+          manager_signature: boolean | null;
+          manager_notes: string | null;
+          reg40_decision: string | null;
+          reg40_decision_note: string | null;
+          reg40_decided_by: string | null;
+          reg40_decided_at: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -1010,6 +1032,9 @@ export interface Database {
           retry_count: number;
           last_attempted_at: string | null;
           completed_at: string | null;
+          processing_notes: string | null;
+          time_saved_minutes: number | null;
+          updated_at: string | null;
           created_at: string;
         };
         Insert: Partial<Database["public"]["Tables"]["care_event_routes"]["Row"]> & { id?: string };
@@ -1035,7 +1060,7 @@ export interface Database {
           created_at: string;
           updated_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["care_event_jobs"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Partial<Database["public"]["Tables"]["care_event_jobs"]["Row"]> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["care_event_jobs"]["Insert"]>;
         Relationships: [];
       };
@@ -1050,7 +1075,7 @@ export interface Database {
           detail: Json | null;
           performed_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["care_event_audit_log"]["Row"], "id" | "performed_at"> & { id?: string };
+        Insert: Omit<Database["public"]["Tables"]["care_event_audit_log"]["Row"], "id"> & { id?: string };
         Update: never;
         Relationships: [];
       };
@@ -1072,7 +1097,7 @@ export interface Database {
           created_at: string;
           updated_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["reg45_evidence_queue"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Partial<Database["public"]["Tables"]["reg45_evidence_queue"]["Row"]> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["reg45_evidence_queue"]["Insert"]>;
         Relationships: [];
       };
@@ -1093,7 +1118,7 @@ export interface Database {
           created_at: string;
           updated_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["annex_a_evidence_queue"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Partial<Database["public"]["Tables"]["annex_a_evidence_queue"]["Row"]> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["annex_a_evidence_queue"]["Insert"]>;
         Relationships: [];
       };
@@ -1115,10 +1140,14 @@ export interface Database {
           education_attended: boolean | null;
           medication_administered: boolean | null;
           review_required: boolean;
+          event_count: number | null;
+          significant_count: number | null;
+          avg_mood_score: number | null;
+          categories: Json | null;
           created_at: string;
           updated_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["child_daily_summaries"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
+        Insert: Partial<Database["public"]["Tables"]["child_daily_summaries"]["Row"]> & { id?: string };
         Update: Partial<Database["public"]["Tables"]["child_daily_summaries"]["Insert"]>;
         Relationships: [];
       };
@@ -1258,12 +1287,13 @@ export interface Database {
           adjustments_requested: boolean;
           adjustments_notes: string | null;
           notes: string | null;
+          role_applied: string | null;
           created_at: string;
           updated_at: string;
           created_by: string | null;
         };
-        Insert: Omit<Database["public"]["Tables"]["candidate_profiles"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
-        Update: Partial<Database["public"]["Tables"]["candidate_profiles"]["Insert"]>;
+        Insert: Partial<Omit<Database["public"]["Tables"]["candidate_profiles"]["Row"], "created_at" | "updated_at">>;
+        Update: Partial<Database["public"]["Tables"]["candidate_profiles"]["Row"]>;
         Relationships: [];
       };
 
@@ -1289,12 +1319,14 @@ export interface Database {
           certificate_number: string | null;
           document_type: string | null;
           document_expiry: string | null;
+          risk_mitigation: string | null;
+          notes: string | null;
           metadata: Json;
           created_at: string;
           updated_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["candidate_checks"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
-        Update: Partial<Database["public"]["Tables"]["candidate_checks"]["Insert"]>;
+        Insert: Partial<Omit<Database["public"]["Tables"]["candidate_checks"]["Row"], "created_at" | "updated_at">>;
+        Update: Partial<Database["public"]["Tables"]["candidate_checks"]["Row"]>;
         Relationships: [];
       };
 
@@ -1320,11 +1352,15 @@ export interface Database {
           discrepancy_notes: string | null;
           reliability_rating: number | null;
           status: string;
+          secure_token_hash: string | null;
+          token_expires_at: string | null;
+          token_used_at: string | null;
+          submission_meta: Json | null;
           created_at: string;
           updated_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["candidate_references"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
-        Update: Partial<Database["public"]["Tables"]["candidate_references"]["Insert"]>;
+        Insert: Partial<Omit<Database["public"]["Tables"]["candidate_references"]["Row"], "created_at" | "updated_at">>;
+        Update: Partial<Database["public"]["Tables"]["candidate_references"]["Row"]>;
         Relationships: [];
       };
 
@@ -1338,11 +1374,13 @@ export interface Database {
           staff_id: string | null;
           created_by: string | null;
           updated_by: string | null;
+          source_key: string | null;
           created_at: string;
           updated_at: string;
         };
-        Insert: Omit<Database["public"]["Tables"]["generic_records"]["Row"], "id" | "created_at" | "updated_at"> & { id?: string };
-        Update: Partial<Database["public"]["Tables"]["generic_records"]["Insert"]>;
+        Insert: Omit<Database["public"]["Tables"]["generic_records"]["Row"], "id" | "created_at" | "updated_at" | "source_key"> & Partial<Pick<Database["public"]["Tables"]["generic_records"]["Row"], "source_key">> & { id?: string };
+        /** The table has no trigger for updated_at, so whoever changes a row sets it. */
+        Update: Partial<Database["public"]["Tables"]["generic_records"]["Insert"]> & { updated_at?: string };
         Relationships: [];
       };
       cara_studio_sources: {
@@ -2427,6 +2465,7 @@ export interface Database {
           child_actions: Json;
           child_satisfaction: number | null;
           follow_up_date: string | null;
+          follow_up_completed: boolean | null;
           flags_raised: Json;
           notes: string | null;
           created_at: string;

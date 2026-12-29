@@ -9,12 +9,12 @@
 //   - Per-check satisfied / outstanding state with evidence requirements
 //   - Edit controls for each check
 //   - Manager sign-off button
-//   - Senior risk acceptance entry (RI / RM only)
+//   - Senior risk acceptance entry (RI only)
 //
 // All writes go through /api/hr/safer-recruitment with audit logging.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { PageShell } from "@/components/ui/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,7 +28,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { SignedInAs, useHrActor } from "@/components/hr/hr-work";
+import { StaffSelect } from "@/components/staff/staff-select";
+import { api } from "@/hooks/use-api";
+import { errorMessage } from "@/lib/http/error-message";
+import { staffNameOrText } from "@/lib/seed-data";
+import { cn, formatDate } from "@/lib/utils";
 import {
   ShieldCheck,
   CheckCircle2,
@@ -40,14 +45,6 @@ import {
   AlertOctagon,
 } from "lucide-react";
 import type { CheckStatus } from "@/lib/hr/saferRecruitmentGate";
-
-const HR_ROLES = [
-  { value: "rm", label: "Registered Manager" },
-  { value: "ri", label: "Responsible Individual" },
-  { value: "deputy", label: "Deputy Manager" },
-  { value: "hr_admin", label: "HR Admin" },
-  { value: "hr_caseworker", label: "HR Caseworker" },
-];
 
 const CHECK_STATUS_OPTIONS: { value: CheckStatus; label: string }[] = [
   { value: "pending", label: "Pending" },
@@ -123,6 +120,10 @@ interface RecordShape {
   status: "in_progress" | "complete" | "blocked" | "withdrawn";
 }
 
+const FILES = "/api/hr/safer-recruitment";
+
+type Saved = { data: { record: RecordShape; evaluation: Evaluation }; not_updated?: string[] };
+
 const OUTCOME_COLOUR: Record<GateOutcome, string> = {
   approved_all_checks_complete: "bg-emerald-100 text-emerald-800 border-emerald-200",
   approved_with_senior_risk_acceptance: "bg-amber-100 text-amber-800 border-amber-200",
@@ -138,9 +139,9 @@ const OUTCOME_LABEL: Record<GateOutcome, string> = {
 };
 
 export default function SaferRecruitmentPage() {
-  const [actorUserId, setActorUserId] = useState("manager_demo_user");
-  const [actorRole, setActorRole] = useState("rm");
+  const actor = useHrActor();
   const [staffId, setStaffId] = useState("");
+  const [noFile, setNoFile] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -156,62 +157,44 @@ export default function SaferRecruitmentPage() {
     [evaluation],
   );
   const totalCount = evaluation?.rows.length ?? 0;
-  const canSubmit = staffId.trim().length > 0;
 
-  async function load() {
-    if (!canSubmit) return;
-    setLoading(true);
-    setError(null);
+  function open(id: string) {
+    setStaffId(id);
     setRecord(null);
     setEvaluation(null);
+    setError(null);
+    setNoFile(false);
+  }
+
+  function show({ data, not_updated = [] }: Saved) {
+    setRecord(data.record);
+    setEvaluation(data.evaluation);
+    setNoFile(false);
+    setError(not_updated.join(" ") || null);
+  }
+
+  async function load() {
+    setLoading(true);
+    open(staffId);
     try {
-      const url = new URL("/api/hr/safer-recruitment", window.location.origin);
-      url.searchParams.set("staffId", staffId.trim());
-      url.searchParams.set("actorUserId", actorUserId);
-      url.searchParams.set("actorRole", actorRole);
-      const res = await fetch(url.toString());
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Failed to load record");
-      } else if (!data.data?.exists) {
-        setError(
-          "No safer recruitment record exists for this staff id yet. Use 'Update a check' below to begin a record.",
-        );
-      } else {
-        setRecord(data.data.record);
-        setEvaluation(data.data.evaluation);
-      }
+      const { data } = await api.get<{ data: Partial<Saved["data"]> & { exists: boolean } }>(`${FILES}?staffId=${encodeURIComponent(staffId)}`);
+      if (data.record && data.evaluation) show({ data: { record: data.record, evaluation: data.evaluation } });
+      else setNoFile(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setLoading(false);
     }
   }
 
-  async function patchField(payload: Record<string, unknown>) {
+  /** Changes a check, or starts the file when there isn't one yet. */
+  async function patchField(payload: Record<string, unknown> = {}) {
     setSavingPatch(true);
     setError(null);
     try {
-      const res = await fetch("/api/hr/safer-recruitment", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          recordId: record?.id,
-          staffId: record ? undefined : staffId.trim(),
-          actorUserId,
-          actorRole,
-          ...payload,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Update failed");
-      } else {
-        setRecord(data.data.record);
-        setEvaluation(data.data.evaluation);
-      }
+      show(await api.patch<Saved>(FILES, { staffId, ...payload }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSavingPatch(false);
     }
@@ -222,37 +205,14 @@ export default function SaferRecruitmentPage() {
     setSigningOff(true);
     setError(null);
     try {
-      const res = await fetch("/api/hr/safer-recruitment", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          recordId: record.id,
-          actorUserId,
-          actorRole,
-          text,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Sign-off failed");
-      } else {
-        setRecord(data.data.record);
-        setEvaluation(data.data.evaluation);
-        if (action === "senior_risk_acceptance") setRisk({ open: false, text: "" });
-      }
+      show(await api.post<Saved>(FILES, { action, recordId: record.id, text }));
+      if (action === "senior_risk_acceptance") setRisk({ open: false, text: "" });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSigningOff(false);
     }
   }
-
-  // Re-load whenever the actor changes after an initial load.
-  useEffect(() => {
-    if (record) load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actorUserId, actorRole]);
 
   return (
     <PageShell title="HR — Safer Recruitment Gate">
@@ -277,35 +237,27 @@ export default function SaferRecruitmentPage() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="4b0d-acting-as" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Acting as</label>
-              <Select value={actorRole} onValueChange={setActorRole}>
-                <SelectTrigger id="4b0d-acting-as"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {HR_ROLES.map((r) => (
-                    <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <label htmlFor="4b0d-actor-user-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Actor user id</label>
-              <Input id="4b0d-actor-user-id" value={actorUserId} onChange={(e) => setActorUserId(e.target.value)} />
-            </div>
-            <div>
-              <label htmlFor="4b0d-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Staff id</label>
-              <Input id="4b0d-staff-id" value={staffId} onChange={(e) => setStaffId(e.target.value)} placeholder="e.g. staff_123" />
-            </div>
+          <SignedInAs needs="safer_recruitment.read" />
+          <div className="max-w-sm">
+            <label htmlFor="4b0d-staff-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Member of staff</label>
+            <StaffSelect id="4b0d-staff-id" value={staffId} onChange={open} includeFormer />
           </div>
           <div className="flex justify-end">
-            <Button onClick={load} disabled={!canSubmit || loading} className="gap-1.5">
+            <Button onClick={load} disabled={!staffId || loading || !actor.can("safer_recruitment.read")} className="gap-1.5">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ClipboardList className="h-4 w-4" />}
               {loading ? "Loading" : "Load record"}
             </Button>
           </div>
+          {noFile ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--cs-border)] p-3 text-sm text-[var(--cs-text-secondary)]">
+              There is no vetting file for this person yet.
+              <Button size="sm" onClick={() => patchField()} disabled={savingPatch || !actor.can("safer_recruitment.update")}>
+                {savingPatch ? "Starting…" : "Start one"}
+              </Button>
+            </div>
+          ) : null}
           {error ? (
-            <div className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+            <div role="alert" className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
               <AlertTriangle className="h-4 w-4" /> {error}
             </div>
           ) : null}
@@ -356,7 +308,7 @@ export default function SaferRecruitmentPage() {
                 </div>
                 {record.managerSignedOffAt ? (
                   <div className="text-xs text-[var(--cs-text-muted)] mt-1">
-                    {new Date(record.managerSignedOffAt).toLocaleDateString()} by {record.managerSignedOffBy}
+                    {formatDate(record.managerSignedOffAt)} by {staffNameOrText(record.managerSignedOffBy ?? "")}
                   </div>
                 ) : null}
               </CardContent>
@@ -390,7 +342,7 @@ export default function SaferRecruitmentPage() {
                   key={row.key}
                   row={row}
                   record={record}
-                  saving={savingPatch}
+                  saving={savingPatch || !actor.can("safer_recruitment.update")}
                   onPatch={patchField}
                 />
               ))}
@@ -414,23 +366,33 @@ export default function SaferRecruitmentPage() {
               </div>
 
               <div className="flex flex-wrap gap-2">
-                <Button
-                  onClick={() => signOff("manager_sign_off")}
-                  disabled={signingOff || !record}
-                  className="gap-1.5 bg-emerald-600 hover:bg-emerald-700"
-                >
-                  {signingOff ? <Loader2 className="h-4 w-4 animate-spin" /> : <Stamp className="h-4 w-4" />}
-                  Manager sign-off
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => setRisk((r) => ({ ...r, open: !r.open }))}
-                  className="gap-1.5"
-                >
-                  <AlertOctagon className="h-4 w-4" />
-                  {risk.open ? "Cancel senior risk acceptance" : "Senior risk acceptance"}
-                </Button>
+                {actor.can("safer_recruitment.sign_off") ? (
+                  <Button
+                    onClick={() => signOff("manager_sign_off")}
+                    disabled={signingOff || record.managerSignOff}
+                    className="gap-1.5 bg-emerald-600 hover:bg-emerald-700"
+                  >
+                    {signingOff ? <Loader2 className="h-4 w-4 animate-spin" /> : <Stamp className="h-4 w-4" />}
+                    {record.managerSignOff ? "Signed off" : "Manager sign-off"}
+                  </Button>
+                ) : null}
+                {actor.can("safer_recruitment.senior_risk_acceptance") ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => setRisk((r) => ({ ...r, open: !r.open }))}
+                    className="gap-1.5"
+                  >
+                    <AlertOctagon className="h-4 w-4" />
+                    {risk.open ? "Cancel senior risk acceptance" : "Senior risk acceptance"}
+                  </Button>
+                ) : null}
               </div>
+
+              {record.seniorRiskAcceptance ? (
+                <p className="text-sm text-[var(--cs-text-secondary)]">
+                  Outstanding checks accepted by {staffNameOrText(record.seniorRiskAcceptanceBy ?? "")} on {formatDate(record.seniorRiskAcceptanceAt)}: {record.seniorRiskAcceptanceText}
+                </p>
+              ) : null}
 
               {risk.open ? (
                 <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
@@ -438,6 +400,7 @@ export default function SaferRecruitmentPage() {
                     Record the rationale for accepting outstanding checks. Minimum 30 characters.
                   </div>
                   <Textarea
+                    aria-label="Why the outstanding checks can be accepted"
                     value={risk.text}
                     onChange={(e) => setRisk((r) => ({ ...r, text: e.target.value }))}
                     placeholder="As Responsible Individual, I have considered the outstanding checks on this file and accept the residual risk because..."
@@ -453,15 +416,6 @@ export default function SaferRecruitmentPage() {
                       Record acceptance
                     </Button>
                   </div>
-                  {record.seniorRiskAcceptance ? (
-                    <div className="text-xs text-[var(--cs-text-secondary)] mt-2 pt-2 border-t border-amber-200">
-                      Existing acceptance on file
-                      {record.seniorRiskAcceptanceAt
-                        ? ` (${new Date(record.seniorRiskAcceptanceAt).toLocaleDateString()})`
-                        : ""}
-                      {record.seniorRiskAcceptanceBy ? ` by ${record.seniorRiskAcceptanceBy}` : ""}.
-                    </div>
-                  ) : null}
                 </div>
               ) : null}
             </CardContent>
@@ -579,6 +533,7 @@ function RowEditor({
                 ? record.rightToWorkStatus
                 : record.barredListCheckStatus
           }
+          label={row.label}
           options={CHECK_STATUS_OPTIONS}
           disabled={saving}
           onChange={(v) => {
@@ -596,6 +551,7 @@ function RowEditor({
       return (
         <StatusSelect
           value={record.enhancedDbsStatus}
+          label={row.label}
           options={DBS_OPTIONS as { value: string; label: string }[]}
           disabled={saving}
           onChange={(v) => onPatch({ enhancedDbsStatus: v })}
@@ -638,11 +594,13 @@ function Toggle({ on, onToggle, disabled }: { on: boolean; onToggle: (v: boolean
 }
 
 function StatusSelect({
+  label,
   value,
   options,
   onChange,
   disabled,
 }: {
+  label: string;
   value: string;
   options: { value: string; label: string }[];
   onChange: (v: string) => void;
@@ -650,7 +608,7 @@ function StatusSelect({
 }) {
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger className="h-8 w-44 text-sm"><SelectValue /></SelectTrigger>
+      <SelectTrigger aria-label={label} className="h-8 w-44 text-sm"><SelectValue /></SelectTrigger>
       <SelectContent>
         {options.map((o) => (
           <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
@@ -672,17 +630,22 @@ function NumberPair({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-1">
-      <span className="text-xs text-[var(--cs-text-muted)]">{label}</span>
+    <label className="flex items-center gap-1 text-xs text-[var(--cs-text-muted)]">
+      {label}
+      {/* Saved once they have finished typing, not at every key. */}
       <Input
+        key={value}
         type="number"
         min={0}
         max={6}
-        value={value}
+        defaultValue={value}
         disabled={disabled}
-        onChange={(e) => onChange(Math.max(0, parseInt(e.target.value || "0", 10)))}
+        onBlur={(e) => {
+          const count = Math.max(0, parseInt(e.target.value || "0", 10));
+          if (count !== value) onChange(count);
+        }}
         className="h-8 w-14 text-sm"
       />
-    </div>
+    </label>
   );
 }

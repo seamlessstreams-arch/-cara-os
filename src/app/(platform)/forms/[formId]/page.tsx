@@ -33,7 +33,6 @@ import {
   Send,
 } from "lucide-react";
 import { getStaffName, getYPName } from "@/lib/seed-data";
-import { currentUserId } from "@/lib/auth/current-user";
 
 // ── useStaff (inlined from use-staff) ───────────────────────────────────────
 
@@ -87,7 +86,6 @@ function useYoungPeople(status = "current") {
       ),
   });
 }
-import { useAuthContext } from "@/contexts/auth-context";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import { cn, formatDate, formatRelative, todayStr } from "@/lib/utils";
@@ -98,6 +96,7 @@ import {
 import type { CareForm, YoungPerson, StaffMember } from "@/types";
 import { PrintButton } from "@/components/common/print-button";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
+import { errorMessage } from "@/lib/http/error-message";
 
 // ── Status display ────────────────────────────────────────────────────────────
 
@@ -127,29 +126,15 @@ const FORM_KEYS = {
   detail: (id: string) => ["forms", "detail", id] as const,
 };
 
-function authHeaders() {
-  return { "Content-Type": "application/json", "X-User-Id": currentUserId() };
-}
-
 // ── Submit panel ──────────────────────────────────────────────────────────────
 
 function SubmitPanel({
   formId,
-  currentUserId,
   onSuccess,
-}: { formId: string; currentUserId: string; onSuccess: () => void }) {
+}: { formId: string; onSuccess: () => void }) {
   const qc = useQueryClient();
   const submitForm = useMutation<CareForm, Error, { id: string; submitted_by?: string }>({
-    mutationFn: async ({ id, ...rest }) => {
-      const res = await fetch(`/api/v1/forms/${id}`, {
-        method: "PATCH",
-        headers: authHeaders(),
-        body: JSON.stringify({ action: "submit", ...rest }),
-      });
-      if (!res.ok) throw new Error("Failed to submit form");
-      const json: FormResponse = await res.json();
-      return json.data;
-    },
+    mutationFn: async ({ id }) => (await api.patch<FormResponse>(`/forms/${id}`, { action: "submit" })).data,
     onSuccess: (form) => {
       qc.invalidateQueries({ queryKey: FORM_KEYS.all });
       qc.setQueryData(FORM_KEYS.detail(form.id), form);
@@ -160,7 +145,7 @@ function SubmitPanel({
 
   function handleSubmit() {
     submitForm.mutate(
-      { id: formId, submitted_by: currentUserId },
+      { id: formId },
     );
   }
 
@@ -199,21 +184,12 @@ function SubmitPanel({
 
 function ApprovePanel({
   formId,
-  currentUserId,
   onSuccess,
-}: { formId: string; currentUserId: string; onSuccess: () => void }) {
+}: { formId: string; onSuccess: () => void }) {
   const qc = useQueryClient();
   const approveForm = useMutation<CareForm, Error, { id: string; approved_by?: string; review_notes?: string }>({
-    mutationFn: async ({ id, ...rest }) => {
-      const res = await fetch(`/api/v1/forms/${id}`, {
-        method: "PATCH",
-        headers: authHeaders(),
-        body: JSON.stringify({ action: "approve", ...rest }),
-      });
-      if (!res.ok) throw new Error("Failed to approve form");
-      const json: FormResponse = await res.json();
-      return json.data;
-    },
+    mutationFn: async ({ id, review_notes }) =>
+      (await api.patch<FormResponse>(`/forms/${id}`, { action: "approve", review_notes })).data,
     onSuccess: (form) => {
       qc.invalidateQueries({ queryKey: FORM_KEYS.all });
       qc.setQueryData(FORM_KEYS.detail(form.id), form);
@@ -224,7 +200,7 @@ function ApprovePanel({
 
   function handleApprove() {
     approveForm.mutate(
-      { id: formId, approved_by: currentUserId, review_notes: reviewNotes || undefined },
+      { id: formId, review_notes: reviewNotes || undefined },
     );
   }
 
@@ -263,34 +239,19 @@ function ApprovePanel({
 
 export default function FormDetailPage() {
   const { formId } = useParams<{ formId: string }>();
-  const currentUser = useAuthContext().currentUser;
   const { can } = usePermissions();
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState<Partial<CareForm>>({});
   const [actionSuccess, setActionSuccess] = useState("");
 
-  const { data: form, isLoading, isError } = useQuery<CareForm>({
+  const { data: form, isLoading, error } = useQuery<CareForm>({
     queryKey: FORM_KEYS.detail(formId ?? ""),
-    queryFn: async () => {
-      const res = await fetch(`/api/v1/forms/${formId}`, { headers: authHeaders() });
-      if (!res.ok) throw new Error("Form not found");
-      const json: FormResponse = await res.json();
-      return json.data;
-    },
+    queryFn: async () => (await api.get<FormResponse>(`/forms/${formId}`)).data,
     enabled: !!formId,
   });
   const updateForm = useMutation<CareForm, Error, { id: string } & Partial<CareForm>>({
-    mutationFn: async ({ id, ...data }) => {
-      const res = await fetch(`/api/v1/forms/${id}`, {
-        method: "PATCH",
-        headers: authHeaders(),
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to update form");
-      const json: FormResponse = await res.json();
-      return json.data;
-    },
+    mutationFn: async ({ id, ...data }) => (await api.patch<FormResponse>(`/forms/${id}`, data)).data,
     onSuccess: (form) => {
       qc.invalidateQueries({ queryKey: FORM_KEYS.all });
       qc.setQueryData(FORM_KEYS.detail(form.id), form);
@@ -355,12 +316,12 @@ export default function FormDetailPage() {
     );
   }
 
-  if (isError || !form) {
+  if (!form) {
     return (
-      <PageShell title="Form not found" subtitle="" showQuickCreate={false}>
+      <PageShell title="Form not shown" subtitle="" showQuickCreate={false}>
         <div className="max-w-md mx-auto mt-12 text-center space-y-4">
           <AlertCircle className="h-12 w-12 text-red-400 mx-auto" />
-          <p className="text-sm text-[var(--cs-text-secondary)]">This form could not be found. It may have been deleted.</p>
+          <p className="text-sm text-[var(--cs-text-secondary)]">{errorMessage(error, "This form could not be found.")}</p>
           <Link href="/forms">
             <Button variant="outline"><ArrowLeft className="h-4 w-4 mr-1" />Back to Forms</Button>
           </Link>
@@ -453,7 +414,6 @@ export default function FormDetailPage() {
         {canSubmit && isDraft && !editing && (
           <SubmitPanel
             formId={form.id}
-            currentUserId={currentUser?.id ?? currentUserId()}
             onSuccess={() => handleActionSuccess("Form submitted for review.")}
           />
         )}
@@ -461,7 +421,6 @@ export default function FormDetailPage() {
         {canApprove && isSubmitted && (
           <ApprovePanel
             formId={form.id}
-            currentUserId={currentUser?.id ?? currentUserId()}
             onSuccess={() => handleActionSuccess("Form approved.")}
           />
         )}

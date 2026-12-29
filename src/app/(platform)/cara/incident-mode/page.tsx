@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import { cn, formatDateTime, londonTimeStr } from "@/lib/utils";
+import { careToast } from "@/lib/toast";
 import {
   Loader2, Play, Square, Bell, BellRing, Sparkles, HeartHandshake, ShieldAlert,
   CheckCircle2, Circle, AlertTriangle, Plus, MessageCircle, FileText, Check, ArrowLeft,
@@ -121,8 +122,15 @@ function useAcceptDraft(sessionId: string | null) {
       fetch(`/api/v1/cara-incident/${sessionId}/draft`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accept: true, confirm: true, ...payload }),
-      }).then(json),
-    onSuccess: () => invalidate(sessionId ?? undefined),
+      }).then(async (res) => {
+        const reply = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(reply.error || "Request failed");
+        return reply as { not_updated: string[] };
+      }),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("Your record", not_updated);
+      invalidate(sessionId ?? undefined);
+    },
   });
 }
 
@@ -140,7 +148,7 @@ const QUICK_NOTES: { label: string; entry_type: string; text: string }[] = [
   { label: "Other children safe", entry_type: "safety_update", text: "Other children are safe and supported." },
 ];
 
-const hhmm = (iso: string) => (iso && iso.includes("T") ? iso.slice(11, 16) : iso);
+const hhmm = (iso: string) => (iso && iso.includes("T") ? londonTimeStr(new Date(iso)) : iso);
 
 function Disclaimer({ text }: { text: string }) {
   return (
@@ -255,7 +263,7 @@ function StartView({ data, onOpen }: { data: NonNullable<ReturnType<typeof useCa
                 <button key={s.id} onClick={() => onOpen(s.id)} className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--cs-border)] bg-white px-3 py-2.5 text-left text-sm transition-colors hover:bg-[var(--cs-bg)]">
                   <span className="min-w-0">
                     <span className="font-semibold text-[var(--cs-navy)]">{s.type_label}</span>
-                    <span className="ml-2 text-[var(--cs-text-muted)]">{s.child_name} · {String(s.started_at).slice(0, 10)} {hhmm(s.started_at)}</span>
+                    <span className="ml-2 text-[var(--cs-text-muted)]">{s.child_name} · {formatDateTime(s.started_at)}</span>
                   </span>
                   <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
                     s.incident_status === "active" ? "bg-red-100 text-red-700" : s.incident_status === "record_created" ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700")}>
@@ -308,7 +316,7 @@ function SessionView({ sessionId, bundle, onBack }: { sessionId: string; bundle:
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className="min-w-0 flex-1">
               <p className="font-bold text-[var(--cs-navy)]">{bundle.incident_types.find((t) => t.key === session.incident_type)?.label} — {bundle.child_name}</p>
-              <p className="text-xs text-[var(--cs-text-muted)]">{live ? "Live" : "Ended"} · started {hhmm(session.started_at)} · {elapsed}{session.manager_notified ? " · manager notified" : ""}</p>
+              <p className="text-xs text-[var(--cs-text-muted)]">{live ? "Live" : "Ended"} · started {hhmm(session.started_at)} · {elapsed}{session.manager_notified ? " · manager alerted" : ""}</p>
             </div>
             {live && (
               <div className="flex gap-1.5">
@@ -323,9 +331,9 @@ function SessionView({ sessionId, bundle, onBack }: { sessionId: string; bundle:
           </div>
           {live && (
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <button onClick={() => patch.mutate({ action: "notify_manager" })} disabled={session.manager_notified}
+              <button onClick={() => patch.mutate({ action: "notify_manager" })} disabled={session.manager_notified || patch.isPending}
                 className={cn("flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold", session.manager_notified ? "bg-green-50 text-green-700 border border-green-200" : "bg-amber-500 text-white hover:bg-amber-600")}>
-                {session.manager_notified ? <BellRing className="h-4 w-4" /> : <Bell className="h-4 w-4" />} {session.manager_notified ? "Manager notified" : "Notify manager"}
+                {session.manager_notified ? <BellRing className="h-4 w-4" /> : <Bell className="h-4 w-4" />} {session.manager_notified ? "Manager alerted in Cara" : "Alert the manager"}
               </button>
               <button onClick={() => patch.mutate({ action: "end" })}
                 className="flex items-center justify-center gap-2 rounded-xl bg-[var(--cs-navy)] px-4 py-3 text-sm font-bold text-white hover:bg-[var(--cs-navy-soft)]">

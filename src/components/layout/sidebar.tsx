@@ -268,12 +268,12 @@ function RoleSwitcher({ collapsed }: { collapsed: boolean }) {
           <>
             <div className="flex-1 min-w-0 text-left">
               <p className="text-sm font-medium text-[var(--cs-navy)] truncate leading-tight">
-                {currentUser?.full_name ?? (identityUnresolved ? "Not signed in" : "Unknown")}
+                {currentUser?.full_name ?? (identityUnresolved ? "Not signed in" : "Loading…")}
               </p>
               <p className="text-[11px] text-[var(--cs-text-muted)] truncate">
                 {identityUnresolved
                   ? "Your login is not linked to a staff record"
-                  : (APP_ROLE_LABELS[currentRole as AppRole] ?? currentRole)}
+                  : currentUser && (APP_ROLE_LABELS[currentRole as AppRole] ?? currentRole)}
               </p>
             </div>
             {canSwitch && (open

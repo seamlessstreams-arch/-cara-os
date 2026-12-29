@@ -21,6 +21,10 @@ export type BuildingStatus = "operational" | "restricted" | "closed";
 
 export type CheckStatus = "due" | "completed" | "overdue" | "failed" | "waived";
 export type CheckResult = "pass" | "fail" | "advisory" | null;
+
+/** Done, whatever it found. "failed" is a check that was done and found a problem
+ *  nobody has put right yet. */
+const carriedOut = (check: { status: CheckStatus }) => check.status === "completed" || check.status === "failed";
 export type RiskLevel = "low" | "medium" | "high" | "critical" | null;
 
 export type MaintenancePriority = "urgent" | "high" | "medium" | "low";
@@ -65,7 +69,7 @@ export interface MaintenanceInput {
   category: string;
   priority: MaintenancePriority;
   status: MaintenanceStatus;
-  due_date: string;
+  due_date: string | null;
   assigned_to: string | null;
   recurring: boolean;
 }
@@ -232,9 +236,9 @@ export function computePremisesSafetyIntelligence(
 
   // ── Building check overview ────────────────────────────────────────────
   const nonWaivedChecks = building_checks.filter((c) => c.status !== "waived");
-  const completedChecks = building_checks.filter((c) => c.status === "completed");
+  const completedChecks = building_checks.filter(carriedOut);
   const overdueChecks = building_checks.filter((c) => c.status === "overdue");
-  const failedChecks = building_checks.filter((c) => c.status === "completed" && c.result === "fail");
+  const failedChecks = completedChecks.filter((c) => c.result === "fail");
   // Null covers both "no checks recorded" and "every check waived" — neither is a pass.
   const checkCompletionRate = rateOf(completedChecks, nonWaivedChecks);
 
@@ -282,7 +286,7 @@ export function computePremisesSafetyIntelligence(
     (m) => m.priority === "urgent" && m.status !== "completed",
   );
   const overdueMaintenance = maintenance.filter(
-    (m) => m.status === "open" && daysUntil(today, m.due_date) < 0,
+    (m) => m.status === "open" && !!m.due_date && daysUntil(today, m.due_date) < 0,
   );
 
   // ── Vehicles ───────────────────────────────────────────────────────────
@@ -346,9 +350,9 @@ export function computePremisesSafetyIntelligence(
   // ── Building profiles ──────────────────────────────────────────────────
   const building_profiles: BuildingProfile[] = buildings.map((b) => {
     const checks = checksByBuilding.get(b.id) ?? [];
-    const completed = checks.filter((c) => c.status === "completed").length;
+    const completed = checks.filter(carriedOut).length;
     const overdue = checks.filter((c) => c.status === "overdue").length;
-    const failed = checks.filter((c) => c.status === "completed" && c.result === "fail").length;
+    const failed = checks.filter((c) => carriedOut(c) && c.result === "fail").length;
 
     const gasDays = b.gas_cert_expiry ? daysUntil(today, b.gas_cert_expiry) : null;
     const elecDays = b.electrical_cert_expiry ? daysUntil(today, b.electrical_cert_expiry) : null;
@@ -399,9 +403,9 @@ export function computePremisesSafetyIntelligence(
 
   const check_analysis: CheckTypeAnalysis[] = [...checkTypeMap.entries()]
     .map(([check_type, checks]) => {
-      const completed = checks.filter((c) => c.status === "completed").length;
+      const completed = checks.filter(carriedOut).length;
       const overdue = checks.filter((c) => c.status === "overdue").length;
-      const failed = checks.filter((c) => c.status === "completed" && c.result === "fail").length;
+      const failed = checks.filter((c) => carriedOut(c) && c.result === "fail").length;
       const passed = checks.filter((c) => c.status === "completed" && c.result === "pass").length;
       return {
         check_type,
@@ -436,7 +440,7 @@ export function computePremisesSafetyIntelligence(
       completed: items.filter((i) => i.status === "completed").length,
       urgent_count: items.filter((i) => i.priority === "urgent" && i.status !== "completed").length,
       overdue_count: items.filter(
-        (i) => i.status === "open" && daysUntil(today, i.due_date) < 0,
+        (i) => i.status === "open" && !!i.due_date && daysUntil(today, i.due_date) < 0,
       ).length,
     }))
     .sort((a, b) => b.urgent_count - a.urgent_count || b.overdue_count - a.overdue_count);

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { formatRate } from "@/lib/metrics/rate";
 type RelationshipSignal = "good" | "attention" | "concern";
 
 type StaffInteraction = {
@@ -126,13 +127,13 @@ function InteractionBar({
             )}
           </div>
           <span className="text-xs text-slate-500 shrink-0 ml-2">
-            {interaction.recordingCount} ({pct}%)
+            {interaction.recordingCount} ({formatRate(pct)})
           </span>
         </div>
         <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
           <div
             className={`h-2 rounded-full ${barColour}`}
-            style={{ width: `${pct}%` }}
+            style={{ width: `${pct ?? 0}%` }}
           />
         </div>
         <div className="flex gap-2 mt-0.5">

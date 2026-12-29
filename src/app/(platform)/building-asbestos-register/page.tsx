@@ -362,7 +362,9 @@ export default function BuildingAsbestosRegisterPage() {
                       </div>
                     ) : (
                       <div className="rounded-md border border-[var(--cs-border)] bg-white p-3 lg:col-span-2 text-sm text-[var(--cs-text-secondary)]">
-                        No tradesperson briefing required for this entry.
+                        {r.tradesperson_briefings_required === false
+                          ? "Recorded as not needing a tradesperson briefing."
+                          : "Not recorded whether tradespeople need a briefing."}
                       </div>
                     )}
 

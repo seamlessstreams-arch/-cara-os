@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -103,7 +104,8 @@ const DEMO_SESSIONS: DirectWorkSession[] = [
 export default function DirectWorkPage() {
   const [filter, setFilter] = useState<"all" | "completed" | "planned">("all");
 
-  const filtered = demoSeed(DEMO_SESSIONS).filter((s) => filter === "all" || s.status === filter);
+  const sessions = demoSeed(DEMO_SESSIONS);
+  const filtered = sessions.filter((s) => filter === "all" || s.status === filter);
 
   return (
     <PageShell
@@ -125,18 +127,19 @@ export default function DirectWorkPage() {
             rejected: a life-story session is not a keyworker check-in, and
             misfiling it corrupts both records. Say where it lands. */}
         <span className="mt-1.5 block text-xs text-purple-700">
-          Recording a session writes it to the young person&apos;s record and chronology.
-          This list shows sessions already held.
+          Recording a session saves it as a Care Event and adds it to the young person&apos;s daily log.
+          {sessions.length > 0 && " This list shows sessions already held."}
         </span>
       </div>
 
-      {/* Stats row */}
+      {/* Counts and filters are about the list, and only the demo has one. */}
+      {sessions.length > 0 && <>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {[
-          { label: "This Month", value: demoSeed(DEMO_SESSIONS).filter((s) => s.status === "completed").length, colour: "border-emerald-200 bg-emerald-50/40 text-emerald-600" },
-          { label: "Planned", value: demoSeed(DEMO_SESSIONS).filter((s) => s.status === "planned").length, colour: "border-blue-200 bg-blue-50/40 text-blue-600" },
-          { label: "Young People", value: new Set(demoSeed(DEMO_SESSIONS).map((s) => s.youngPerson)).size, colour: "border-violet-200 bg-violet-50/40 text-violet-600" },
-          { label: "Session Types", value: new Set(demoSeed(DEMO_SESSIONS).map((s) => s.type)).size, colour: "border-amber-200 bg-amber-50/40 text-amber-600" },
+          { label: "This Month", value: sessions.filter((s) => s.status === "completed").length, colour: "border-emerald-200 bg-emerald-50/40 text-emerald-600" },
+          { label: "Planned", value: sessions.filter((s) => s.status === "planned").length, colour: "border-blue-200 bg-blue-50/40 text-blue-600" },
+          { label: "Young People", value: new Set(sessions.map((s) => s.youngPerson)).size, colour: "border-violet-200 bg-violet-50/40 text-violet-600" },
+          { label: "Session Types", value: new Set(sessions.map((s) => s.type)).size, colour: "border-amber-200 bg-amber-50/40 text-amber-600" },
         ].map((stat) => (
           <div key={stat.label} className={cn("rounded-2xl border p-4", stat.colour)}>
             <p className="text-2xl font-bold">{stat.value}</p>
@@ -162,14 +165,15 @@ export default function DirectWorkPage() {
           </button>
         ))}
       </div>
+      </>}
 
       {/* Session list */}
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center">
           <HandHeart className="h-10 w-10 text-slate-300 mx-auto mb-3" />
-          <p className="text-sm font-semibold text-slate-600 mb-1">No sessions recorded yet</p>
-          <p className="text-xs text-slate-400 mb-4">
-            Record your first direct work session to start building evidence.
+          <p className="text-sm font-semibold text-slate-600 mb-1">This page can&apos;t list recorded sessions yet</p>
+          <p className="text-xs text-slate-500 mb-4">
+            To find one, open <Link href="/care-events" className="underline">Care Events</Link> or the young person&apos;s daily log.
           </p>
           <div className="flex justify-center">
             <RecordAnythingButton variant="solid" label="Record a Session" />

@@ -17,14 +17,24 @@
 import { db, getStore, type EarlyAccessRequest } from "./store";
 import { facilityStore } from "./facility-store";
 import { createServerClient } from "@/lib/supabase/server";
-import type { Database } from "@/lib/supabase/types";
+import {
+  RecordingError, changeLists, changeShift, everyRow, fromGenericRow, handOverShifts, idOrNull, publishShifts, readGenericRecords, readList, readShift, readShifts,
+  readShiftsOf, saveGenericRecord, saveShifts,
+  type NewShift, type RecordItem, type ShiftChange, type ShiftHandover,
+} from "@/lib/supabase/recording";
+import { isAbsent } from "@/lib/rota/shift-patterns";
+import { readSavedSettings, savedList, saveSettings, withSavedLists } from "./saved-lists";
+import { trainingStatus } from "@/lib/staffing/training-status";
+import type { Database, Json } from "@/lib/supabase/types";
 import { rowTo1to1, oneToOneToRow } from "./keywork-1to1-projection";
 import * as sq from "@/lib/supabase/queries";
 import * as sqCalendar from "@/lib/supabase/calendar-persist";
 import * as sqNotifiable from "@/lib/supabase/notifiable-events-persist";
+import { persistCommsChannel, persistCommsMessage, persistCommsMessageAction, persistTrustNoticeAck } from "@/lib/supabase/comms";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { CalendarEvent } from "@/lib/calendar/calendar-types";
-import { todayStr } from "@/lib/utils";
-import type { BehaviourSupportPlan, EducationRecord, InspectionRecord, ShiftSwapRequest, WelfareCheckRound, DevelopmentPlan, AppraisalRecord, StaffCompetencyProfile, InductionRecord, QualificationRecord, PracticeObservation } from "@/types/extended";
+import { daysFromNow, generateId, todayStr } from "@/lib/utils";
+import type { OutcomeReview, BehaviourSupportPlan, Complaint, EducationRecord, InspectionRecord, ShiftSwapRequest, WelfareCheckRound, DevelopmentPlan, AppraisalRecord, StaffCompetencyProfile, InductionRecord, QualificationRecord, PracticeObservation, RecordedNote, Reg44ActionRecord, NotifiableEvent, NotifiableNotification, NotifiedParty } from "@/types/extended";
 import type { ChildPACEProfile } from "@/lib/cara-intelligence/pace";
 import type { EmployerValuesProfile } from "@/lib/engines/values-match-engine";
 import type { SB } from "@/lib/supabase/loose-client";
@@ -52,8 +62,11 @@ import type {
   RestraintRecord,
   RestraintStaffEntry,
   RestraintInjury, Audit, ChronologyEntry, HandoverEntry, MaintenanceItem,
-  Building, BuildingCheck, Vehicle, VehicleCheck, Notification as AppNotification,
+  Building, BuildingCheck, Vehicle, VehicleCheck, Notification as AppNotification, HandoverSignOff,
 } from "@/types/extended";
+import type { CandidateCheck, CandidateProfile, CandidateReference, Vacancy } from "@/types/recruitment";
+import type { NewRecord } from "@/types/new-record";
+import { sbReg45EvidenceQueue } from "@/lib/supabase/care-events";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -94,16 +107,6 @@ function sb() {
 // CORE COLLECTIONS — Supabase-backed with in-memory fallback
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** `generic_records` is not in the generated Database types, so its columns
- *  resolve to `never`. Declaring the row here keeps the reads below checked
- *  against a real shape instead of turning checking off with `any`. */
-interface GenericRecordRow {
-  id: string;
-  data: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-}
-
 // Live Supabase rows and the in-memory app types share the same columns
 // (field census 2026-09-06, fix/typed-queries-facade). Rows may carry `null`
 // where app types say `undefined` — consumers handle both, and have since
@@ -113,6 +116,52 @@ function asApp<T>(rows: unknown): T {
   return rows as T;
 }
 
+// ── Records about staff that have a table each ───────────────────────────────
+// supabase-js hands a refusal back instead of throwing it. These lists used to
+// ignore it, so an appraisal the database would not take was answered "saved",
+// and a list that could not be read looked empty.
+
+interface StaffListInDemo<T> {
+  findAll(): T[];
+  create(data: Partial<T>): T;
+  update(id: string, data: Partial<T>): T | null;
+}
+
+async function staffRows<T>(table: string, demo: StaffListInDemo<T>, filters: { [K in keyof T]?: string } = {}): Promise<T[]> {
+  const wanted = Object.entries(filters) as [string, string][];
+  const c = sb();
+  if (!c) return demo.findAll().filter((row) => wanted.every(([field, value]) => row[field as keyof T] === value));
+  return everyRow<T>(table, (from, to) =>
+    wanted.reduce((query, [column, value]) => query.eq(column, value), (c as SB).from(table).select("*"))
+      .order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, to));
+}
+
+function staffList<T extends { id: string; staff_id: string }>(table: string, demo: StaffListInDemo<T>) {
+  const rows = (filters?: { [K in keyof T]?: string }) => staffRows(table, demo, filters);
+  return {
+    findAll: () => rows(),
+    findByStaff: (staffId: string) => rows({ staff_id: staffId } as { [K in keyof T]?: string }),
+    findById: async (id: string): Promise<T | null> => (await rows({ id } as { [K in keyof T]?: string }))[0] ?? null,
+    async create(data: Partial<T>): Promise<T> {
+      const c = sb();
+      if (!c) return demo.create(data);
+      const { data: saved, error } = await (c as SB).from(table).insert({ ...data, home_id: homeId() }).select().single();
+      if (error) throw new RecordingError(table, error);
+      return saved as T;
+    },
+    async update(id: string, data: Partial<T>): Promise<T | null> {
+      const c = sb();
+      if (!c) return demo.update(id, data);
+      const { data: saved, error } = await (c as SB).from(table)
+        .update({ ...data, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle();
+      if (error) throw new RecordingError(table, error);
+      return (saved as T | null) ?? null;
+    },
+  };
+}
+
+const latest = <T extends { updated_at?: string | null }>(rows: T[]): T | null =>
+  rows.reduce<T | null>((best, row) => (!best || (row.updated_at ?? "") > (best.updated_at ?? "") ? row : best), null);
 
 /** Keywork consolidation: cs_key_work_sessions (what key-working-service
  *  captures) projected into the KeyWorkingSession shape the 30+ intelligence
@@ -176,11 +225,8 @@ function keyworkRowToSession(r: Database["public"]["Tables"]["cs_key_work_sessio
     mood_before: keyworkMood(r.child_mood_before),
     mood_after: keyworkMood(r.child_mood),
     follow_up: strings(r.next_session_topics).join(", ") || null,
-    // No column for these, so nothing is claimed for them. keyworkSessionToRow
-    // drops them on write for the same reason: the round trip is honest in
-    // both directions rather than accepting a value it cannot store.
-    follow_up_date: null,
-    follow_up_completed: null,
+    follow_up_date: r.follow_up_date,
+    follow_up_completed: r.follow_up_completed,
     confidential: r.safeguarding_concerns != null && r.safeguarding_concerns.trim() !== "" ? true : null,
     linked_goals: [],
     home_id: r.home_id ?? "",
@@ -188,13 +234,29 @@ function keyworkRowToSession(r: Database["public"]["Tables"]["cs_key_work_sessio
   };
 }
 
+/** Screens and reports read these two as a list and as text; the columns can be empty. */
+function supervisionRowToSupervision(row: unknown): Supervision {
+  const supervision = asApp<Supervision>(row);
+  return {
+    ...supervision,
+    actions_agreed: supervision.actions_agreed ?? [],
+    discussion_points: supervision.discussion_points ?? "",
+  };
+}
+
+/** The two counts are kept as text in qa_audits; every reader adds them up. */
+function qaAuditRowToAudit(row: unknown): Audit {
+  const audit = asApp<Audit>(row);
+  return { ...audit, findings: Number(audit.findings) || 0, actions: Number(audit.actions) || 0 };
+}
+
 /** KeyWorkingSession -> a cs_key_work_sessions row: the inverse of
  *  keyworkRowToSession for every field the /key-working form captures.
  *
  *  A key absent from the input is absent from the row, so a patch never blanks
- *  a column the caller did not mention. follow_up_date, follow_up_completed,
- *  linked_goals and confidential have no column and are dropped: the read
- *  cannot produce them either, so neither direction pretends.
+ *  a column the caller did not mention. linked_goals and confidential have no
+ *  column and are dropped: the read cannot produce them either, so neither
+ *  direction pretends.
  */
 function keyworkSessionToRow(s: Partial<KeyWorkingSession>): Record<string, unknown> {
   const row: Record<string, unknown> = {};
@@ -219,6 +281,8 @@ function keyworkSessionToRow(s: Partial<KeyWorkingSession>): Record<string, unkn
     row.next_session_topics = s.follow_up
       ? s.follow_up.split(",").map((t) => t.trim()).filter(Boolean) : [];
   }
+  if (s.follow_up_date !== undefined) row.follow_up_date = s.follow_up_date || null;
+  set("follow_up_completed", s.follow_up_completed);
   return row;
 }
 
@@ -604,6 +668,71 @@ function eduEventRowToRecord(r: Database["public"]["Tables"]["cs_education_event
   };
 }
 
+/** What a query found, or the database's error thrown: a read that failed must
+ *  not look like an empty list. */
+async function rowsOf<T>(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<T> {
+  const { data, error } = await query;
+  if (error) throw error;
+  return data as T;
+}
+
+/** A certificate runs out without anybody touching the record, so whether it is in
+ *  date is worked out when it is read rather than taken from when it was saved. */
+function withTrainingStatus(record: TrainingRecord): TrainingRecord {
+  return { ...record, status: trainingStatus(record) };
+}
+
+/** A handover with who has acknowledged it. It is complete once everybody coming on
+ *  shift has. */
+function readBy(handover: HandoverEntry, signOffs: HandoverSignOff[]): HandoverEntry {
+  const { incoming_staff } = handover;
+  const allRead = incoming_staff.length > 0 && incoming_staff.every((id) => signOffs.some((s) => s.staff_id === id));
+  return {
+    ...handover,
+    sign_offs: signOffs,
+    completed_at: handover.completed_at ?? (allRead ? signOffs[signOffs.length - 1].acknowledged_at : null),
+  };
+}
+
+async function withSignOffs(handovers: HandoverEntry[]): Promise<HandoverEntry[]> {
+  if (handovers.length === 0) return [];
+  // Nobody can acknowledge a handover before it is written, so older ones needn't be read.
+  const oldest = handovers.map((h) => h.created_at).sort()[0];
+  const signOffs = asApp<(HandoverSignOff & { handover_id: string })[]>(await readGenericRecords("handoverSignOffs", oldest));
+  return handovers.map((h) => ({
+    ...readBy(h, signOffs.filter((s) => s.handover_id === h.id)),
+    handover_time: h.handover_time?.slice(0, 5) ?? "", // the database adds the seconds
+  }));
+}
+
+/** Put a changed item back in its list. Null when it has gone. */
+function replaceById<T extends { id: string }>(items: T[], item: T): T | null {
+  const i = items.findIndex((existing) => existing.id === item.id);
+  if (i < 0) return null;
+  items[i] = item;
+  return item;
+}
+
+/** Store something the in-memory store has just made. A live home reads it back
+ *  from its table, so the copy in memory is dropped. */
+async function storedNotKept<T extends { id: string }>(
+  list: "commsChannels" | "commsMessages" | "commsMessageActions" | "staffTrustNoticeAcks",
+  item: T,
+  store: (item: T) => Promise<void>,
+): Promise<T> {
+  if (!sb()) return item;
+  const items = getStore()[list] as { id: string }[];
+  items.splice(items.findIndex((i) => i.id === item.id), 1);
+  await store(item);
+  return item;
+}
+
+/** What an edit to an inspection may change. */
+const INSPECTION_COLS = [
+  "inspection_date", "inspection_type", "grade", "inspector_name", "report_reference", "report_url",
+  "actions_required", "actions_completed", "summary", "published_at",
+] as const satisfies readonly (keyof NewRecord<InspectionRecord>)[];
+
 export const dal = {
   // ── Home ──────────────────────────────────────────────────────────────────
   // The one home this deployment serves. In demo mode this is the seeded home
@@ -707,8 +836,6 @@ export const dal = {
     async update(id: string, data: Parameters<typeof db.tasks.update>[1]) {
       const c = sb();
       if (c) return sq.updateTask(c, id, data);
-      // In-memory fallback: status→completed uses the richer complete(); else generic update.
-      if (data.status === "completed") return db.tasks.complete(id, data.completed_by ?? "system", data.evidence_note ?? undefined);
       return db.tasks.update(id, data);
     },
   },
@@ -765,8 +892,9 @@ export const dal = {
     async patch(id: string, data: Parameters<typeof db.missingEpisodes.patch>[1]) {
       const c = sb();
       if (c) {
-        // Supabase doesn't have a specific patch — use generic update
-        return (await c.from("missing_episodes").update(data as never).eq("id", id).select().single()).data;
+        const { data: row, error } = await c.from("missing_episodes").update(data as never).eq("id", id).select().single();
+        if (error) throw error; // supabase-js returns a refusal rather than throwing it
+        return row;
       }
       return db.missingEpisodes.patch(id, data);
     },
@@ -774,38 +902,48 @@ export const dal = {
 
   // ── Shifts ────────────────────────────────────────────────────────────────
   shifts: {
-    /** Shifts for the week beginning `weekStart` (defaults to the current week). */
-    async findAll(weekStart?: string) {
-      const c = sb();
-      if (c) return asApp<Shift[]>(await sq.getShiftsForWeek(c, homeId(), weekStart ?? todayStr()));
-      const all = db.shifts.findAll();
-      if (!weekStart) return all;
-      const end = new Date(weekStart + "T00:00:00Z");
-      end.setUTCDate(end.getUTCDate() + 7);
-      const endStr = end.toISOString().slice(0, 10);
-      return all.filter((s) => s.date >= weekStart && s.date < endStr);
+    /** A live home gives the next seven days, the demo everything it has. */
+    async findAll(): Promise<Shift[]> {
+      return sb() ? readShifts(todayStr(), daysFromNow(6)) : db.shifts.findAll();
     },
-    async findToday() {
-      const c = sb();
-      if (c) return asApp<Shift[]>(await sq.getShiftsToday(c, homeId()));
-      return db.shifts.findToday();
+    /** Both days included. */
+    async findBetween(from: string, to: string): Promise<Shift[]> {
+      if (sb()) return readShifts(from, to);
+      return db.shifts.findAll().filter((s) => s.date >= from && s.date <= to);
     },
-    async findByStaff(staffId: string) {
-      const c = sb();
-      if (c) return asApp<Shift[]>(await sq.getShiftsByStaff(c, homeId(), staffId));
-      return db.shifts.findByStaff(staffId);
+    /** Who is due in today, without anybody marked absent. */
+    async findToday(): Promise<Shift[]> {
+      return (await dal.shifts.findBetween(todayStr(), todayStr())).filter((s) => !isAbsent(s));
     },
-    async create(data: Parameters<typeof db.shifts.create>[0]) {
-      const c = sb();
-      if (c) return sq.createShift(c, { ...data, home_id: homeId() } as Parameters<typeof sq.createShift>[1]);
-      return db.shifts.create(data);
+    async findByStaff(staffId: string): Promise<Shift[]> {
+      return sb() ? readShiftsOf(staffId) : db.shifts.findByStaff(staffId);
     },
-    async update(id: string, data: Parameters<typeof db.shifts.update>[1]) {
-      const c = sb();
-      if (c) {
-        return (await c.from("shifts").update(data as never).eq("id", id).select().single()).data;
-      }
-      return db.shifts.update(id, data);
+    async findById(id: string): Promise<Shift | null> {
+      return sb() ? readShift(id) : db.shifts.findAll().find((s) => s.id === id) ?? null;
+    },
+    /** All of them or, if any is refused, none. */
+    async create(shifts: NewShift[]): Promise<Shift[]> {
+      if (sb()) return saveShifts(shifts);
+      return shifts.map((shift) => db.shifts.create({
+        ...shift, staff_id: shift.staff_id ?? "", is_open_shift: !shift.staff_id, status: "scheduled", home_id: homeId(),
+        break_minutes: 0, overtime_minutes: 0, actual_start: null, actual_end: null, clock_in_at: null, clock_out_at: null,
+      }));
+    },
+    /** Null when it is no longer on the rota. */
+    async update(id: string, change: ShiftChange): Promise<Shift | null> {
+      if (sb()) return changeShift(id, change);
+      return db.shifts.update(id, change);
+    },
+    /** Confirm what is still waiting to be published, and say which shifts those were. */
+    async publish(from: string, to: string): Promise<Shift[]> {
+      if (sb()) return publishShifts(from, to);
+      const waiting = (await dal.shifts.findBetween(from, to)).filter((s) => s.status === "scheduled" && !s.is_open_shift);
+      return waiting.map((s) => ({ ...s, ...db.shifts.update(s.id, { status: "confirmed" }) }));
+    },
+    /** All of them or, if any is refused, none. */
+    async handOver(handovers: ShiftHandover[]): Promise<void> {
+      if (sb()) return handOverShifts(handovers);
+      for (const { shift, to } of handovers) db.shifts.update(shift.id, { staff_id: to });
     },
   },
 
@@ -838,9 +976,9 @@ export const dal = {
       if (c) return asApp<LeaveRequest[]>(await sq.getLeaveOnDate(c, homeId(), todayStr()));
       return db.leave.findOnLeaveToday();
     },
-    async create(data: Parameters<typeof db.leave.create>[0]) {
+    async create(data: Parameters<typeof db.leave.create>[0]): Promise<LeaveRequest> {
       const c = sb();
-      if (c) return sq.createLeaveRequest(c, { ...data, home_id: homeId() });
+      if (c) return asApp<LeaveRequest>(await sq.createLeaveRequest(c, { ...data, home_id: homeId() }));
       return db.leave.create(data);
     },
     // Approve / decline / return-to-work. Until this existed the catch-all
@@ -862,29 +1000,21 @@ export const dal = {
   // summary. All of them reported zero training on Oak House while
   // training_records held the rows. Collapsed onto this accessor.
   training: {
-    async findAll(filters?: { staff_id?: string; status?: string; category?: string }) {
+    async findAll(filters?: { staff_id?: string; category?: string }) {
       const c = sb();
-      if (c) return asApp<TrainingRecord[]>(await sq.getTrainingRecords(c, homeId(), filters));
+      if (c) return asApp<TrainingRecord[]>(await sq.getTrainingRecords(c, homeId(), filters)).map(withTrainingStatus);
       return db.training.findAll();
     },
     async findByStaff(staffId: string) {
       const c = sb();
-      if (c) return asApp<TrainingRecord[]>(await sq.getTrainingRecords(c, homeId(), { staff_id: staffId }));
+      if (c) return asApp<TrainingRecord[]>(await sq.getTrainingRecords(c, homeId(), { staff_id: staffId })).map(withTrainingStatus);
       return db.training.findByStaff(staffId);
     },
-    async create(data: Parameters<typeof db.training.create>[0]) {
+    async create(data: Omit<TrainingRecord, "id" | "created_at" | "updated_at" | "updated_by">): Promise<TrainingRecord> {
       const c = sb();
-      if (c) {
-        return (await c.from("training_records").insert({ ...data, home_id: homeId() } as never).select().single()).data;
-      }
-      return db.training.create(data);
-    },
-    async patch(id: string, data: Parameters<typeof db.training.patch>[1]) {
-      const c = sb();
-      if (c) {
-        return (await c.from("training_records").update(data as never).eq("id", id).select().single()).data;
-      }
-      return db.training.patch(id, data);
+      if (c) return rowsOf<TrainingRecord>(c.from("training_records").insert({ ...data, home_id: homeId() } as never).select().single());
+      const now = new Date().toISOString();
+      return db.training.create({ ...data, id: generateId("trn"), created_at: now, updated_at: now, updated_by: data.created_by });
     },
   },
 
@@ -913,16 +1043,6 @@ export const dal = {
       if (c) return asApp<MedicationAdministration[]>(await sq.getMedicationAdministrations(c, homeId(), filters));
       return db.medicationAdministrations.findAll();
     },
-    async create(data: Partial<Parameters<typeof sq.createMedicationAdministration>[1]>) {
-      const c = sb();
-      if (c) return sq.createMedicationAdministration(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createMedicationAdministration>[1]);
-      return null; // in-memory doesn't have a generic create
-    },
-    async update(id: string, data: Parameters<typeof db.medicationAdministrations.administer>[1]) {
-      const c = sb();
-      if (c) return sq.updateMedicationAdministration(c, id, data as unknown as Parameters<typeof sq.updateMedicationAdministration>[2]);
-      return db.medicationAdministrations.administer(id, data);
-    },
   },
 
   // ── Daily Log ─────────────────────────────────────────────────────────────
@@ -948,7 +1068,7 @@ export const dal = {
   supervisions: {
     async findAll(filters?: { staff_id?: string; supervisor_id?: string; status?: string; overdue?: boolean }) {
       const c = sb();
-      if (c) return asApp<Supervision[]>(await sq.getSupervisions(c, homeId(), filters));
+      if (c) return (await sq.getSupervisions(c, homeId(), filters)).map(supervisionRowToSupervision);
       // In-memory fallback: apply the same filters client-side so demo mode
       // matches live behavior. The primitives (findByStaff, findScheduled,
       // etc.) exist on store.supervisions if a single-filter fast path is ever
@@ -965,17 +1085,20 @@ export const dal = {
     },
     async findById(id: string) {
       const c = sb();
-      if (c) return asApp<Supervision | null>(await sq.getSupervisionById(c, id));
+      if (c) {
+        const row = await sq.getSupervisionById(c, id);
+        return row && supervisionRowToSupervision(row);
+      }
       return db.supervisions.findById(id);
     },
     async create(data: Parameters<typeof db.supervisions.create>[0]) {
       const c = sb();
-      if (c) return sq.createSupervision(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createSupervision>[1]);
+      if (c) return asApp<Supervision>(await sq.createSupervision(c, { ...data, home_id: homeId() }));
       return db.supervisions.create(data);
     },
     async update(id: string, data: Parameters<typeof db.supervisions.update>[1]) {
       const c = sb();
-      if (c) return sq.updateSupervision(c, id, data as Parameters<typeof sq.updateSupervision>[2]);
+      if (c) return asApp<Supervision>(await sq.updateSupervision(c, id, data));
       return db.supervisions.update(id, data);
     },
   },
@@ -990,9 +1113,13 @@ export const dal = {
     async findById(id: string) {
       const c = sb();
       if (c) {
-        return (await c.from("documents").select("*").eq("id", id).single()).data;
+        // Some reviewed documents were pasted in and have no file, so no uuid.
+        if (!idOrNull(id)) return null;
+        const { data, error } = await c.from("documents").select("*").eq("home_id", homeId()).eq("id", id).maybeSingle();
+        if (error) throw error;
+        return asApp<Document | null>(data);
       }
-      return db.documents.findById(id);
+      return db.documents.findById(id) ?? null;
     },
     async create(data: Parameters<typeof db.documents.create>[0]) {
       const c = sb();
@@ -1002,10 +1129,9 @@ export const dal = {
   },
 
   documentReadReceipts: {
-    async findAll() {
-      // No Supabase list query yet — always in-memory. When a query lands,
-      // swap in `if (sb()) return sq.getAllDocumentReadReceipts(c, homeId());`
-      return db.documentReadReceipts.findAll();
+    async findAll(): Promise<DocumentReadReceipt[]> {
+      if (!sb()) return db.documentReadReceipts.findAll();
+      return dal.documentReadReceipts.findByDocuments((await dal.documents.findAll()).map((doc) => doc.id));
     },
     async findByDocument(docId: string) {
       const c = sb();
@@ -1024,7 +1150,7 @@ export const dal = {
     },
     async upsertSignature(docId: string, staffId: string) {
       const c = sb();
-      if (c) return sq.upsertDocumentReadReceipt(c, docId, staffId);
+      if (c) return asApp<DocumentReadReceipt>(await sq.signDocument(c, docId, staffId));
       return db.documentReadReceipts.upsertSignature(docId, staffId);
     },
   },
@@ -1102,22 +1228,22 @@ export const dal = {
   qaAudits: {
     async findAll(filters?: { status?: string; category?: string }) {
       const c = sb();
-      if (c) return asApp<Audit[]>(await sq.getQaAudits(c, homeId(), filters));
+      if (c) return (await sq.getQaAudits(c, homeId(), filters)).map(qaAuditRowToAudit);
       return db.audits.findAll();
     },
     async findById(id: string): Promise<Audit | null> {
       const c = sb();
-      if (c) return asApp<Audit[]>(await sq.getQaAudits(c, homeId())).find((a) => a.id === id) ?? null;
+      if (c) return (await sq.getQaAudits(c, homeId())).map(qaAuditRowToAudit).find((a) => a.id === id) ?? null;
       return db.audits.findById(id) ?? null;
     },
     async create(data: Parameters<typeof db.audits.create>[0]) {
       const c = sb();
-      if (c) return sq.createQaAudit(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createQaAudit>[1]);
+      if (c) return qaAuditRowToAudit(await sq.createQaAudit(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createQaAudit>[1]));
       return db.audits.create(data);
     },
     async update(id: string, data: Parameters<typeof db.audits.update>[1]) {
       const c = sb();
-      if (c) return sq.updateQaAudit(c, id, data as unknown as Parameters<typeof sq.updateQaAudit>[2]);
+      if (c) return qaAuditRowToAudit(await sq.updateQaAudit(c, id, { ...data, updated_at: new Date().toISOString() } as unknown as Parameters<typeof sq.updateQaAudit>[2]));
       return db.audits.update(id, data);
     },
   },
@@ -1132,7 +1258,7 @@ export const dal = {
     async findById(id: string) {
       const c = sb();
       if (c) {
-        return (await c.from("maintenance_items").select("*").eq("id", id).single()).data;
+        return asApp<MaintenanceItem | null>(await sq.getMaintenanceItemById(c, id));
       }
       return db.maintenance.findById(id);
     },
@@ -1169,22 +1295,40 @@ export const dal = {
 
   // ── Handovers ─────────────────────────────────────────────────────────────
   handovers: {
-    async findAll(limit?: number) {
+    /** The last ten unless asked for more. */
+    async findAll(limit?: number): Promise<HandoverEntry[]> {
       const c = sb();
-      if (c) return asApp<HandoverEntry[]>(await sq.getHandovers(c, homeId(), limit));
+      if (c) return withSignOffs(asApp<HandoverEntry[]>(await sq.getHandovers(c, homeId(), limit)));
       return db.handovers.findAll();
     },
-    async findById(id: string) {
+    async findById(id: string): Promise<HandoverEntry | null> {
       const c = sb();
-      if (c) {
-        return (await c.from("handovers").select("*").eq("id", id).single()).data;
-      }
-      return db.handovers.findById(id);
+      if (!c) return db.handovers.findById(id);
+      if (!idOrNull(id)) return null;
+      const row = await rowsOf<HandoverEntry | null>(c.from("handovers").select("*").eq("home_id", homeId()).eq("id", id).maybeSingle());
+      return row && (await withSignOffs([row]))[0];
     },
-    async create(data: Parameters<typeof db.handovers.create>[0]) {
+    async create(data: Parameters<typeof db.handovers.create>[0]): Promise<HandoverEntry> {
       const c = sb();
-      if (c) return sq.createHandover(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createHandover>[1]);
-      return db.handovers.create(data);
+      if (!c) return db.handovers.create(data);
+      const row = asApp<HandoverEntry>(await sq.createHandover(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createHandover>[1]));
+      return { ...row, sign_offs: [] };
+    },
+    /** False when they had already acknowledged it. On a live home each
+     *  acknowledgement is a record of its own, so two people reading a handover at
+     *  the same moment are both kept. */
+    async acknowledge(handover: HandoverEntry, signOff: HandoverSignOff): Promise<boolean> {
+      const staffId = signOff.staff_id;
+      if (sb()) {
+        const { created } = await saveGenericRecord({
+          recordType: "handoverSignOffs", sourceKey: `${handover.id}:${staffId}`, staffId, createdBy: staffId,
+          data: { ...signOff, handover_id: handover.id },
+        });
+        return created;
+      }
+      if (handover.sign_offs.some((s) => s.staff_id === staffId)) return false;
+      db.handovers.update(handover.id, readBy(handover, [...handover.sign_offs, signOff]));
+      return true;
     },
   },
 
@@ -1197,9 +1341,7 @@ export const dal = {
     },
     async findById(id: string) {
       const c = sb();
-      if (c) {
-        return (await c.from("buildings").select("*").eq("id", id).single()).data;
-      }
+      if (c) return rowsOf<Building | null>(c.from("buildings").select("*").eq("home_id", homeId()).eq("id", id).maybeSingle());
       return facilityStore.buildings.findById(id);
     },
     async create(data: Partial<Parameters<typeof sq.createBuilding>[1]>) {
@@ -1215,10 +1357,23 @@ export const dal = {
       if (c) return asApp<BuildingCheck[]>(await sq.getBuildingChecks(c, homeId(), buildingId));
       return facilityStore.buildingChecks.findAll();
     },
-    async create(data: Parameters<typeof facilityStore.buildingChecks.create>[0]) {
+    async create(data: Parameters<typeof facilityStore.buildingChecks.create>[0]): Promise<BuildingCheck> {
       const c = sb();
-      if (c) return sq.createBuildingCheck(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createBuildingCheck>[1]);
+      if (c) return asApp<BuildingCheck>(await sq.createBuildingCheck(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createBuildingCheck>[1]));
       return facilityStore.buildingChecks.create(data);
+    },
+    /** Marks a failed check as put right. Null when there is no such check still open. */
+    async resolve(id: string, note: string): Promise<BuildingCheck | null> {
+      const c = sb();
+      const check = c
+        ? await rowsOf<BuildingCheck | null>(c.from("building_checks").select("*").eq("home_id", homeId()).eq("id", id).maybeSingle())
+        : facilityStore.buildingChecks.findAll().find((existing) => existing.id === id);
+      if (check?.status !== "failed") return null;
+      const change = { status: "completed" as const, manager_oversight: true, notes: [check.notes, note].filter(Boolean).join("\n") };
+      if (!c) return Object.assign(check, change);
+      return rowsOf<BuildingCheck | null>(
+        c.from("building_checks").update(change).eq("home_id", homeId()).eq("id", id).eq("status", "failed").select().maybeSingle(),
+      );
     },
   },
 
@@ -1229,17 +1384,26 @@ export const dal = {
       if (c) return asApp<Vehicle[]>(await sq.getVehicles(c, homeId()));
       return facilityStore.vehicles.findAll();
     },
-    async findById(id: string) {
+    async findById(id: string): Promise<Vehicle | null> {
       const c = sb();
-      if (c) {
-        return (await c.from("vehicles").select("*").eq("id", id).single()).data;
-      }
-      return facilityStore.vehicles.findById(id);
+      if (!c) return facilityStore.vehicles.findById(id) ?? null;
+      if (!idOrNull(id)) return null;
+      return rowsOf<Vehicle | null>(c.from("vehicles").select("*").eq("home_id", homeId()).eq("id", id).maybeSingle());
     },
     async create(data: Partial<Parameters<typeof sq.createVehicle>[1]>) {
       const c = sb();
       if (c) return sq.createVehicle(c, { ...data, home_id: homeId() });
       return facilityStore.vehicles.create(data);
+    },
+    /** Null when there is no such vehicle. */
+    async setStatus(id: string, status: Vehicle["status"]): Promise<Vehicle | null> {
+      const c = sb();
+      if (c) {
+        if (!idOrNull(id)) return null;
+        return rowsOf<Vehicle | null>(c.from("vehicles").update({ status }).eq("home_id", homeId()).eq("id", id).select().maybeSingle());
+      }
+      const vehicle = facilityStore.vehicles.findById(id);
+      return vehicle ? Object.assign(vehicle, { status }) : null;
     },
   },
 
@@ -1249,9 +1413,9 @@ export const dal = {
       if (c) return asApp<VehicleCheck[]>(await sq.getVehicleChecks(c, homeId(), vehicleId));
       return facilityStore.vehicleChecks.findAll();
     },
-    async create(data: Parameters<typeof facilityStore.vehicleChecks.create>[0]) {
+    async create(data: Parameters<typeof facilityStore.vehicleChecks.create>[0]): Promise<VehicleCheck> {
       const c = sb();
-      if (c) return sq.createVehicleCheck(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createVehicleCheck>[1]);
+      if (c) return asApp<VehicleCheck>(await sq.createVehicleCheck(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createVehicleCheck>[1]));
       return facilityStore.vehicleChecks.create(data);
     },
   },
@@ -1285,154 +1449,132 @@ export const dal = {
 
   // ── Safer Recruitment ─────────────────────────────────────────────────────
   vacancies: {
-    async findAll() {
+    async findAll(): Promise<Vacancy[]> {
       const c = sb();
-      if (c) return sq.getVacancies(c, homeId());
+      if (c) return (await sq.getVacancies(c, homeId())) as Vacancy[];
       return db.vacancies.findAll();
     },
-    async findById(id: string) {
+    async findById(id: string): Promise<Vacancy | null> {
       const c = sb();
-      if (c) {
-        return (await c.from("vacancies").select("*").eq("id", id).single()).data;
-      }
-      return db.vacancies.findById(id);
+      if (c) return (await sq.getVacancyById(c, id)) as Vacancy | null;
+      return db.vacancies.findById(id) ?? null;
     },
   },
 
   candidateProfiles: {
-    async findAll(vacancyId?: string) {
+    async findAll(vacancyId?: string): Promise<CandidateProfile[]> {
       const c = sb();
-      if (c) return sq.getCandidateProfiles(c, homeId(), vacancyId);
+      if (c) return (await sq.getCandidateProfiles(c, homeId(), vacancyId)) as CandidateProfile[];
       return db.candidateProfiles.findAll();
     },
-    async findById(id: string) {
+    async findById(id: string): Promise<CandidateProfile | null> {
       const c = sb();
-      if (c) return sq.getCandidateById(c, id);
-      return db.candidateProfiles.findById(id);
+      if (c) return (await sq.getCandidateById(c, id)) as CandidateProfile | null;
+      return db.candidateProfiles.findById(id) ?? null;
     },
-    async create(data: Parameters<typeof db.candidateProfiles.create>[0]) {
+    async create(data: Partial<CandidateProfile>): Promise<CandidateProfile> {
       const c = sb();
-      if (c) return sq.createCandidateProfile(c, { ...data, home_id: homeId() } as Parameters<typeof sq.createCandidateProfile>[1]);
+      if (c) return (await sq.createCandidateProfile(c, { ...data, home_id: homeId() })) as unknown as CandidateProfile;
       return db.candidateProfiles.create(data);
     },
-    async update(id: string, data: Parameters<typeof db.candidateProfiles.update>[1]) {
+    async update(id: string, data: Partial<CandidateProfile>): Promise<CandidateProfile | null> {
       const c = sb();
-      if (c) return sq.updateCandidateProfile(c, id, data);
+      if (c) return (await sq.updateCandidateProfile(c, id, data)) as CandidateProfile | null;
       return db.candidateProfiles.update(id, data);
     },
   },
 
   candidateChecks: {
-    async findAll() {
+    async findAll(): Promise<CandidateCheck[]> {
       const c = sb();
-      if (c) return sq.getAllCandidateChecks(c);
+      if (c) return (await sq.getAllCandidateChecks(c)) as CandidateCheck[];
       return getStore().candidateChecks ?? [];
     },
-    async findByCandidate(candidateId: string) {
+    async findByCandidate(candidateId: string): Promise<CandidateCheck[]> {
       const c = sb();
-      if (c) return sq.getCandidateChecks(c, candidateId);
+      if (c) return (await sq.getCandidateChecks(c, candidateId)) as CandidateCheck[];
       return db.candidateChecks.findByCandidate(candidateId);
     },
-    async update(id: string, data: Parameters<typeof db.candidateChecks.update>[1]) {
+    async create(data: Partial<CandidateCheck>): Promise<CandidateCheck> {
       const c = sb();
-      if (c) return sq.updateCandidateCheck(c, id, data as Parameters<typeof sq.updateCandidateCheck>[2]);
+      if (c) return (await sq.createCandidateCheck(c, data as CandidateCheckRow)) as unknown as CandidateCheck;
+      return db.candidateChecks.create(data);
+    },
+    async update(id: string, data: Partial<CandidateCheck>): Promise<CandidateCheck | null> {
+      const c = sb();
+      if (c) return (await sq.updateCandidateCheck(c, id, data as CandidateCheckRow)) as CandidateCheck | null;
       return db.candidateChecks.update(id, data);
     },
   },
 
   candidateReferences: {
-    async findAll() {
+    async findAll(): Promise<CandidateReference[]> {
       const c = sb();
-      if (c) return sq.getAllCandidateReferences(c);
+      if (c) return (await sq.getAllCandidateReferences(c)) as unknown as CandidateReference[];
       return getStore().candidateReferences ?? [];
     },
-    async findById(id: string) {
+    async findById(id: string): Promise<CandidateReference | null> {
       const c = sb();
-      if (c) return sq.getCandidateReferenceById(c, id);
+      if (c) return (await sq.getCandidateReferenceById(c, id)) as unknown as CandidateReference | null;
       return db.candidateReferences.findById(id) ?? null;
     },
-    async findByCandidate(candidateId: string) {
+    async findByCandidate(candidateId: string): Promise<CandidateReference[]> {
       const c = sb();
-      if (c) return sq.getCandidateReferences(c, candidateId);
+      if (c) return (await sq.getCandidateReferences(c, candidateId)) as unknown as CandidateReference[];
       return db.candidateReferences.findByCandidate(candidateId);
     },
-    async create(data: Parameters<typeof db.candidateReferences.create>[0]) {
+    async create(data: Partial<CandidateReference>): Promise<CandidateReference> {
       const c = sb();
-      if (c) return sq.createCandidateReference(c, { ...data } as Parameters<typeof sq.createCandidateReference>[1]);
+      if (c) return (await sq.createCandidateReference(c, data as unknown as CandidateReferenceRow)) as unknown as CandidateReference;
       return db.candidateReferences.create(data);
     },
-    async update(id: string, data: Parameters<typeof db.candidateReferences.update>[1]) {
+    async update(id: string, data: Partial<CandidateReference>): Promise<CandidateReference | null> {
       const c = sb();
-      if (c) return sq.updateCandidateReference(c, id, data as Parameters<typeof sq.updateCandidateReference>[2]);
+      if (c) return (await sq.updateCandidateReference(c, id, data as unknown as CandidateReferenceRow)) as unknown as CandidateReference | null;
       return db.candidateReferences.update(id, data);
     },
   },
+
+  // The rest of a candidate's file has no table of its own.
+  employmentHistory: savedList("employmentHistory", db.employmentHistory),
+  gapExplanations: savedList("gapExplanations", db.gapExplanations),
+  candidateInterviews: savedList("candidateInterviews", db.candidateInterviews),
+  conditionalOffers: savedList("conditionalOffers", db.conditionalOffers),
+  recruitmentAudit: savedList("recruitmentAudit", db.recruitmentAudit),
 
   // ── Inspection history (Phase 2: inspection_history table) ────────────────
   // Untyped table (not yet in generated types) → loose SB client + cast.
   inspectionHistory: {
     async findAll(): Promise<InspectionRecord[]> {
       const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB)
-          .from("inspection_history").select("*")
-          .eq("home_id", homeId()).order("inspection_date", { ascending: false });
-        return (data ?? []) as InspectionRecord[];
-      }
-      return db.inspectionHistory.findAll();
+      if (!c) return db.inspectionHistory.findAll();
+      const { data, error } = await (c as unknown as SB)
+        .from("inspection_history").select("*")
+        .eq("home_id", homeId()).order("inspection_date", { ascending: false });
+      if (error) throw new RecordingError("inspection_history", error);
+      return (data ?? []) as InspectionRecord[];
     },
     async latest(): Promise<InspectionRecord | null> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB)
-          .from("inspection_history").select("*")
-          .eq("home_id", homeId()).order("inspection_date", { ascending: false }).limit(1);
-        return ((Array.isArray(data) ? data[0] : null) as InspectionRecord | null) ?? null;
-      }
-      return db.inspectionHistory.latest() ?? null;
+      return (await dal.inspectionHistory.findAll())[0] ?? null;
     },
-    async create(data: Partial<InspectionRecord>): Promise<InspectionRecord> {
+    async create(data: NewRecord<InspectionRecord>): Promise<InspectionRecord> {
       const c = sb();
-      if (c) {
-        const now = new Date().toISOString();
-        const row = {
-          home_id: homeId(),
-          inspection_date: data.inspection_date ?? now.slice(0, 10),
-          inspection_type: data.inspection_type ?? "Full inspection",
-          grade: data.grade ?? "Good",
-          inspector_name: data.inspector_name ?? "",
-          report_reference: data.report_reference ?? null,
-          report_url: data.report_url ?? null,
-          actions_required: data.actions_required ?? 0,
-          actions_completed: data.actions_completed ?? 0,
-          summary: data.summary ?? null,
-          published_at: data.published_at ?? null,
-        };
-        const { data: created } = await (c as unknown as SB)
-          .from("inspection_history").insert(row).select().single();
-        return created as InspectionRecord;
-      }
-      return db.inspectionHistory.create(data);
+      if (!c) return db.inspectionHistory.create(data);
+      const { data: created, error } = await (c as unknown as SB)
+        .from("inspection_history").insert({ ...data, home_id: homeId() }).select().single();
+      if (error) throw new RecordingError("inspection_history", error);
+      return created as InspectionRecord;
     },
-    async update(id: string, data: Partial<InspectionRecord>): Promise<InspectionRecord | null> {
+    async update(id: string, data: Partial<NewRecord<InspectionRecord>>): Promise<InspectionRecord | null> {
       const c = sb();
-      if (c) {
-        const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-        const cols: (keyof InspectionRecord)[] = [
-          "inspection_date", "inspection_type", "grade", "inspector_name",
-          "report_reference", "report_url", "actions_required",
-          "actions_completed", "summary", "published_at",
-        ];
-        for (const k of cols) {
-          if (data[k] !== undefined) patch[k] = data[k];
-        }
-        const { data: updated } = await (c as unknown as SB)
-          .from("inspection_history").update(patch)
-          .eq("id", id).eq("home_id", homeId())
-          .select().maybeSingle();
-        return (updated as InspectionRecord | null) ?? null;
-      }
-      return db.inspectionHistory.update(id, data);
+      if (!c) return db.inspectionHistory.update(id, data);
+      const changes = Object.fromEntries(INSPECTION_COLS.filter((col) => data[col] !== undefined).map((col) => [col, data[col]]));
+      const { data: updated, error } = await (c as unknown as SB)
+        .from("inspection_history").update({ ...changes, updated_at: new Date().toISOString() })
+        .eq("id", id).eq("home_id", homeId())
+        .select().maybeSingle();
+      if (error) throw new RecordingError("inspection_history", error);
+      return (updated as InspectionRecord | null) ?? null;
     },
   },
 
@@ -1442,8 +1584,8 @@ export const dal = {
       const c = sb();
       if (c) {
         const sbx = c as unknown as SB;
-        const existing = await sbx.from("comms_channels").select("id").eq("home_id", homeId).limit(1);
-        if (!existing.data || existing.data.length === 0) {
+        const existing = await rowsOf<{ id: string }[]>(sbx.from("comms_channels").select("id").eq("home_id", homeId).limit(1));
+        if (existing.length === 0) {
           // Seed the structural default channels only (deterministic ids, idempotent) — NEVER the
           // demo message threads, which carry seed-staff authors (would violate seeded-actors on live).
           const now = new Date().toISOString();
@@ -1462,70 +1604,79 @@ export const dal = {
             { type: "keywork_sessions", name: "Key Work & Sessions", access: "on_shift", sensitivity: "confidential" },
             { type: "emergency_broadcast", name: "Emergency Broadcasts", access: "all_staff", sensitivity: "internal" },
           ];
-          await sbx.from("comms_channels").upsert(defs.map((d) => ({
+          await rowsOf(sbx.from("comms_channels").upsert(defs.map((d) => ({
             id: `ch_${homeId}_${d.type}`, home_id: homeId, type: d.type, name: d.name, description: null,
             access: d.access, allowed_roles: d.allowed_roles ?? [], linked_child_id: null, linked_incident_id: null,
             sensitivity: d.sensitivity, is_archived: false, created_by: "system", created_at: now, updated_at: now,
-          })));
+          }))));
         }
-        const { data } = await sbx.from("comms_channels").select("*").eq("home_id", homeId).eq("is_archived", false);
-        return (data ?? []) as unknown as CommsChannel[];
+        return rowsOf<CommsChannel[]>(sbx.from("comms_channels").select("*").eq("home_id", homeId).eq("is_archived", false));
       }
       return db.commsChannels.findForHome(homeId);
     },
     async findById(id: string): Promise<CommsChannel | null> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("comms_channels").select("*").eq("id", id).maybeSingle();
-        return (data ?? null) as unknown as CommsChannel | null;
+        return rowsOf<CommsChannel | null>((c as unknown as SB).from("comms_channels").select("*").eq("id", id).maybeSingle());
       }
       return db.commsChannels.findById(id) ?? null;
+    },
+    async create(data: Parameters<typeof db.commsChannels.create>[0]): Promise<CommsChannel> {
+      return storedNotKept("commsChannels", db.commsChannels.create(data), persistCommsChannel);
     },
   },
 
   commsMessages: {
+    async findForHome(homeId: string): Promise<CommsMessage[]> {
+      const c = sb();
+      if (!c) return db.commsMessages.findAll().filter((m) => m.home_id === homeId);
+      return rowsOf<CommsMessage[]>((c as unknown as SB).from("comms_messages").select("*").eq("home_id", homeId));
+    },
     async findByChannel(channelId: string, includeDeleted = false): Promise<CommsMessage[]> {
       const c = sb();
       if (c) {
         let q = (c as unknown as SB).from("comms_messages").select("*").eq("channel_id", channelId);
         if (!includeDeleted) q = q.eq("is_deleted", false);
-        const { data } = await q.order("created_at", { ascending: true });
-        return (data ?? []) as unknown as CommsMessage[];
+        return rowsOf<CommsMessage[]>(q.order("created_at", { ascending: true }));
       }
       return db.commsMessages.findByChannel(channelId, includeDeleted);
     },
     async findById(id: string): Promise<CommsMessage | null> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("comms_messages").select("*").eq("id", id).maybeSingle();
-        return (data ?? null) as unknown as CommsMessage | null;
+        return rowsOf<CommsMessage | null>((c as unknown as SB).from("comms_messages").select("*").eq("id", id).maybeSingle());
       }
       return db.commsMessages.findById(id) ?? null;
+    },
+    async create(data: Partial<CommsMessage>): Promise<CommsMessage> {
+      return storedNotKept("commsMessages", db.commsMessages.create(data), persistCommsMessage);
     },
     async patch(id: string, updates: Partial<CommsMessage>): Promise<CommsMessage | null> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("comms_messages").update({ ...updates, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle();
-        return (data ?? null) as unknown as CommsMessage | null;
+        return rowsOf<CommsMessage | null>((c as unknown as SB).from("comms_messages").update({ ...updates, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle());
       }
       return db.commsMessages.patch(id, updates);
     },
   },
 
   commsMessageReceipts: {
+    async findForUser(userId: string): Promise<CommsMessageReceipt[]> {
+      const c = sb();
+      if (!c) return getStore().commsMessageReceipts.filter((r) => r.user_id === userId);
+      return rowsOf<CommsMessageReceipt[]>((c as unknown as SB).from("comms_message_receipts").select("*").eq("user_id", userId));
+    },
     async findByMessage(messageId: string): Promise<CommsMessageReceipt[]> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("comms_message_receipts").select("*").eq("message_id", messageId);
-        return (data ?? []) as unknown as CommsMessageReceipt[];
+        return rowsOf<CommsMessageReceipt[]>((c as unknown as SB).from("comms_message_receipts").select("*").eq("message_id", messageId));
       }
       return db.commsMessageReceipts.findByMessage(messageId);
     },
     async findForUserInChannel(userId: string, channelId: string): Promise<CommsMessageReceipt[]> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("comms_message_receipts").select("*").eq("user_id", userId).eq("channel_id", channelId);
-        return (data ?? []) as unknown as CommsMessageReceipt[];
+        return rowsOf<CommsMessageReceipt[]>((c as unknown as SB).from("comms_message_receipts").select("*").eq("user_id", userId).eq("channel_id", channelId));
       }
       return db.commsMessageReceipts.findForUserInChannel(userId, channelId);
     },
@@ -1533,12 +1684,12 @@ export const dal = {
       const c = sb();
       if (c) {
         const sbx = c as unknown as SB;
-        const { data: existing } = await sbx.from("comms_message_receipts").select("*").eq("message_id", messageId).eq("user_id", userId).maybeSingle();
+        const existing = await rowsOf<CommsMessageReceipt | null>(sbx.from("comms_message_receipts").select("*").eq("message_id", messageId).eq("user_id", userId).maybeSingle());
         const now = new Date().toISOString();
         const r = (existing ?? { id: `rcpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`, message_id: messageId, channel_id: channelId, user_id: userId, read_at: null, acknowledged_at: null }) as CommsMessageReceipt;
         if (opts.read && !r.read_at) r.read_at = now;
         if (opts.acknowledge) { r.acknowledged_at = now; if (!r.read_at) r.read_at = now; }
-        await sbx.from("comms_message_receipts").upsert(r);
+        await rowsOf(sbx.from("comms_message_receipts").upsert(r));
         return r;
       }
       return db.commsMessageReceipts.mark(messageId, channelId, userId, opts);
@@ -1549,18 +1700,19 @@ export const dal = {
     async findAll(): Promise<CommsMessageAction[]> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("comms_message_actions").select("*");
-        return (data ?? []) as unknown as CommsMessageAction[];
+        return rowsOf<CommsMessageAction[]>((c as unknown as SB).from("comms_message_actions").select("*"));
       }
       return db.commsMessageActions.findAll();
     },
     async findByMessage(messageId: string): Promise<CommsMessageAction[]> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("comms_message_actions").select("*").eq("message_id", messageId);
-        return (data ?? []) as unknown as CommsMessageAction[];
+        return rowsOf<CommsMessageAction[]>((c as unknown as SB).from("comms_message_actions").select("*").eq("message_id", messageId));
       }
       return db.commsMessageActions.findByMessage(messageId);
+    },
+    async create(data: Partial<CommsMessageAction>): Promise<CommsMessageAction> {
+      return storedNotKept("commsMessageActions", db.commsMessageActions.create(data), persistCommsMessageAction);
     },
   },
 
@@ -1568,10 +1720,13 @@ export const dal = {
     async latestForUser(userId: string): Promise<StaffTrustNoticeAck | null> {
       const c = sb();
       if (c) {
-        const { data } = await (c as unknown as SB).from("staff_trust_notice_acknowledgements").select("*").eq("user_id", userId).order("acknowledged_at", { ascending: false }).limit(1);
-        return ((Array.isArray(data) ? data[0] : null) as StaffTrustNoticeAck | null) ?? null;
+        const [latest] = await rowsOf<StaffTrustNoticeAck[]>((c as unknown as SB).from("staff_trust_notice_acknowledgements").select("*").eq("user_id", userId).order("acknowledged_at", { ascending: false }).limit(1));
+        return latest ?? null;
       }
       return db.staffTrustNoticeAcks.latestForUser(userId) ?? null;
+    },
+    async create(data: Partial<StaffTrustNoticeAck>): Promise<StaffTrustNoticeAck> {
+      return storedNotKept("staffTrustNoticeAcks", db.staffTrustNoticeAcks.create(data), persistTrustNoticeAck);
     },
   },
 
@@ -1670,10 +1825,9 @@ export const dal = {
   },
 
   // ─────────────────────────────────────────────────────────────────────────
-  // DEMO-ONLY extensions — collections routed through DAL for uniform access
-  // but currently ALWAYS in-memory (no Supabase table yet). When a table
-  // lands for one of these, wire the query in queries.ts and swap the
-  // `if (sb())` branch here — routes stay unchanged.
+  // Collections without a table of their own, from here down. One wrapped in
+  // savedList is kept in generic_records on a live home. Any other is IN-MEMORY
+  // ONLY: on a live home it is always empty, so nothing should write to it.
   // ─────────────────────────────────────────────────────────────────────────
 
   // ── Calendar events ───────────────────────────────────────────────────────
@@ -1689,7 +1843,11 @@ export const dal = {
       if (sb()) return (await sqCalendar.getCalendarEvents()).find((e) => e.id === id) ?? null;
       return db.calendarEvents.findById(id) ?? null;
     },
-    /** Patch + write through. The store copy is kept in step for demo parity. */
+    async create(event: CalendarEvent): Promise<CalendarEvent> {
+      if (sb()) await sqCalendar.persistCalendarEvent(event);
+      else getStore().calendarEvents.push(event);
+      return event;
+    },
     async update(id: string, patch: Partial<CalendarEvent>): Promise<CalendarEvent | null> {
       if (sb()) {
         const current = (await sqCalendar.getCalendarEvents()).find((e) => e.id === id);
@@ -1710,7 +1868,8 @@ export const dal = {
         if (filters?.child_id) q = q.eq("child_id", filters.child_id);
         if (filters?.staff_id) q = q.eq("key_worker_id", filters.staff_id);
         const { data, error } = await q;
-        if (!error && data) return data.map(keyworkRowToSession);
+        if (error) throw error;
+        return data.map(keyworkRowToSession);
       }
       let list = db.keyWorkingSessions.findAll();
       if (filters?.child_id) list = list.filter((s) => s.child_id === filters.child_id);
@@ -1720,8 +1879,9 @@ export const dal = {
     async findById(id: string): Promise<KeyWorkingSession | null> {
       const c = sb();
       if (c) {
-        const { data, error } = await c.from("cs_key_work_sessions").select("*").eq("id", id).single();
-        if (!error && data) return keyworkRowToSession(data);
+        const { data, error } = await c.from("cs_key_work_sessions").select("*").eq("id", id).maybeSingle();
+        if (error) throw error;
+        return data && keyworkRowToSession(data);
       }
       return db.keyWorkingSessions.findById(id) ?? null;
     },
@@ -1729,7 +1889,8 @@ export const dal = {
       const c = sb();
       if (c) {
         const { data, error } = await c.from("cs_key_work_sessions").select("*").eq("child_id", childId).order("planned_date", { ascending: false });
-        if (!error && data) return data.map(keyworkRowToSession);
+        if (error) throw error;
+        return data.map(keyworkRowToSession);
       }
       return db.keyWorkingSessions.findByChild(childId);
     },
@@ -1913,41 +2074,42 @@ export const dal = {
     },
   },
 
-  // Phase 4: filing cabinet + saved-time metrics have no dedicated table and are
-  // simply-read idempotent records — they persist to the generic_records
-  // catch-all (the processor's best-effort write-through target), and these read
-  // arms reconstruct the item verbatim from the record `data`. The sync primary
-  // surfaces (the filing-cabinet index, the saved-time dashboard) call these on
-  // live via their async loaders; the inspection snapshot keeps a sync store read.
+  // What a care event filed, and the time it saved. Neither has a table of its own:
+  // both are written once per event as general records (see care-events/live-router).
   filingCabinet: {
+    async findAll(): Promise<FilingCabinetItem[]> {
+      return sb() ? asApp<FilingCabinetItem[]>(await readGenericRecords("filingCabinet")) : db.filingCabinet.findAll();
+    },
     async findByHome(homeId_: string): Promise<FilingCabinetItem[]> {
-      const c = sb();
-      if (c) {
-        const rows = await sq.getGenericRecords(c, homeId(), "filingCabinet");
-        return rows.map((r) => ({ id: r.id, ...(r.data as Record<string, unknown>), created_at: r.created_at } as unknown as FilingCabinetItem));
-      }
-      return db.filingCabinet.findByHome(homeId_);
+      return sb() ? this.findAll() : db.filingCabinet.findByHome(homeId_);
     },
     async findByCareEvent(careEventId: string): Promise<FilingCabinetItem[]> {
+      return (await this.findAll()).filter((item) => item.care_event_id === careEventId);
+    },
+    /** Marks these items as checked by a manager. Ones already checked are left as they are. */
+    async verify(items: FilingCabinetItem[], verifiedBy: string): Promise<void> {
+      const verified = { is_verified: true, verified_at: new Date().toISOString(), verified_by: verifiedBy };
       const c = sb();
-      if (c) {
-        const rows = await sq.getGenericRecords(c, homeId(), "filingCabinet");
-        return rows
-          .map((r) => ({ id: r.id, ...(r.data as Record<string, unknown>), created_at: r.created_at } as unknown as FilingCabinetItem))
-          .filter((i) => i.care_event_id === careEventId);
-      }
-      return db.filingCabinet.findByCareEvent(careEventId);
+      await Promise.all(items.filter((item) => !item.is_verified).map(async ({ id }) => {
+        if (!c) return void db.filingCabinet.patch(id, verified);
+        const row = await sq.getGenericRecordById(c, id);
+        if (row) await sq.updateGenericRecord(c, id, genericRowUpdate(row, { ...verified, updated_by: verifiedBy }));
+      }));
+    },
+    /** The manager has verified the source entry, so what was filed from it is
+     *  verified too. */
+    async markVerified(careEventId: string, verifiedBy: string): Promise<void> {
+      await this.verify(await this.findByCareEvent(careEventId), verifiedBy);
     },
   },
   savedTimeMetrics: {
+    async findAll(): Promise<SavedTimeMetric[]> {
+      return sb() ? asApp<SavedTimeMetric[]>(await readGenericRecords("savedTimeMetrics")) : db.savedTimeMetrics.findAll();
+    },
     async findByHome(homeId_: string): Promise<SavedTimeMetric[]> {
-      const c = sb();
-      if (c) {
-        const rows = await sq.getGenericRecords(c, homeId(), "savedTimeMetrics");
-        return rows.map((r) => ({ id: r.id, ...(r.data as Record<string, unknown>), created_at: r.created_at } as unknown as SavedTimeMetric));
-      }
-      return db.savedTimeMetrics.findByHome(homeId_);
-    },  },
+      return sb() ? this.findAll() : db.savedTimeMetrics.findByHome(homeId_);
+    },
+  },
 
   restraints: {
     async findAll(filters?: { child_id?: string }): Promise<RestraintRecord[]> {
@@ -1982,7 +2144,7 @@ export const dal = {
     async create(data: Parameters<typeof db.restraints.create>[0]) { return db.restraints.create(data); },
   },
 
-  reflectiveSupervisions: {
+  reflectiveSupervisions: savedList("reflectiveSupervisions", {
     async findAll(filters?: { staff_id?: string }) {
       let list = getStore().reflectiveSupervisions;
       if (filters?.staff_id) list = list.filter((r) => r.staff_id === filters.staff_id);
@@ -1990,29 +2152,27 @@ export const dal = {
     },
     async findById(id: string) { return getStore().reflectiveSupervisions.find((r) => r.id === id) ?? null; },
     async findByStaff(staffId: string) { return getStore().reflectiveSupervisions.filter((r) => r.staff_id === staffId); },
-    // DEMO-ONLY append (mirrors the in-memory copy). Real persistence is the
-    // persistReflectiveSupervision side-channel the route still calls.
     async create(record: NonNullable<ReturnType<typeof getStore>["reflectiveSupervisions"]>[number]) {
       const s = (getStore());
       s.reflectiveSupervisions = s.reflectiveSupervisions ?? [];
       s.reflectiveSupervisions.push(record);
       return record;
     },
-  },
+  }),
 
-  outcomeTargets: {
-    async findAll(filters?: { child_id?: string; status?: string; domain?: string }) {
+  outcomeTargets: savedList("outcomeTargets", {
+    findAll(filters?: { child_id?: string; status?: string; domain?: string }) {
       let list = db.outcomeTargets.findAll();
       if (filters?.child_id) list = list.filter((t) => t.child_id === filters.child_id);
       if (filters?.status) list = list.filter((t) => t.status === filters.status);
       if (filters?.domain) list = list.filter((t) => t.domain === filters.domain);
       return list;
     },
-    async findById(id: string) { return db.outcomeTargets.findById(id) ?? null; },
-    async findByChild(childId: string) { return db.outcomeTargets.findByChild(childId); },
-    async findActive() { return db.outcomeTargets.findActive(); },
-    async create(data: Parameters<typeof db.outcomeTargets.create>[0]) { return db.outcomeTargets.create(data); },
-  },
+    findById: (id: string) => db.outcomeTargets.findById(id) ?? null,
+    findByChild: (childId: string) => db.outcomeTargets.findByChild(childId),
+    findActive: () => db.outcomeTargets.findActive(),
+    create: (data: Parameters<typeof db.outcomeTargets.create>[0]) => db.outcomeTargets.create(data),
+  }),
 
   debriefRecords: {
     async findAll(filters?: { child_id?: string }) {
@@ -2070,7 +2230,7 @@ export const dal = {
     async update(id: string, data: Parameters<typeof db.positiveAchievements.update>[1]) { return db.positiveAchievements.update(id, data); },
   },
 
-  caraRecordingReviews: {
+  caraRecordingReviews: savedList("caraRecordingReviews", {
     async findAll(filters?: { user_id?: string; child_id?: string }) {
       let list = getStore().caraRecordingReviews;
       if (filters?.user_id) list = list.filter((r) => r.user_id === filters.user_id);
@@ -2078,23 +2238,20 @@ export const dal = {
       return list;
     },
     async findById(id: string) { return getStore().caraRecordingReviews.find((r) => r.id === id) ?? null; },
-    // DEMO-ONLY append (mirrors the in-memory copy the routes kept). The real
-    // Supabase persistence is a side-channel (persistRecordingReview) the routes
-    // still call directly. When a table lands, add `if (sb()) return sq...` here.
     async create(review: NonNullable<ReturnType<typeof getStore>["caraRecordingReviews"]>[number]) {
       const s = (getStore());
       s.caraRecordingReviews = s.caraRecordingReviews ?? [];
       s.caraRecordingReviews.push(review);
       return review;
     },
-    /** DEMO-ONLY patch-in-place (2026-08-05); returns null if unknown. */
+    /** Null if there is no such review. */
     async update(id: string, patch: Partial<NonNullable<ReturnType<typeof getStore>["caraRecordingReviews"]>[number]>) {
       const review = getStore().caraRecordingReviews.find((r) => r.id === id);
       if (!review) return null;
       Object.assign(review, patch);
       return review;
     },
-  },
+  }),
 
   // ─────────────────────────────────────────────────────────────────────────
   // DEMO-ONLY extensions — batch 2 (2026-08-02). Unlocks ~77 more raw-store
@@ -2139,28 +2296,26 @@ export const dal = {
       if (sb()) return (await sqNotifiable.getNotifiableEvents()).find((e) => e.id === id) ?? null;
       return db.notifiableEvents.findById(id) ?? null;
     },
-    async create(data: Parameters<typeof db.notifiableEvents.create>[0]) {
-      const created = db.notifiableEvents.create(data);
+    async create({ created_by, ...data }: Omit<NotifiableEvent, "id"> & { id?: string; created_by: string }): Promise<NotifiableEvent> {
+      if (!sb()) return db.notifiableEvents.create(data);
+      const event = { ...data, id: data.id ?? generateId("ne") };
+      await sqNotifiable.saveNotifiableEvent(event, created_by);
+      return event;
+    },
+    /** Records that one of them has been told, and when. */
+    async recordNotified(event: NotifiableEvent, party: NotifiedParty, told: NotifiableNotification): Promise<NotifiableEvent> {
+      const updated = {
+        ...event,
+        [party]: told,
+        ofsted_status: party === "ofsted" ? sqNotifiable.ofstedOutcome(event.date, told.notified_date) : event.ofsted_status,
+      };
       if (sb()) {
-        // Write-through keeps the store copy for demo parity and puts the
-        // durable record where Reg 40 evidence has to live.
-        await sqNotifiable.persistNotifiableEvent(
-          {
-            id: created.id,
-            event_type: created.event_type,
-            event_date: created.date,
-            child_id: created.child_id,
-            summary: created.summary,
-            description: created.detail,
-            immediate_actions_taken: created.immediate_action,
-            reported_by: created.reported_by,
-            follow_up: created.follow_up,
-            lesson_learned: created.lesson_learned,
-          },
-          sqNotifiable.notificationLegs(created),
-        );
+        const recipient = sqNotifiable.FLAT_RECIPIENTS[party];
+        await sqNotifiable.saveNotifications(event.id, sqNotifiable.notificationLegs(updated).filter((n) => n.recipient_type === recipient));
+      } else {
+        db.notifiableEvents.update(event.id, updated);
       }
-      return created;
+      return updated;
     },
   },
 
@@ -2210,17 +2365,30 @@ export const dal = {
       if (c) return (await sq.createShiftSwap(c, { ...data, home_id: homeId() } as unknown as Parameters<typeof sq.createShiftSwap>[1])) as unknown as ShiftSwapRequest;
       return db.shiftSwaps.create(data);
     },
+    /** Null when it isn't in that state any more, so a swap can't be decided twice. */
+    async change(
+      id: string, from: ShiftSwapRequest["status"], to: Pick<ShiftSwapRequest, "status" | "decided_by" | "decided_at">,
+    ): Promise<ShiftSwapRequest | null> {
+      const c = sb();
+      if (c) {
+        return rowsOf<ShiftSwapRequest | null>(
+          c.from("shift_swaps").update(to).eq("home_id", homeId()).eq("id", id).eq("status", from).select().maybeSingle(),
+        );
+      }
+      return db.shiftSwaps.findAll().some((s) => s.id === id && s.status === from) ? db.shiftSwaps.update(id, to) : null;
+    },
   },
 
-  reg44VisitReports: {
-    async findAll(filters?: { home_id?: string }) {
+  reg44VisitReports: savedList("reg44VisitReports", {
+    findAll(filters?: { home_id?: string }) {
       let list = db.reg44VisitReports.findAll();
       if (filters?.home_id) list = list.filter((r) => r.home_id === filters.home_id);
       return list;
     },
-    async findById(id: string) { return db.reg44VisitReports.findById(id) ?? null; },
-    async create(data: Parameters<typeof db.reg44VisitReports.create>[0]) { return db.reg44VisitReports.create(data); },
-  },
+    findById: (id: string) => db.reg44VisitReports.findById(id) ?? null,
+    create: (data: Parameters<typeof db.reg44VisitReports.create>[0]) => db.reg44VisitReports.create(data),
+    updateRecommendation: (...args: Parameters<typeof db.reg44VisitReports.updateRecommendation>) => db.reg44VisitReports.updateRecommendation(...args),
+  }),
 
   mentalHealthCheckIns: {
     async findAll(filters?: { child_id?: string }) {
@@ -2282,22 +2450,21 @@ export const dal = {
   },
 
   complaints: {
-    async findAll(filters?: { status?: string }) {
-      let list = getStore().complaints;
-      if (filters?.status) list = list.filter((r) => r.status === filters.status);
-      return list;
+    /** On a live home these are the ones made on the Complaints page. */
+    async findAll(filters?: { status?: string }): Promise<Complaint[]> {
+      const list = sb() ? await intelligenceDal.complaints.findAll(homeId()) : getStore().complaints;
+      return filters?.status ? list.filter((r) => r.status === filters.status) : list;
     },
-    async findById(id: string) { return getStore().complaints.find((r) => r.id === id) ?? null; },
+    async findById(id: string) { return (await dal.complaints.findAll()).find((r) => r.id === id) ?? null; },
   },
 
+  /** On a live home each check is stored inside its round. */
   welfareChecks: {
     async findAll(filters?: { child_id?: string }) {
-      let list = db.welfareChecks.findAll();
+      let list = sb() ? (await dal.welfareCheckRounds.findAll()).flatMap((r) => r.checks) : db.welfareChecks.findAll();
       if (filters?.child_id) list = list.filter((r) => r.child_id === filters.child_id);
       return list;
     },
-    async findByChild(childId: string) { return db.welfareChecks.findByChild(childId); },
-    async create(data: Parameters<typeof db.welfareChecks.create>[0]) { return db.welfareChecks.create(data); },
   },
 
   medicationErrors: {
@@ -2311,13 +2478,29 @@ export const dal = {
   },
 
   outcomeReviews: {
-    async findAll(filters?: { child_id?: string }) {
-      let list = db.outcomeReviews.findAll();
-      if (filters?.child_id) list = list.filter((r) => r.child_id === filters.child_id);
-      return list;
+    ...savedList("outcomeReviews", {
+      findAll(filters?: { child_id?: string }) {
+        let list = db.outcomeReviews.findAll();
+        if (filters?.child_id) list = list.filter((r) => r.child_id === filters.child_id);
+        return list;
+      },
+      findByChild: (childId: string) => db.outcomeReviews.findByChild(childId),
+    }),
+    /** A review also moves its target on: the rating, the direction and, once the
+     *  goal is reached, the status. Null when there is no such target. */
+    async create(targetId: string, review: Omit<OutcomeReview, "id" | "created_at" | "target_id" | "child_id" | "home_id" | "previous_rating" | "direction">) {
+      return withSavedLists(["outcomeTargets", "outcomeReviews"], () => {
+        const target = db.outcomeTargets.findById(targetId);
+        if (!target) return null;
+        const change = review.new_rating - target.current_rating;
+        const saved = db.outcomeReviews.create({
+          ...review, target_id: target.id, child_id: target.child_id, home_id: target.home_id, previous_rating: target.current_rating,
+          direction: change > 0 ? "improving" : change < 0 ? "declining" : "stable",
+        });
+        if (review.new_rating >= target.target_rating) db.outcomeTargets.update(target.id, { status: "achieved" });
+        return saved;
+      });
     },
-    async findByChild(childId: string) { return db.outcomeReviews.findByChild(childId); },
-    async create(data: Parameters<typeof db.outcomeReviews.create>[0]) { return db.outcomeReviews.create(data); },
   },
 
   advocacyRecords: {
@@ -2395,17 +2578,7 @@ export const dal = {
     async create(data: Parameters<typeof db.independenceSkillsRecords.create>[0]) { return db.independenceSkillsRecords.create(data); },
   },
 
-  postIncidentReflections: {
-    async findAll(filters?: { child_id?: string }) {
-      let list = db.postIncidentReflections.findAll();
-      if (filters?.child_id) list = list.filter((r) => r.child_id === filters.child_id);
-      return list;
-    },
-    async findById(id: string) { return db.postIncidentReflections.findById(id) ?? null; },
-    async findByChild(childId: string) { return db.postIncidentReflections.findByChild(childId); },
-    async findByIncident(incidentId: string) { return db.postIncidentReflections.findByIncident(incidentId) ?? null; },
-    async append(r: Parameters<typeof db.postIncidentReflections.append>[0]) { return db.postIncidentReflections.append(r); },
-  },
+  postIncidentReflections: savedList("postIncidentReflections", db.postIncidentReflections),
 
   dentalRecords: {
     async findAll(filters?: { child_id?: string }) {
@@ -2477,51 +2650,9 @@ export const dal = {
   },
 
   inductionRecords: {
-    async findAll(filters?: { overall_status?: string }): Promise<InductionRecord[]> {
-      const c = sb();
-      if (c) {
-        const base = (c as unknown as SB).from("induction_records").select("*");
-        const { data } = await (filters?.overall_status ? base.eq("overall_status", filters.overall_status) : base);
-        return (data ?? []) as unknown as InductionRecord[];
-      }
-      let list = db.inductionRecords.findAll();
-      if (filters?.overall_status) list = list.filter((r) => r.overall_status === filters.overall_status);
-      return list;
-    },
-    async findByStaff(staffId: string): Promise<InductionRecord | null> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("induction_records").select("*").eq("staff_id", staffId).order("updated_at", { ascending: false }).limit(1);
-        return ((Array.isArray(data) ? data[0] : null) as InductionRecord | null) ?? null;
-      }
-      return db.inductionRecords.findByStaff(staffId) ?? null;
-    },
-    async findByStatus(status: string): Promise<InductionRecord[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("induction_records").select("*").eq("overall_status", status);
-        return (data ?? []) as unknown as InductionRecord[];
-      }
-      return db.inductionRecords.findByStatus(status);
-    },
-    async create(data: Parameters<typeof db.inductionRecords.create>[0]): Promise<InductionRecord> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, updated_at: _u, ...rest } = data as Record<string, unknown>;
-        const { data: saved } = await (c as unknown as SB).from("induction_records").insert({ ...rest, home_id: homeId() }).select().single();
-        return saved as unknown as InductionRecord;
-      }
-      return db.inductionRecords.create(data);
-    },
-    async update(id: string, data: Parameters<typeof db.inductionRecords.update>[1]): Promise<InductionRecord | null> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, ...rest } = data as Record<string, unknown>;
-        const { data: saved } = await (c as unknown as SB).from("induction_records").update({ ...rest, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle();
-        return (saved ?? null) as unknown as InductionRecord | null;
-      }
-      return db.inductionRecords.update(id, data);
-    },
+    ...staffList<InductionRecord>("induction_records", db.inductionRecords),
+    findByStaff: async (staffId: string) => latest(await staffRows<InductionRecord>("induction_records", db.inductionRecords, { staff_id: staffId })),
+    findByStatus: (status: string) => staffRows<InductionRecord>("induction_records", db.inductionRecords, { overall_status: status }),
   },
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -2530,9 +2661,12 @@ export const dal = {
   // then swap the `if (sb())` branch in the block, routes stay unchanged.
   // ─────────────────────────────────────────────────────────────────────────
 
-  admissionReferrals: {
-    async findAll() { return db.admissionReferrals.getAll(); },
-  },
+  admissionReferrals: genericTable(
+    () => db.admissionReferrals.getAll(),
+    (data) => db.admissionReferrals.create(data as Parameters<typeof db.admissionReferrals.create>[0]),
+    (id, data) => db.admissionReferrals.update(id, data),
+    "admissionReferrals",
+  ),
 
   independencePathways: {
     async findAll(filters?: { child_id?: string }) {
@@ -2563,9 +2697,18 @@ export const dal = {
     },
   },
 
-  uploadedDocuments: {
-    async findAll() { return db.uploadedDocuments.findAll(); },
-  },
+  /** Only the documents somebody has reviewed. lib/compliance/uploaded-documents
+   *  has them all. */
+  uploadedDocuments: savedList("uploadedDocuments", {
+    findAll: () => db.uploadedDocuments.findAll(),
+    findById: (id: string) => db.uploadedDocuments.findById(id) ?? null,
+    create: (doc: Parameters<typeof db.uploadedDocuments.create>[0]) => db.uploadedDocuments.create(doc),
+  }),
+
+  documentAuditLog: savedList("documentAuditLog", {
+    findByDocument: (docId: string) => db.documentAuditLog.findByDocument(docId),
+    append: (entry: Parameters<typeof db.documentAuditLog.append>[0]) => db.documentAuditLog.append(entry),
+  }),
 
   pathwayPlans: {
     async findAll(filters?: { child_id?: string }) {
@@ -2585,9 +2728,7 @@ export const dal = {
     async findByChild(childId: string) { return db.aspirationRecords.findByChild(childId); },
   },
 
-  escalationDecisions: {
-    async findAll() { return db.escalationDecisions.findAll(); },
-  },
+  escalationDecisions: savedList("escalationDecisions", db.escalationDecisions),
 
   contactPlans: {
     async findAll(filters?: { child_id?: string }) {
@@ -2644,54 +2785,7 @@ export const dal = {
     async findAll() { return db.visitors.findAll(); },
   },
 
-  conditionalOffers: {
-    async findAll() { return db.conditionalOffers.findAll(); },
-  },
-
-  developmentPlans: {
-    async findAll(): Promise<DevelopmentPlan[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("development_plans").select("*");
-        return (data ?? []) as unknown as DevelopmentPlan[];
-      }
-      return db.developmentPlans.findAll();
-    },
-    async findByStaff(staffId: string): Promise<DevelopmentPlan[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("development_plans").select("*").eq("staff_id", staffId);
-        return (data ?? []) as unknown as DevelopmentPlan[];
-      }
-      return db.developmentPlans.findByStaff(staffId);
-    },
-    async findById(id: string): Promise<DevelopmentPlan | null> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("development_plans").select("*").eq("id", id).maybeSingle();
-        return (data ?? null) as unknown as DevelopmentPlan | null;
-      }
-      return db.developmentPlans.findById(id) ?? null;
-    },
-    async create(data: Partial<DevelopmentPlan>): Promise<DevelopmentPlan> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, updated_at: _u, ...rest } = data;
-        const { data: saved } = await (c as unknown as SB).from("development_plans").insert({ ...rest, home_id: homeId() }).select().single();
-        return saved as unknown as DevelopmentPlan;
-      }
-      return db.developmentPlans.create(data);
-    },
-    async update(id: string, data: Partial<DevelopmentPlan>): Promise<DevelopmentPlan | null> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, ...rest } = data;
-        const { data: saved } = await (c as unknown as SB).from("development_plans").update({ ...rest, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle();
-        return (saved ?? null) as unknown as DevelopmentPlan | null;
-      }
-      return db.developmentPlans.update(id, data);
-    },
-  },
+  developmentPlans: staffList<DevelopmentPlan>("development_plans", db.developmentPlans),
 
   activities: {
     async findAll(filters?: { child_id?: string }) {
@@ -2702,50 +2796,7 @@ export const dal = {
     async findByChild(childId: string) { return db.activities.findByChild(childId); },
   },
 
-  appraisals: {
-    async findAll(): Promise<AppraisalRecord[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("appraisals").select("*");
-        return (data ?? []) as unknown as AppraisalRecord[];
-      }
-      return db.appraisals.findAll();
-    },
-    async findByStaff(staffId: string): Promise<AppraisalRecord[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("appraisals").select("*").eq("staff_id", staffId);
-        return (data ?? []) as unknown as AppraisalRecord[];
-      }
-      return db.appraisals.findByStaff(staffId);
-    },
-    async findById(id: string): Promise<AppraisalRecord | null> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("appraisals").select("*").eq("id", id).maybeSingle();
-        return (data ?? null) as unknown as AppraisalRecord | null;
-      }
-      return db.appraisals.findById(id) ?? null;
-    },
-    async create(data: Partial<AppraisalRecord>): Promise<AppraisalRecord> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, updated_at: _u, ...rest } = data;
-        const { data: saved } = await (c as unknown as SB).from("appraisals").insert({ ...rest, home_id: homeId() }).select().single();
-        return saved as unknown as AppraisalRecord;
-      }
-      return db.appraisals.create(data);
-    },
-    async update(id: string, data: Partial<AppraisalRecord>): Promise<AppraisalRecord | null> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, ...rest } = data;
-        const { data: saved } = await (c as unknown as SB).from("appraisals").update({ ...rest, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle();
-        return (saved ?? null) as unknown as AppraisalRecord | null;
-      }
-      return db.appraisals.update(id, data);
-    },
-  },
+  appraisals: staffList<AppraisalRecord>("appraisals", db.appraisals),
 
   whistleblowingRecords: {
     async findAll() { return db.whistleblowingRecords.getAll(); },
@@ -2832,14 +2883,12 @@ export const dal = {
     async findByChild(childId: string) { return db.disclosures.findByChild(childId); },
   },
 
-  caraPracticeAssessments: {
-    async findAll(filters?: { child_id?: string }) {
-      let list = db.caraPracticeAssessments.findAll();
-      if (filters?.child_id) list = list.filter((r) => r.child_id === filters.child_id);
-      return list;
-    },
-    async findByChild(childId: string) { return db.caraPracticeAssessments.findByChild(childId); },
-  },
+  caraPracticeAssessments: savedList("caraPracticeAssessments", db.caraPracticeAssessments),
+
+  // Cara Studio: how a child learns, what Cara drafted, and the home's own resources.
+  caraLearningProfiles: savedList("caraLearningProfiles", db.caraLearningProfiles),
+  caraStudioOutputs: savedList("caraStudioOutputs", db.caraStudioOutputs),
+  caraLibraryResources: savedList("caraLibraryResources", db.caraLibraryResources),
 
   timeSaved: {
     async findAll() { return getStore().timeSaved; },
@@ -2849,34 +2898,38 @@ export const dal = {
     async findAll() { return getStore().integrityHealEvents; },
   },
 
-  caraIncidentSessions: {
+  caraIncidentSessions: savedList("caraIncidentSessions", {
     async findAll() { return getStore().caraIncidentSessions; },
-  },
+    async create(session: ReturnType<typeof getStore>["caraIncidentSessions"][number]) { getStore().caraIncidentSessions.push(session); return session; },
+  }),
 
   askCaraAuditEvents: {
-    async findAll() { return getStore().askCaraAuditEvents; },
-    // DEMO-ONLY append (2026-08-05): stamps id/createdAt only when absent, and
-    // caps the log at the most recent 1000 events (the cap previously lived in
-    // the cara/chat route).
+    async findAll() {
+      if (sb()) return (await readList("askCaraAuditEvents")) as unknown as ReturnType<typeof getStore>["askCaraAuditEvents"];
+      return getStore().askCaraAuditEvents;
+    },
+    /** Kept in full on a live home; the demo keeps the most recent 1,000. */
     async create(data: NonNullable<ReturnType<typeof getStore>["askCaraAuditEvents"]>[number]) {
       const events = getStore().askCaraAuditEvents;
       const evt = {
         ...data,
-        id: data.id ?? `ac_evt_${Date.now()}_${events.length}`,
+        id: data.id ?? generateId("ac_evt"),
         createdAt: data.createdAt ?? new Date().toISOString(),
       };
+      if (sb()) {
+        await changeLists([{ list: "askCaraAuditEvents", added: [evt as unknown as RecordItem], changed: [], removedIds: [] }]);
+        return evt;
+      }
       events.push(evt);
       if (events.length > 1000) events.splice(0, events.length - 1000);
       return evt;
     },
   },
 
-  shiftPatterns: {
+  shiftPatterns: savedList("shiftPatterns", {
     async findAll() { return getStore().shiftPatterns; },
-    // DEMO-ONLY CRUD via whole-array replace (mirrors rota/patterns exactly).
     async create(pattern: NonNullable<ReturnType<typeof getStore>["shiftPatterns"]>[number]) {
-      const s = (getStore());
-      s.shiftPatterns = [...(s.shiftPatterns ?? []), pattern];
+      getStore().shiftPatterns.push(pattern);
       return pattern;
     },
     async update(id: string, pattern: NonNullable<ReturnType<typeof getStore>["shiftPatterns"]>[number]) {
@@ -2890,7 +2943,7 @@ export const dal = {
       const list = ((s.shiftPatterns ?? []));
       s.shiftPatterns = list.filter((p) => p.id !== id);
     },
-  },
+  }),
 
   waterHygieneRecords: {
     async findAll() { return db.waterHygieneRecords.getAll(); },
@@ -2901,19 +2954,13 @@ export const dal = {
   },
 
   // ─────────────────────────────────────────────────────────────────────────
-  // DEMO-ONLY extensions — write-slice 2 (2026-08-03). The remaining clean
-  // WRITER routes: external-AI declarations, prompt-bank, knowledge-governance,
-  // professional-challenge, regulation-profile, post-incident reflections,
-  // voice-follow-through, early-access. Same demo-only pattern as write-slice 1:
-  // findAll returns the LIVE store array (so routes may mutate a found record in
-  // place — Object.assign / nested .push — through the same reference), and
-  // create/update/remove mirror each route's exact mutation. When a Supabase
-  // table lands, only the `if (sb())` branch in each block changes; the routes
-  // stay put. No new live persistence is gained here (routes that already had a
-  // Supabase side-channel — early-access — keep calling it directly).
+  // Write-slice 2 (2026-08-03): external-AI declarations, prompt bank, professional
+  // challenge, regulation profiles, post-incident reflections, voice follow-through.
+  // savedList stores what each function changes, so an item that findAll returned
+  // has to go back through `save` or `update`: changing it in a route stores nothing.
   // ─────────────────────────────────────────────────────────────────────────
 
-  externalAiDeclarations: {
+  externalAiDeclarations: savedList("externalAiDeclarations", {
     async findAll() { return getStore().externalAiDeclarations; },
     async findById(id: string) { return getStore().externalAiDeclarations.find((r) => r.id === id) ?? null; },
     async create(decl: NonNullable<ReturnType<typeof getStore>["externalAiDeclarations"]>[number]) {
@@ -2930,9 +2977,9 @@ export const dal = {
       if (idx !== -1) list[idx] = record;
       return record;
     },
-  },
+  }),
 
-  caraPostIncidentReflections: {
+  caraPostIncidentReflections: savedList("caraPostIncidentReflections", {
     async findAll() { return getStore().caraPostIncidentReflections ?? []; },
     async create(rec: NonNullable<ReturnType<typeof getStore>["caraPostIncidentReflections"]>[number]) {
       const s = (getStore());
@@ -2940,9 +2987,9 @@ export const dal = {
       s.caraPostIncidentReflections.push(rec);
       return rec;
     },
-  },
+  }),
 
-  caraRestorativeConversations: {
+  caraRestorativeConversations: savedList("caraRestorativeConversations", {
     async findAll() { return getStore().caraRestorativeConversations ?? []; },
     async create(rec: NonNullable<ReturnType<typeof getStore>["caraRestorativeConversations"]>[number]) {
       const s = (getStore());
@@ -2950,9 +2997,9 @@ export const dal = {
       s.caraRestorativeConversations.push(rec);
       return rec;
     },
-  },
+  }),
 
-  caraPromptBank: {
+  caraPromptBank: savedList("caraPromptBank", {
     async findAll() { return getStore().caraPromptBank ?? []; },
     async create(entry: NonNullable<ReturnType<typeof getStore>["caraPromptBank"]>[number]) {
       const s = (getStore());
@@ -2964,8 +3011,14 @@ export const dal = {
       const s = (getStore());
       s.caraPromptBank = (s.caraPromptBank ?? []).filter((p) => p.id !== id);
     },
-  },
+    async setActive(id: string, active: boolean) {
+      const prompt = getStore().caraPromptBank.find((p) => p.id === id);
+      if (prompt) Object.assign(prompt, { is_active: active, updated_at: new Date().toISOString() });
+    },
+  }),
 
+  /** In memory only, and switched off by default (knowledge_governance_write):
+   *  it needs storage of its own before it is switched on for a live home. */
   knowledgeGovernance: {
     async findAll() { return getStore().knowledgeGovernance ?? []; },
     async create(record: NonNullable<ReturnType<typeof getStore>["knowledgeGovernance"]>[number]) {
@@ -2976,7 +3029,7 @@ export const dal = {
     },
   },
 
-  professionalChallenges: {
+  professionalChallenges: savedList("professionalChallenges", {
     async findAll() { return getStore().professionalChallenges ?? []; },
     async create(challenge: NonNullable<ReturnType<typeof getStore>["professionalChallenges"]>[number]) {
       const s = (getStore());
@@ -2984,9 +3037,10 @@ export const dal = {
       s.professionalChallenges.push(challenge);
       return challenge;
     },
-  },
+    async save(item: NonNullable<ReturnType<typeof getStore>["professionalChallenges"]>[number]) { return replaceById(getStore().professionalChallenges ?? [], item); },
+  }),
 
-  regulationProfiles: {
+  regulationProfiles: savedList("regulationProfiles", {
     async findAll() { return getStore().regulationProfiles ?? []; },
     async create(profile: NonNullable<ReturnType<typeof getStore>["regulationProfiles"]>[number]) {
       const s = (getStore());
@@ -2994,9 +3048,10 @@ export const dal = {
       s.regulationProfiles.push(profile);
       return profile;
     },
-  },
+    async save(item: NonNullable<ReturnType<typeof getStore>["regulationProfiles"]>[number]) { return replaceById(getStore().regulationProfiles ?? [], item); },
+  }),
 
-  adultRegulationReflections: {
+  adultRegulationReflections: savedList("adultRegulationReflections", {
     async findAll() { return getStore().adultRegulationReflections ?? []; },
     async create(reflection: NonNullable<ReturnType<typeof getStore>["adultRegulationReflections"]>[number]) {
       const s = (getStore());
@@ -3004,9 +3059,9 @@ export const dal = {
       s.adultRegulationReflections.push(reflection);
       return reflection;
     },
-  },
+  }),
 
-  voiceConcernLoops: {
+  voiceConcernLoops: savedList("voiceConcernLoops", {
     async findAll() { return getStore().voiceConcernLoops ?? []; },
     async create(loop: NonNullable<ReturnType<typeof getStore>["voiceConcernLoops"]>[number]) {
       const s = (getStore());
@@ -3014,12 +3069,15 @@ export const dal = {
       s.voiceConcernLoops.push(loop);
       return loop;
     },
-  },
+    async save(item: NonNullable<ReturnType<typeof getStore>["voiceConcernLoops"]>[number]) { return replaceById(getStore().voiceConcernLoops ?? [], item); },
+  }),
 
+  /** Enquiries from the public website. */
   earlyAccessRequests: {
-    async findAll() { return getStore().earlyAccessRequests; },
     async create(record: EarlyAccessRequest) {
-      getStore().earlyAccessRequests.push(record);
+      const c = sb();
+      if (c) await rowsOf((c as unknown as SB).from("early_access_requests").insert(record));
+      else getStore().earlyAccessRequests.push(record);
       return record;
     },
   },
@@ -3033,15 +3091,11 @@ export const dal = {
   annualHealthAssessments: {
     async findAll() { return getStore().annualHealthAssessments ?? []; },
   },
-  caraPracticeFlags: {
-    async findAll() { return getStore().caraPracticeFlags ?? []; },
-  },
+  caraPracticeFlags: savedList("caraPracticeFlags", db.caraPracticeFlags),
   caraStaffWellbeingSignals: {
     async findAll() { return getStore().caraStaffWellbeingSignals ?? []; },
   },
-  caraThresholdConsultations: {
-    async findAll() { return getStore().caraThresholdConsultations ?? []; },
-  },
+  caraThresholdConsultations: savedList("caraThresholdConsultations", db.caraThresholdConsultations),
   caseFileAudits: {
     async findAll() { return getStore().caseFileAudits ?? []; },
   },
@@ -3049,48 +3103,8 @@ export const dal = {
     async findAll() { return getStore().clothingAllowanceRecords ?? []; },
   },
   competencyProfiles: {
-    async findAll(): Promise<StaffCompetencyProfile[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("competency_profiles").select("*");
-        return (data ?? []) as unknown as StaffCompetencyProfile[];
-      }
-      return db.competencyProfiles.findAll();
-    },
-    async findByStaff(staffId: string): Promise<StaffCompetencyProfile | null> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("competency_profiles").select("*").eq("staff_id", staffId).order("updated_at", { ascending: false }).limit(1);
-        return ((Array.isArray(data) ? data[0] : null) as StaffCompetencyProfile | null) ?? null;
-      }
-      return db.competencyProfiles.findByStaff(staffId) ?? null;
-    },
-    async findById(id: string): Promise<StaffCompetencyProfile | null> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("competency_profiles").select("*").eq("id", id).maybeSingle();
-        return (data ?? null) as unknown as StaffCompetencyProfile | null;
-      }
-      return db.competencyProfiles.findById(id) ?? null;
-    },
-    async create(data: Partial<StaffCompetencyProfile>): Promise<StaffCompetencyProfile> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, updated_at: _u, ...rest } = data;
-        const { data: saved } = await (c as unknown as SB).from("competency_profiles").insert({ ...rest, home_id: homeId() }).select().single();
-        return saved as unknown as StaffCompetencyProfile;
-      }
-      return db.competencyProfiles.create(data);
-    },
-    async update(id: string, data: Partial<StaffCompetencyProfile>): Promise<StaffCompetencyProfile | null> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, ...rest } = data;
-        const { data: saved } = await (c as unknown as SB).from("competency_profiles").update({ ...rest, updated_at: new Date().toISOString() }).eq("id", id).select().maybeSingle();
-        return (saved ?? null) as unknown as StaffCompetencyProfile | null;
-      }
-      return db.competencyProfiles.update(id, data);
-    },
+    ...staffList<StaffCompetencyProfile>("competency_profiles", db.competencyProfiles),
+    findByStaff: async (staffId: string) => latest(await staffRows<StaffCompetencyProfile>("competency_profiles", db.competencyProfiles, { staff_id: staffId })),
   },
   contactDirectoryEntries: {
     async findAll() { return getStore().contactDirectoryEntries ?? []; },
@@ -3135,7 +3149,8 @@ export const dal = {
         let q = c.from("cs_key_work_sessions").select("*").order("planned_date", { ascending: false });
         if (filters?.child_id) q = q.eq("child_id", filters.child_id);
         const { data, error } = await q;
-        if (!error && data) return data.map(rowTo1to1);
+        if (error) throw error;
+        return data.map(rowTo1to1);
       }
       const list = getStore().keyworkerSessions ?? [];
       return filters?.child_id ? list.filter((s) => s.child_id === filters.child_id) : list;
@@ -3143,8 +3158,9 @@ export const dal = {
     async findById(id: string): Promise<KeyworkerSessionRecord | null> {
       const c = sb();
       if (c) {
-        const { data, error } = await c.from("cs_key_work_sessions").select("*").eq("id", id).single();
-        if (!error && data) return rowTo1to1(data);
+        const { data, error } = await c.from("cs_key_work_sessions").select("*").eq("id", id).maybeSingle();
+        if (error) throw error;
+        return data && rowTo1to1(data);
       }
       return (getStore().keyworkerSessions ?? []).find((s) => s.id === id) ?? null;
     },
@@ -3218,47 +3234,15 @@ export const dal = {
     async findAll() { return getStore().protocolDrills ?? []; },
   },
   qualifications: {
-    async findAll(): Promise<QualificationRecord[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("qualification_records").select("*");
-        return (data ?? []) as unknown as QualificationRecord[];
-      }
-      return getStore().qualifications ?? [];
-    },
-    async findByStaff(staffId: string): Promise<QualificationRecord[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("qualification_records").select("*").eq("staff_id", staffId);
-        return (data ?? []) as unknown as QualificationRecord[];
-      }
-      return db.qualifications.findByStaff(staffId);
-    },
+    ...staffList<QualificationRecord>("qualification_records", db.qualifications),
     async findExpiring(days: number): Promise<QualificationRecord[]> {
-      const c = sb();
-      if (c) {
-        const cutoff = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
-        const { data } = await (c as unknown as SB).from("qualification_records").select("*").lte("expiry_date", cutoff).neq("status", "expired");
-        return ((data ?? []) as unknown as QualificationRecord[]).filter((q) => !!q.expiry_date);
-      }
-      return db.qualifications.findExpiring(days);
-    },
-    async create(data: Parameters<typeof db.qualifications.create>[0]): Promise<QualificationRecord> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, updated_at: _u, ...rest } = data as Record<string, unknown>;
-        const { data: saved } = await (c as unknown as SB).from("qualification_records").insert({ ...rest, home_id: homeId() }).select().single();
-        return saved as unknown as QualificationRecord;
-      }
-      return db.qualifications.create(data);
+      const cutoff = daysFromNow(days);
+      return (await staffRows<QualificationRecord>("qualification_records", db.qualifications))
+        .filter((q) => q.expiry_date && q.expiry_date.slice(0, 10) <= cutoff && q.status !== "expired");
     },
   },
-  relationshipEntries: {
-    async findAll() { return getStore().relationshipEntries ?? []; },
-  },
-  restrictionReviews: {
-    async findAll() { return getStore().restrictionReviews ?? []; },
-  },
+  relationshipEntries: savedList("relationshipEntries", db.relationshipEntries),
+  restrictionReviews: savedList("restrictionReviews", db.restrictionReviews),
   schoolEngagementEvents: {
     async findAll() { return getStore().schoolEngagementEvents ?? []; },
   },
@@ -3274,9 +3258,12 @@ export const dal = {
   staffWellbeingRecords: {
     async findAll() { return getStore().staffWellbeingRecords ?? []; },
   },
-  stayingSafePlans: {
-    async findAll() { return getStore().stayingSafePlans ?? []; },
-  },
+  stayingSafePlans: savedList("stayingSafePlans", db.stayingSafePlans),
+  escalations: savedList("escalations", db.escalations),
+  successionPlans: savedList("successionPlans", db.successionPlans),
+  caraReg45EvidenceItems: savedList("caraReg45EvidenceItems", db.caraReg45EvidenceItems),
+  caraReg45Reports: savedList("caraReg45Reports", db.caraReg45Reports),
+  caraReg40Triages: savedList("caraReg40Triages", db.caraReg40Triages),
   therapeuticChildImpact: {
     async findAll() { return getStore().therapeuticChildImpact ?? []; },
   },
@@ -3290,33 +3277,7 @@ export const dal = {
   // ── DEMO-ONLY extensions — typed-compose builder routes (2026-08-05) ──────
   // Same placeholder pattern as above: reads fall back to the in-memory store
   // until a Supabase table lands (then only the `if (sb())` branch changes).
-  practiceObservations: {
-    async findAll(): Promise<PracticeObservation[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("practice_observations").select("*");
-        return (data ?? []) as unknown as PracticeObservation[];
-      }
-      return getStore().practiceObservations ?? [];
-    },
-    async findByStaff(staffId: string): Promise<PracticeObservation[]> {
-      const c = sb();
-      if (c) {
-        const { data } = await (c as unknown as SB).from("practice_observations").select("*").eq("staff_id", staffId);
-        return (data ?? []) as unknown as PracticeObservation[];
-      }
-      return db.practiceObservations.findByStaff(staffId);
-    },
-    async create(data: Parameters<typeof db.practiceObservations.create>[0]): Promise<PracticeObservation> {
-      const c = sb();
-      if (c) {
-        const { id: _id, created_at: _c, updated_at: _u, ...rest } = data as Record<string, unknown>;
-        const { data: saved } = await (c as unknown as SB).from("practice_observations").insert({ ...rest, home_id: homeId() }).select().single();
-        return saved as unknown as PracticeObservation;
-      }
-      return db.practiceObservations.create(data);
-    },
-  },
+  practiceObservations: staffList<PracticeObservation>("practice_observations", db.practiceObservations),
   writingAssistantAuditEvents: {
     async findAll() { return getStore().writingAssistantAuditEvents ?? []; },
   },
@@ -3344,11 +3305,17 @@ export const dal = {
   multiDisciplinaryFormulations: {
     async findAll() { return getStore().multiDisciplinaryFormulations ?? []; },
   },
-  reg44ActionRecords: {
-    async findAll() { return getStore().reg44ActionRecords ?? []; },
-  },
+  reg44ActionRecords: genericTable<Reg44ActionRecord>(
+    () => db.reg44ActionRecords.getAll(),
+    (data) => db.reg44ActionRecords.create(data),
+    (id, data) => db.reg44ActionRecords.update(id, data),
+    "reg44ActionRecords",
+  ),
+  // What staff write in Record anything about a colleague, or about the home.
+  staffNotes: noteTable("staffNotes"),
+  homeNotes: noteTable("homeNotes"),
   reg45EvidenceQueue: {
-    async findAll() { return getStore().reg45EvidenceQueue ?? []; },
+    async findAll() { return sb() ? sbReg45EvidenceQueue.findAll() : getStore().reg45EvidenceQueue ?? []; },
   },
   sensoryProfileRecords: {
     async findAll() { return getStore().sensoryProfileRecords ?? []; },
@@ -3376,34 +3343,30 @@ export const dal = {
     async findAll() { return getStore().hqUsageEvents ?? []; },
   },
 
-  // ── DEMO-ONLY extensions — write-slice 3 (2026-08-05) ─────────────────────
-  // Read+write accessors for the write-tier routes. Same placeholder pattern:
-  // in-memory until Supabase tables land (then only the `if (sb())` branch
-  // changes — routes stay as they are).
-  shiftCoverNotes: {
+  // ── Write-slice 3 (2026-08-05) ────────────────────────────────────────────
+  shiftCoverNotes: savedList("shiftCoverNotes", {
     async findAll() { return getStore().shiftCoverNotes ?? []; },
-    async create(data: NonNullable<ReturnType<typeof getStore>["shiftCoverNotes"]>[number]) {
-      const s = getStore();
-      (s.shiftCoverNotes ??= []).push(data);
-      return data;
+    /** One reason per day and period: a new one replaces what was there. */
+    async save(note: NonNullable<ReturnType<typeof getStore>["shiftCoverNotes"]>[number]) {
+      const notes = (getStore().shiftCoverNotes ??= []);
+      const i = notes.findIndex((n) => String(n.date).slice(0, 10) === note.date && n.period === note.period);
+      if (i < 0) notes.push(note);
+      else notes[i] = { ...note, id: notes[i].id };
+      return note;
     },
-    /** Drop any note for the given day+period (the route replaces on save). */
-    async removeByDatePeriod(date: string, period: string) {
-      const s = getStore();
-      s.shiftCoverNotes = (s.shiftCoverNotes ?? []).filter(
-        (n) => !(String(n.date).slice(0, 10) === date && n.period === period),
-      );
-    },
-  },
+  }),
+  /** One policy object rather than a list. */
   staffingPolicy: {
-    /** Single policy object (not a collection). */
-    async get() { return getStore().staffingPolicy; },
+    async get() {
+      return (sb() && (await readSavedSettings<NonNullable<ReturnType<typeof getStore>["staffingPolicy"]>>("staffingPolicy"))) || getStore().staffingPolicy;
+    },
     async set(next: NonNullable<ReturnType<typeof getStore>["staffingPolicy"]>) {
-      getStore().staffingPolicy = next;
+      if (sb()) await saveSettings("staffingPolicy", next);
+      else getStore().staffingPolicy = next;
       return next;
     },
   },
-  caraManagerAlertStates: {
+  caraManagerAlertStates: savedList("caraManagerAlertStates", {
     async findAll() { return getStore().caraManagerAlertStates ?? []; },
     /** Upsert by id. */
     async save(record: NonNullable<ReturnType<typeof getStore>["caraManagerAlertStates"]>[number]) {
@@ -3419,17 +3382,17 @@ export const dal = {
       const s = getStore();
       s.caraManagerAlertStates = (s.caraManagerAlertStates ?? []).filter((r) => r.id !== id);
     },
-  },
-  caraIncidentTimeline: {
+  }),
+  caraIncidentTimeline: savedList("caraIncidentTimeline", {
     async findAll() { return getStore().caraIncidentTimeline ?? []; },
-  },
-  circleNotes: {
+  }),
+  circleNotes: savedList("circleNotes", {
     async findAll() { return getStore().circleNotes ?? []; },
     async create(data: NonNullable<ReturnType<typeof getStore>["circleNotes"]>[number]) {
       getStore().circleNotes.push(data);
       return data;
     },
-  },
+  }),
   circleRhythms: {
     async findAll() { return getStore().circleRhythms ?? []; },
     /** Patch a circle's config (enabled / starts_at); returns null if unknown. */
@@ -3442,7 +3405,7 @@ export const dal = {
       return rhythm;
     },
   },
-  shiftLifecycleRecords: {
+  shiftLifecycleRecords: savedList("shiftLifecycleRecords", {
     async findAll() { return getStore().shiftLifecycleRecords ?? []; },
     async create(data: NonNullable<ReturnType<typeof getStore>["shiftLifecycleRecords"]>[number]) {
       getStore().shiftLifecycleRecords.push(data);
@@ -3455,14 +3418,14 @@ export const dal = {
       Object.assign(record, patch);
       return record;
     },
-  },
-  helpReflections: {
+  }),
+  helpReflections: savedList("helpReflections", {
     async findAll() { return getStore().helpReflections ?? []; },
     async create(data: NonNullable<ReturnType<typeof getStore>["helpReflections"]>[number]) {
       getStore().helpReflections.push(data);
       return data;
     },
-  },
+  }),
 
 };
 
@@ -3472,6 +3435,38 @@ export const dal = {
 // Creates async CRUD wrappers. When Supabase is enabled, uses the
 // `generic_records` catch-all table. Otherwise wraps the in-memory store.
 // ─────────────────────────────────────────────────────────────────────────────
+
+type GenericRow = Database["public"]["Tables"]["generic_records"]["Row"];
+type CandidateCheckRow = Database["public"]["Tables"]["candidate_checks"]["Update"];
+type CandidateReferenceRow = Database["public"]["Tables"]["candidate_references"]["Update"];
+
+/** The columns to write for a change to one, keeping those columns in step. Who
+ *  wrote it, and when, never change. */
+export function genericRowUpdate(
+  existing: GenericRow, changes: Record<string, unknown>,
+): Database["public"]["Tables"]["generic_records"]["Update"] {
+  const { id: _id, child_id, staff_id, created_by: _by, created_at: _at, updated_at: _changed, updated_by, ...rest } = changes;
+  const idFrom = (value: unknown, current: string | null) => (value === undefined ? current : typeof value === "string" && value ? value : null);
+  return {
+    data: { ...(existing.data as Record<string, Json>), ...(rest as Record<string, Json>) },
+    child_id: idFrom(child_id, existing.child_id),
+    staff_id: idFrom(staff_id, existing.staff_id),
+    updated_by: typeof updated_by === "string" ? updated_by : null,
+  };
+}
+
+function noteTable(collection: "staffNotes" | "homeNotes") {
+  return genericTable<RecordedNote>(
+    () => getStore()[collection],
+    (data) => {
+      const note = { ...data, id: generateId("note"), created_at: new Date().toISOString() } as RecordedNote;
+      getStore()[collection].push(note);
+      return note;
+    },
+    undefined,
+    collection,
+  );
+}
 
 export function genericTable<T extends { id: string }>(
   /** In-memory store collection accessor */
@@ -3486,8 +3481,7 @@ export function genericTable<T extends { id: string }>(
       const c = sb();
       if (c && recordType) {
         const rows = await sq.getGenericRecords(c, homeId(), recordType, filters);
-        // data holds the record object by construction (generic-records store objects)
-        return rows.map((r) => ({ id: r.id, ...(r.data as Record<string, unknown>), created_at: r.created_at, updated_at: r.updated_at }) as unknown as T);
+        return rows.map((r) => fromGenericRow(r) as unknown as T);
       }
       return memoryGetAll();
     },
@@ -3495,11 +3489,8 @@ export function genericTable<T extends { id: string }>(
     async findById(id: string): Promise<T | null> {
       const c = sb();
       if (c && recordType) {
-        try {
-          const r = (await sq.getGenericRecordById(c, id)) as GenericRecordRow | null;
-          if (!r) return null;
-          return { id: r.id, ...(r.data as Record<string, unknown>), created_at: r.created_at } as unknown as T;
-        } catch { return null; }
+        const r = await sq.getGenericRecordById(c, id);
+        return r ? (fromGenericRow(r) as unknown as T) : null;
       }
       return memoryGetAll().find((item) => item.id === id) ?? null;
     },
@@ -3516,11 +3507,10 @@ export function genericTable<T extends { id: string }>(
           staff_id: staff_id ?? undefined,
           created_by: created_by ?? undefined,
         });
-        const created = row as GenericRecordRow | null;
         // The insert returned nothing, so nothing was stored — say so rather
         // than handing back a record shape the caller will treat as saved.
-        if (!created) throw new Error(`generic_records insert returned no row for ${recordType}`);
-        return { id: created.id, ...rest, created_at: created.created_at } as unknown as T;
+        if (!row) throw new Error(`generic_records insert returned no row for ${recordType}`);
+        return fromGenericRow(row) as unknown as T;
       }
       return memoryCreate(data);
     },
@@ -3528,17 +3518,11 @@ export function genericTable<T extends { id: string }>(
     async update(id: string, data: Partial<T> & { updated_by?: string | null }): Promise<T | null> {
       const c = sb();
       if (c && recordType) {
-        const existing = (await sq.getGenericRecordById(c, id)) as GenericRecordRow | null;
+        const existing = await sq.getGenericRecordById(c, id);
         // Updating a record that is not there is a miss, not a crash — this
         // used to read `.data` straight off a null and throw a 500.
         if (!existing) return null;
-        const merged = { ...(existing.data as Record<string, unknown>), ...data };
-        const updated = (await sq.updateGenericRecord(c, id, {
-          data: merged as import("@/lib/supabase/types").Json, // plain record by construction
-          updated_by: data.updated_by ?? null,
-        })) as GenericRecordRow | null;
-        if (!updated) return null;
-        return { id: updated.id, ...merged, updated_at: updated.updated_at } as unknown as T;
+        return fromGenericRow(await sq.updateGenericRecord(c, id, genericRowUpdate(existing, data))) as unknown as T;
       }
       return memoryUpdate ? memoryUpdate(id, data) : null;
     },

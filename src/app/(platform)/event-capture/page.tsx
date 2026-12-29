@@ -95,7 +95,7 @@ export default function EventCapturePage() {
               <CardContent className="text-xs space-y-1">
                 {!intel.duplicates.suspected && <p className="text-green-700">No existing event matches — safe to create.</p>}
                 {intel.duplicates.matches.map((m, i) => (
-                  <p key={i} className="text-amber-700">Matches <span className="font-mono">{m.event_id}</span> ({Math.round(m.similarity * 100)}%) — {m.reason}</p>
+                  <p key={i} className="text-amber-700">Looks like an event already recorded ({Math.round(m.similarity * 100)}% match) — {m.reason}</p>
                 ))}
               </CardContent>
             </Card>
@@ -168,7 +168,7 @@ function CaptureEventForm() {
         <CardTitle className="text-sm flex items-center gap-2"><Sparkles className="h-4 w-4 text-brand" /> Capture a new event</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
-        <p className="text-[11px] text-[var(--cs-text-muted)]">Submit once. The event is validated, de-duplicated and routed, then persisted to the canonical spine — and immediately appears in the timeline and intelligence. No re-keying.</p>
+        <p className="text-[11px] text-[var(--cs-text-muted)]">Write it once. Cara checks nothing is missing and that it isn&rsquo;t already recorded, then saves it and updates the records that go with it.</p>
 
         <div className="grid sm:grid-cols-3 gap-2">
           <label className="text-xs space-y-1 block"><span className="text-[var(--cs-text-muted)]">Event type</span>
@@ -212,9 +212,16 @@ function CaptureOutcomeView({ outcome, onForce, forcing }: { outcome: CaptureOut
     <div className="space-y-2 pt-1">
       {outcome.persisted ? (
         <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-xs text-green-800 space-y-1">
-          <p className="font-semibold flex items-center gap-1.5"><CheckCircle2 className="h-4 w-4" /> Captured once — persisted to the spine as <span className="font-mono">{outcome.event?.id}</span></p>
-          <p>It now surfaces across the timeline, intelligence, evidence and duplicate/conflict checks — nothing re-typed.</p>
-          <Link href="/event-stream" className="inline-flex items-center gap-1 text-brand hover:underline">See it in the event stream <ArrowRight className="h-3 w-3" /></Link>
+          <p className="font-semibold flex items-center gap-1.5"><CheckCircle2 className="h-4 w-4" /> Saved: {outcome.recorded?.data.title}</p>
+          {outcome.recorded?.linked_updates.map((u) => <p key={u}>{u}</p>)}
+          {outcome.recorded?.not_updated.map((u) => <p key={u} className="text-red-700">Not done: {u}</p>)}
+          {outcome.recorded?.still_to_do && (
+            <div className="text-amber-800">
+              <p className="font-semibold">{outcome.recorded.still_to_do.heading}</p>
+              <ul className="list-disc pl-4">{outcome.recorded.still_to_do.items.map((i) => <li key={i}>{i}</li>)}</ul>
+            </div>
+          )}
+          {outcome.recorded && <Link href={outcome.recorded.data.href} className="inline-flex items-center gap-1 text-brand hover:underline">Open it <ArrowRight className="h-3 w-3" /></Link>}
         </div>
       ) : (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 space-y-1.5">

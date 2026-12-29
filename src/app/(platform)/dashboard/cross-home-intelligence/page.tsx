@@ -463,8 +463,9 @@ export default function CrossHomeIntelligencePage() {
     }
   }, []);
 
+  // Each live home has a database of its own, so there are no other homes in it to compare.
   useEffect(() => {
-    fetchData();
+    if (!isLiveTenant()) fetchData();
   }, [fetchData]);
 
   const handleGenerateSnapshot = async () => {

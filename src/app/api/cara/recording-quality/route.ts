@@ -6,11 +6,11 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { scoreRecordingQuality, scoreBatch, type RecordingInput } from "@/lib/cara/recording-quality";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import type { SB } from "@/lib/supabase/loose-client";
+import { dal } from "@/lib/db/dal";
+import { isSupabaseEnabled } from "@/lib/supabase/server";
 
 // ── POST: Score a single recording ──────────────────────────────────────────
 
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
-    const homeId = req.nextUrl.searchParams.get("homeId") ?? tenantHomeId();
+    const homeId = homeFor(req.nextUrl.searchParams.get("homeId"));
     const childId = req.nextUrl.searchParams.get("childId");
     const days = parseInt(req.nextUrl.searchParams.get("days") ?? "7", 10);
 
@@ -74,39 +74,20 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Live: fetch recent daily logs
-    const sb = createServerClient();
-    if (!sb) {
-      return NextResponse.json({ error: "Database not available" }, { status: 503 });
-    }
+    const logs = (await dal.dailyLog.findAll({ days, ...(childId ? { child_id: childId } : {}) })).slice(0, 50);
 
-    const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-
-    let query = (sb.from("cs_daily_logs") as SB)
-      .select("content, entry_type, mood_score, is_significant, child_id, date, time, created_at")
-      .eq("home_id", homeId)
-      .gte("date", cutoff)
-      .order("date", { ascending: false })
-      .limit(50);
-
-    if (childId) {
-      query = query.eq("child_id", childId);
-    }
-
-    const { data: logs } = await query;
-
-    if (!logs || logs.length === 0) {
+    if (logs.length === 0) {
       return NextResponse.json({
         ok: true,
         data: { batch: scoreBatch([]), individual: [], period: { days, homeId, childId } },
       });
     }
 
-    const inputs: RecordingInput[] = (logs as { content: string; entry_type: string; mood_score: number | null; is_significant: boolean; child_id: string; date: string; time: string; created_at: string }[]).map((log) => ({
-      content: log.content ?? "",
-      entryType: log.entry_type ?? "general",
+    const inputs: RecordingInput[] = logs.map((log) => ({
+      content: log.content,
+      entryType: log.entry_type,
       moodScore: log.mood_score,
-      isSignificant: log.is_significant ?? false,
+      isSignificant: log.is_significant,
       recordedAt: log.created_at,
       eventTime: log.time ? `${log.date}T${log.time}` : log.date,
     }));

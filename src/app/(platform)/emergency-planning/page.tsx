@@ -43,6 +43,7 @@ import {
   Heart, Building2, RefreshCw, Loader2,
 } from "lucide-react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { PrintButton } from "@/components/ui/print-button";
 import { Badge } from "@/components/ui/badge";
 import { cn, todayStr } from "@/lib/utils";
@@ -134,8 +135,10 @@ export default function EmergencyPlanningPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
             <div><span className="font-medium">Emergency:</span> 999</div>
             <div><span className="font-medium">Non-Emergency:</span> 101</div>
-            <div><span className="font-medium">RM (Darren):</span> 07XXX XXXXXX</div>
-            <div><span className="font-medium">Deputy (Ryan):</span> 07XXX XXXXXX</div>
+            {isLiveTenant() ? <div className="col-span-2"><span className="font-medium">Managers:</span> see Emergency Contacts</div> : <>
+              <div><span className="font-medium">RM (Darren):</span> 07XXX XXXXXX</div>
+              <div><span className="font-medium">Deputy (Ryan):</span> 07XXX XXXXXX</div>
+            </>}
             <div><span className="font-medium">NHS:</span> 111</div>
             <div><span className="font-medium">Ofsted:</span> 0300 123 1231</div>
             <div><span className="font-medium">Gas Emergency:</span> 0800 111 999</div>

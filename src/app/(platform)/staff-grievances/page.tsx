@@ -26,6 +26,8 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { ConfidentialPage } from "@/components/staff/confidential-page";
+import { PERMISSIONS } from "@/lib/permissions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { StaffGrievanceRecord, StaffGrievanceCategory, StaffGrievanceSeverity } from "@/types/extended";
 import {
@@ -109,6 +111,10 @@ const EXPORT_COLS: ExportColumn<FlatRow>[] = [
 /* ── component ────────────────────────────────────────────────────────── */
 
 export default function StaffGrievancesPage() {
+  return <ConfidentialPage needs={PERMISSIONS.VIEW_STAFF_HR_CONFIDENTIAL} title="Staff Grievances"><StaffGrievancesRecords /></ConfidentialPage>;
+}
+
+function StaffGrievancesRecords() {
   const { data: records = [], isLoading } = useStaffGrievanceRecords();
   const createGrievance = useCreateStaffGrievanceRecord();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});

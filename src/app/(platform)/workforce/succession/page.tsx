@@ -9,6 +9,7 @@
 
 import React, { useCallback, useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -142,11 +143,11 @@ function ReadinessChart({
             <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
               <div
                 className={cn("h-full rounded-full transition-all", READINESS_BG(c.readiness_score ?? 0))}
-                style={{ width: `${c.readiness_score}%` }}
+                style={{ width: `${c.readiness_score ?? 0}%` }}
               />
             </div>
             <span className={cn("text-[10px] font-bold tabular-nums w-8 text-right", READINESS_COLOUR(c.readiness_score ?? 0))}>
-              {c.readiness_score}%
+              {formatRate(c.readiness_score)}
             </span>
           </div>
         ))}

@@ -11,6 +11,7 @@ import { safeList } from "@/lib/api/safe-list";
 import { dal } from "@/lib/db/dal";
 import { buildICS, buildInviteMailto } from "@/lib/calendar/ics";
 import { markInviteSent } from "@/lib/calendar/calendar-service";
+import { saving } from "@/lib/http/storage-error";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +57,7 @@ export async function GET(_req: Request, { params }: Params) {
   });
 }
 
-export async function POST(_req: Request, { params }: Params) {
+export const POST = saving("This invite", async (_req: Request, { params }: Params) => {
   const { id } = await params;
   const result = await markInviteSent(id);
   if (!result) return NextResponse.json({ error: "Event not found" }, { status: 404 });
@@ -71,4 +72,4 @@ export async function POST(_req: Request, { params }: Params) {
       ics_url: `/api/v1/calendar/${id}/invite`,
     },
   });
-}
+});

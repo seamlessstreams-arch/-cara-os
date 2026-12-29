@@ -227,7 +227,7 @@ export default function FormBuilderPage() {
   const [formCategory, setFormCategory] = useState<FormCategory>("incident");
   const [paletteCategory, setPaletteCategory] = useState("basic");
 
-  // Save Template → download the template as portable JSON. No form_templates
+  // Download Template → the template as portable JSON. No form_templates
   // table exists yet (would need its own migration + save/load endpoints), so
   // JSON export is the honest bridge: the user gets a real artifact they can
   // save, share, and re-import once import is wired. Same idiom as the
@@ -344,7 +344,7 @@ export default function FormBuilderPage() {
             </Button>
           </div>
           <Button size="sm" className="gap-1.5" onClick={handleSaveTemplate} title="Download this template as JSON — save it, share it, or re-import later (import UI is a follow-up).">
-            <Save className="h-4 w-4" /> Save Template
+            <Save className="h-4 w-4" /> Download Template
           </Button>
         </div>
 

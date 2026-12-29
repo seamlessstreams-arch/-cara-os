@@ -100,7 +100,7 @@ export function HomeEmergencyPreparednessIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.emergency_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.emergency_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.emergency_score)}</span>
             )}
           </CardTitle>
         </div>

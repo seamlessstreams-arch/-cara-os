@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { getStaffName } from "@/lib/seed-data";
@@ -119,7 +120,7 @@ export default function KitchenHygieneMonitoringPage() {
           <p className="text-xs text-muted-foreground">Recent Checks</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{total > 0 ? Math.round((passed / total) * 100) : null}%</p>
+          <p className="text-2xl font-bold text-green-600">{formatRate(total > 0 ? Math.round((passed / total) * 100) : null)}</p>
           <p className="text-xs text-muted-foreground">Full Pass Rate</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">

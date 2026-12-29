@@ -16,7 +16,7 @@ import { toast } from "sonner";
 import { PageShell }    from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
-import { cn }           from "@/lib/utils";
+import { cn, generateId, todayStr } from "@/lib/utils";
 import { getYPName, getStaffName } from "@/lib/seed-data";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -24,7 +24,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import type { ClothingAllowanceRecord, ClothingPurchaseCategory } from "@/types/extended";
+import type { ClothingAllowanceRecord, ClothingPurchase, ClothingPurchaseCategory } from "@/types/extended";
 import { CLOTHING_PURCHASE_CATEGORY_LABEL } from "@/types/extended";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
@@ -32,19 +32,77 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import { ChildSelect } from "@/components/young-people/child-select";
+import { currentUserId } from "@/lib/auth/current-user";
+import type { NewRecord } from "@/types/new-record";
+
+const RECORDS_KEY = ["clothing-allowance-records"];
+const fetchRecords = () => api.get<{ data: ClothingAllowanceRecord[] }>("/api/v1/clothing-allowance-records");
+
+/** The financial year runs from April, and its quarters are counted from there. */
+function financialPeriod(date: string): { year: string; quarter: number } {
+  const [year, month] = date.split("-").map(Number);
+  const start = month >= 4 ? year : year - 1;
+  return { year: `${start}-${start + 1}`, quarter: Math.floor(((month + 8) % 12) / 3) + 1 };
+}
+
+/** Adds a purchase to the child's running record. The spend starts again from
+ *  zero when the purchase falls in a later quarter or year than the last one. */
+function addPurchase(
+  record: ClothingAllowanceRecord | undefined,
+  purchase: ClothingPurchase,
+): Pick<ClothingAllowanceRecord, "financial_year" | "current_quarter" | "quarter_spend" | "ytd_spend" | "purchases"> {
+  const { year, quarter } = financialPeriod(purchase.date);
+  const { amount } = purchase;
+  if (!record || year > record.financial_year) {
+    return {
+      financial_year: year,
+      current_quarter: quarter,
+      quarter_spend: amount,
+      ytd_spend: amount,
+      purchases: [...(record?.purchases ?? []), purchase],
+    };
+  }
+  const thisYear = year === record.financial_year;
+  const laterQuarter = thisYear && quarter > record.current_quarter;
+  const thisQuarter = thisYear && quarter === record.current_quarter;
+  return {
+    financial_year: record.financial_year,
+    current_quarter: laterQuarter ? quarter : record.current_quarter,
+    quarter_spend: laterQuarter ? amount : record.quarter_spend + (thisQuarter ? amount : 0),
+    ytd_spend: record.ytd_spend + (thisYear ? amount : 0),
+    purchases: [...record.purchases, purchase],
+  };
+}
+
 /* ── component ─────────────────────────────────────────────────────────── */
 
 export default function ClothingAllowancesPage() {
   const qc = useQueryClient();
   const { data: res, isLoading } = useQuery<{ data: ClothingAllowanceRecord[] }>({
-    queryKey: ["clothing-allowance-records"],
-    queryFn: () => api.get<{ data: ClothingAllowanceRecord[] }>("/api/v1/clothing-allowance-records"),
+    queryKey: RECORDS_KEY,
+    queryFn: fetchRecords,
   });
   const items = res?.data ?? [];
-  const createMut = useMutation({
-    mutationFn: (data: Partial<ClothingAllowanceRecord>) =>
-      api.post("/api/v1/clothing-allowance-records", data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["clothing-allowance-records"] }),
+  const logPurchase = useMutation({
+    mutationFn: async ({ childId, purchase }: { childId: string; purchase: ClothingPurchase }) => {
+      // Read the list again first: a colleague may have logged something since this page opened.
+      const { data } = await qc.fetchQuery({ queryKey: RECORDS_KEY, queryFn: fetchRecords, staleTime: 0 });
+      const record = data.find((r) => r.child_id === childId);
+      const spend = addPurchase(record, purchase);
+      if (record) return api.patch("/api/v1/clothing-allowance-records", { id: record.id, ...spend });
+      const first: NewRecord<ClothingAllowanceRecord> = {
+        child_id: childId,
+        annual_budget: 0,
+        quarterly_allowance: 0,
+        preferences: [],
+        sizes: {},
+        notes: "",
+        ...spend,
+      };
+      return api.post("/api/v1/clothing-allowance-records", first);
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: RECORDS_KEY }),
   });
 
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -60,7 +118,7 @@ export default function ClothingAllowancesPage() {
   const [formDescription, setFormDescription] = useState("");
   const [formAmount, setFormAmount] = useState("");
   const [formStore, setFormStore] = useState("");
-  const [formDate, setFormDate] = useState("");
+  const [formDate, setFormDate] = useState(todayStr());
   const [formChildPresent, setFormChildPresent] = useState(false);
   const [formChildChose, setFormChildChose] = useState(false);
   const [formReceiptRef, setFormReceiptRef] = useState("");
@@ -72,11 +130,13 @@ export default function ClothingAllowancesPage() {
   const stats = (() => {
     const totalBudget = items.reduce((s, r) => s + r.quarterly_allowance, 0);
     const totalSpend = items.reduce((s, r) => s + r.quarter_spend, 0);
+    // A child with no budget set can't be under or over it.
+    const spendAgainstBudget = items.reduce((s, r) => s + (r.quarterly_allowance > 0 ? r.quarter_spend : 0), 0);
     const allP = items.flatMap((r) => r.purchases);
     return {
       quarterBudget: totalBudget,
       quarterSpend: totalSpend,
-      remaining: totalBudget - totalSpend,
+      remaining: totalBudget - spendAgainstBudget,
       purchases: allP.length,
       childChose: allP.filter((p) => p.child_chose).length,
     };
@@ -139,37 +199,41 @@ export default function ClothingAllowancesPage() {
     { header: "Remaining",      accessor: (r: typeof exportData[number]) => r.remaining },
   ];
 
-  async function onSubmit() {
-    try {
-      await createMut.mutateAsync({
-        child_id: formChildId,
-        purchases: [{
-          id: "",
-          date: formDate,
-          category: formCategory as ClothingPurchaseCategory,
-          description: formDescription,
-          amount: parseFloat(formAmount),
-          store: formStore,
-          purchased_by: "",
-          child_present: formChildPresent,
-          child_chose: formChildChose,
-          receipt_ref: formReceiptRef,
-        }],
-      });
-      toast.success("Purchase logged");
-      setShowDialog(false);
-      setFormChildId("");
-      setFormCategory("");
-      setFormDescription("");
-      setFormAmount("");
-      setFormStore("");
-      setFormDate("");
-      setFormChildPresent(false);
-      setFormChildChose(false);
-      setFormReceiptRef("");
-    } catch {
-      toast.error("Failed to log purchase");
+  function onSubmit() {
+    const amount = parseFloat(formAmount);
+    if (!formChildId || !formCategory || !formDescription.trim() || !formDate || !(amount > 0)) {
+      toast.error("Please fill in the young person, category, description, amount and date.");
+      return;
     }
+    logPurchase.mutate({
+      childId: formChildId,
+      purchase: {
+        id: generateId("clp"),
+        date: formDate,
+        category: formCategory as ClothingPurchaseCategory,
+        description: formDescription.trim(),
+        amount,
+        store: formStore.trim(),
+        purchased_by: currentUserId(),
+        child_present: formChildPresent,
+        child_chose: formChildChose,
+        receipt_ref: formReceiptRef.trim(),
+      },
+    }, {
+      onSuccess: () => {
+        toast.success("Purchase logged");
+        setShowDialog(false);
+        setFormChildId("");
+        setFormCategory("");
+        setFormDescription("");
+        setFormAmount("");
+        setFormStore("");
+        setFormDate(todayStr());
+        setFormChildPresent(false);
+        setFormChildChose(false);
+        setFormReceiptRef("");
+      },
+    });
   }
 
   return (
@@ -191,11 +255,11 @@ export default function ClothingAllowancesPage() {
       <div id="print-area" className="space-y-6">
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           {[
-            { l: "Quarter Budget",  v: `£${stats.quarterBudget}`, icon: Wallet, c: "text-blue-600" },
+            { l: "Quarter Budget",  v: stats.quarterBudget > 0 ? `£${stats.quarterBudget}` : "Not set", icon: Wallet, c: "text-blue-600" },
             { l: "Quarter Spend",   v: `£${stats.quarterSpend.toFixed(2)}`, icon: TrendingUp, c: "text-amber-600" },
-            { l: "Remaining",       v: `£${stats.remaining.toFixed(2)}`, icon: Wallet, c: stats.remaining > 100 ? "text-green-600" : "text-red-600" },
+            { l: "Remaining",       v: stats.quarterBudget > 0 ? `£${stats.remaining.toFixed(2)}` : "—", icon: Wallet, c: stats.quarterBudget === 0 ? "text-gray-400" : stats.remaining > 100 ? "text-green-600" : "text-red-600" },
             { l: "Total Purchases", v: stats.purchases, icon: Shirt, c: "text-purple-600" },
-            { l: "Child Chose",     v: `${Math.round((stats.childChose / stats.purchases) * 100)}%`, icon: TrendingUp, c: "text-green-600" },
+            { l: "Child Chose",     v: stats.purchases > 0 ? `${Math.round((stats.childChose / stats.purchases) * 100)}%` : "—", icon: TrendingUp, c: "text-green-600" },
           ].map((s) => (
             <div key={s.l} className="rounded-lg border bg-white p-3 text-center">
               <s.icon className={cn("mx-auto h-5 w-5 mb-1", s.c)} />
@@ -208,22 +272,27 @@ export default function ClothingAllowancesPage() {
         {/* per-child budget cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {items.map((rec) => {
-            const pct = (rec.quarter_spend / rec.quarterly_allowance) * 100;
+            const hasBudget = rec.quarterly_allowance > 0;
+            const pct = hasBudget ? (rec.quarter_spend / rec.quarterly_allowance) * 100 : 0;
             const remaining = rec.quarterly_allowance - rec.quarter_spend;
             return (
               <div key={rec.id} className="rounded-lg border bg-white p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="font-semibold">{getYPName(rec.child_id)}</h3>
-                  <span className={cn("text-sm font-bold", remaining > 100 ? "text-green-600" : remaining > 0 ? "text-amber-600" : "text-red-600")}>
-                    £{remaining.toFixed(2)} left
-                  </span>
+                  {hasBudget ? (
+                    <span className={cn("text-sm font-bold", remaining > 100 ? "text-green-600" : remaining > 0 ? "text-amber-600" : "text-red-600")}>
+                      £{remaining.toFixed(2)} left
+                    </span>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">Budget not set</span>
+                  )}
                 </div>
                 <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
                   <div className={cn("h-full rounded-full", pct > 90 ? "bg-red-400" : pct > 70 ? "bg-amber-400" : "bg-green-400")} style={{ width: `${Math.min(pct, 100)}%` }} />
                 </div>
                 <div className="flex justify-between text-xs text-muted-foreground">
                   <span>£{rec.quarter_spend.toFixed(2)} spent</span>
-                  <span>Q{rec.current_quarter} of £{rec.quarterly_allowance}</span>
+                  <span>Q{rec.current_quarter}{hasBudget && ` of £${rec.quarterly_allowance}`}</span>
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {Object.entries(rec.sizes).map(([k, v]) => (
@@ -273,7 +342,7 @@ export default function ClothingAllowancesPage() {
                 <Shirt className="h-5 w-5 text-brand" />
                 <div className="text-left">
                   <h3 className="font-semibold">{getYPName(rec.child_id)}</h3>
-                  <p className="text-xs text-muted-foreground">{rec.purchases.length} purchases · £{rec.quarter_spend.toFixed(2)}/£{rec.quarterly_allowance} this quarter · {rec.financial_year}</p>
+                  <p className="text-xs text-muted-foreground">{rec.purchases.length} purchases · £{rec.quarter_spend.toFixed(2)}{rec.quarterly_allowance > 0 && `/£${rec.quarterly_allowance}`} in Q{rec.current_quarter} · {rec.financial_year}</p>
                 </div>
               </div>
               {expanded === rec.id ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
@@ -314,10 +383,12 @@ export default function ClothingAllowancesPage() {
                 </div>
 
                 {/* preferences */}
-                <div className="rounded-lg bg-pink-50 p-3">
-                  <h4 className="text-sm font-semibold text-pink-800 mb-1">Preferences & Choices</h4>
-                  <ul className="list-disc list-inside text-sm text-pink-900">{rec.preferences.map((p, i) => <li key={i}>{p}</li>)}</ul>
-                </div>
+                {rec.preferences.length > 0 && (
+                  <div className="rounded-lg bg-pink-50 p-3">
+                    <h4 className="text-sm font-semibold text-pink-800 mb-1">Preferences & Choices</h4>
+                    <ul className="list-disc list-inside text-sm text-pink-900">{rec.preferences.map((p, i) => <li key={i}>{p}</li>)}</ul>
+                  </div>
+                )}
 
                 {rec.notes && (
                   <div className="rounded-lg bg-gray-50 p-3">
@@ -341,14 +412,14 @@ export default function ClothingAllowancesPage() {
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle>Log Clothing Purchase</DialogTitle></DialogHeader>
           <div className="grid gap-3 py-2">
-            <select value={formChildId} onChange={(e) => setFormChildId(e.target.value)} className="rounded border px-3 py-2 text-sm"><option value="">Young Person…</option>{items.map((r) => <option key={r.child_id} value={r.child_id}>{getYPName(r.child_id)}</option>)}</select>
+            <ChildSelect value={formChildId} onChange={setFormChildId} placeholder="Young Person…" />
             <select value={formCategory} onChange={(e) => setFormCategory(e.target.value)} className="rounded border px-3 py-2 text-sm"><option value="">Category…</option>{Object.entries(CLOTHING_PURCHASE_CATEGORY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
             <input value={formDescription} onChange={(e) => setFormDescription(e.target.value)} placeholder="Description" className="rounded border px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-3">
-              <input value={formAmount} onChange={(e) => setFormAmount(e.target.value)} type="number" step="0.01" placeholder="Amount (£)" className="rounded border px-3 py-2 text-sm" />
+              <input value={formAmount} onChange={(e) => setFormAmount(e.target.value)} type="number" min="0" step="0.01" placeholder="Amount (£)" className="rounded border px-3 py-2 text-sm" />
               <input value={formStore} onChange={(e) => setFormStore(e.target.value)} placeholder="Store" className="rounded border px-3 py-2 text-sm" />
             </div>
-            <input value={formDate} onChange={(e) => setFormDate(e.target.value)} type="date" className="rounded border px-3 py-2 text-sm" />
+            <input value={formDate} onChange={(e) => setFormDate(e.target.value)} type="date" max={todayStr()} className="rounded border px-3 py-2 text-sm" />
             <div className="flex gap-4">
               <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={formChildPresent} onChange={(e) => setFormChildPresent(e.target.checked)} className="rounded border" /> Child was present</label>
               <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={formChildChose} onChange={(e) => setFormChildChose(e.target.checked)} className="rounded border" /> Child chose item</label>
@@ -357,8 +428,8 @@ export default function ClothingAllowancesPage() {
           </div>
           <DialogFooter>
             <button onClick={() => setShowDialog(false)} className="rounded-md border px-4 py-2 text-sm">Cancel</button>
-            <button onClick={onSubmit} disabled={createMut.isPending} className="rounded-md bg-brand px-4 py-2 text-sm text-white hover:bg-brand/90">
-              {createMut.isPending ? "Saving…" : "Log Purchase"}
+            <button onClick={onSubmit} disabled={logPurchase.isPending} className="rounded-md bg-brand px-4 py-2 text-sm text-white hover:bg-brand/90">
+              {logPurchase.isPending ? "Saving…" : "Log Purchase"}
             </button>
           </DialogFooter>
         </DialogContent>

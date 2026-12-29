@@ -6,11 +6,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import {
-  checkCaraAccess,
-  type CaraActor,
-  type CaraRole,
-} from "@/lib/cara/cara-permissions";
+import { appRoleToCaraRole, checkCaraAccess, type CaraActor, type CaraRole } from "@/lib/cara/cara-permissions";
 import {
   generateIncidentSuggestions,
   persistSuggestions,
@@ -22,7 +18,7 @@ import type {
   CaraSuggestionStatus,
   CaraSuggestionRiskLevel,
 } from "@/lib/cara/cara-suggestions-types";
-import { readJsonBody } from "@/lib/http/read-json";
+import { actAsSignedIn, readActorBody } from "@/lib/http/read-actor";
 
 function actorFromBody(body: Record<string, unknown>): CaraActor | null {
   const userId = typeof body.actorUserId === "string" ? body.actorUserId : "";
@@ -39,6 +35,8 @@ function actorFromBody(body: Record<string, unknown>): CaraActor | null {
 
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
+  const refused = await actAsSignedIn(req, searchParams, appRoleToCaraRole);
+  if (refused) return refused;
 
   const actorUserId = searchParams.get("actorUserId");
   if (!actorUserId) {
@@ -81,7 +79,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
-    const __parsed = await readJsonBody(req);
+    const __parsed = await readActorBody(req, appRoleToCaraRole);
     if (!__parsed.ok) return __parsed.response;
     body = __parsed.data;
   } catch {

@@ -8,17 +8,26 @@
 // and a sidebar on the right with status actions, challenge mode results,
 // suggested actions, and the evidence panel.
 //
-// All workflow actions call the appropriate API endpoints and update local
-// state to reflect changes immediately.
+// What the screen shows after an action is what the server stored, read again.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import React, { useState, useEffect, use } from "react";
+import React, { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FeedError } from "@/components/audit/feed-error";
+import { reportStatusVariant, useReportChildName } from "@/components/cara/report-parts";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useStaffName } from "@/components/staff/staff-select";
+import { api } from "@/hooks/use-api";
+import { usePermissions } from "@/hooks/use-permissions";
+import { appRoleToCaraRole, caraCan } from "@/lib/cara/cara-permissions";
+import { errorMessage } from "@/lib/http/error-message";
 import { cn } from "@/lib/utils";
 import type {
   ChildReport,
@@ -47,6 +56,7 @@ import {
   FileText,
   Eye,
   EyeOff,
+  Pencil,
   RotateCw,
   AlertTriangle,
   AlertCircle,
@@ -58,39 +68,9 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 
-// ── Constants ───────────────────────────────────────────────────────────────
-
-const DEFAULT_USER_ID = "demo-user";
-
-// ── Child name lookup (demo) ────────────────────────────────────────────────
-
-const CHILD_NAMES: Record<string, string> = {
-  "demo-child-1": "Jayden Mitchell",
-  "demo-child-2": "Amara Osei",
-  "demo-child-3": "Reuben Walsh",
-  "demo-child": "Jayden Mitchell",
-};
+interface FullReport { report: ChildReport; sections: ChildReportSection[]; evidence: ChildReportEvidence[] }
 
 // ── Badge helpers ───────────────────────────────────────────────────────────
-
-function statusBadgeVariant(status: string) {
-  switch (status) {
-    case "draft":
-      return "warning" as const;
-    case "pending_review":
-      return "info" as const;
-    case "approved":
-      return "success" as const;
-    case "rejected":
-      return "destructive" as const;
-    case "locked":
-      return "purple" as const;
-    case "archived":
-      return "secondary" as const;
-    default:
-      return "outline" as const;
-  }
-}
 
 function evidenceStatusColour(status: string) {
   switch (status) {
@@ -137,270 +117,71 @@ export default function CaraReportDetailPage({
 }) {
   const { reportId } = use(params);
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const childNameOf = useReportChildName();
+  const nameOf = useStaffName();
+  const role = appRoleToCaraRole(usePermissions().role);
 
-  const [report, setReport] = useState<ChildReport | null>(null);
-  const [sections, setSections] = useState<ChildReportSection[]>([]);
-  const [evidence, setEvidence] = useState<ChildReportEvidence[]>([]);
-  const [challenges, setChallenges] = useState<ChallengeItem[]>([]);
-  const [actions, setActions] = useState<ChildReportAction[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const at = `/api/cara/reports/${reportId}`;
+  const key = ["cara-report", reportId];
+  const { data, isLoading: loading, error } = useQuery({
+    queryKey: key, queryFn: async () => (await api.get<{ data: FullReport }>(at)).data,
+  });
+  const challengeRead = useQuery({
+    queryKey: [...key, "challenge"], enabled: !!data, staleTime: Infinity,
+    queryFn: async () => (await api.get<{ data: ChallengeItem[] }>(`${at}/challenge`)).data,
+  });
+  const actionsRead = useQuery({
+    queryKey: [...key, "actions"], enabled: !!data,
+    queryFn: async () => (await api.get<{ data: ChildReportAction[] }>(`${at}/actions`)).data,
+  });
+  const challenges = challengeRead.data ?? [];
+  const actions = actionsRead.data ?? [];
 
   // Section-level UI state
   const [expandedEvidence, setExpandedEvidence] = useState<Set<string>>(
     new Set(),
   );
-  const [rewritingSection, setRewritingSection] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ sectionId: string; content: string } | null>(null);
 
   // Sidebar collapsible state
   const [challengeExpanded, setChallengeExpanded] = useState(true);
   const [actionsExpanded, setActionsExpanded] = useState(true);
   const [evidencePanelExpanded, setEvidencePanelExpanded] = useState(false);
 
-  // Status action state
-  const [statusLoading, setStatusLoading] = useState(false);
+  // Why a report is being sent back, once somebody has started to say.
+  const [sendBackReason, setSendBackReason] = useState<string | null>(null);
 
-  // ── Fetch report data ─────────────────────────────────────────────────
+  // ── Changing the report ───────────────────────────────────────────────
+  // Each of these is stored before the screen shows it. A refusal is shown by the
+  // app's own message, with the server's reason.
 
-  useEffect(() => {
-    async function fetchReport() {
-      try {
-        const res = await fetch(`/api/cara/reports/${reportId}`);
-        const json = await res.json();
-        if (json.ok) {
-          setReport(json.data.report);
-          setSections(json.data.sections);
-          setEvidence(json.data.evidence);
-        } else {
-          setError(json.error ?? "Failed to load report.");
-        }
-      } catch (err) {
-        console.error("[cara/reports/[id]] Fetch error:", err);
-        setError("Failed to load report.");
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchReport();
-  }, [reportId]);
-
-  useEffect(() => {
-    async function fetchChallenges() {
-      try {
-        const res = await fetch(`/api/cara/reports/${reportId}/challenge`);
-        const json = await res.json();
-        if (json.ok) setChallenges(json.data);
-      } catch (err) {
-        console.error("[cara/reports/[id]] Challenge fetch error:", err);
-      }
-    }
-    fetchChallenges();
-  }, [reportId]);
-
-  useEffect(() => {
-    async function fetchActions() {
-      try {
-        const res = await fetch(`/api/cara/reports/${reportId}/actions`);
-        const json = await res.json();
-        if (json.ok) setActions(json.data);
-      } catch (err) {
-        console.error("[cara/reports/[id]] Actions fetch error:", err);
-      }
-    }
-    fetchActions();
-  }, [reportId]);
-
-  // ── Status workflow handlers ──────────────────────────────────────────
-
-  async function handleSubmitForReview() {
-    if (!report) return;
-    setStatusLoading(true);
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          decision: "approve",
-          approvedBy: DEFAULT_USER_ID,
-          reviewNote: "Submitted for review",
-        }),
-      });
-      const json = await res.json();
-      if (json.ok && json.data) {
-        setReport({ ...report, status: "pending_review" });
-      }
-    } catch (err) {
-      console.error("[cara/reports] Submit for review error:", err);
-    } finally {
-      setStatusLoading(false);
-    }
-  }
-
-  async function handleApprove() {
-    if (!report) return;
-    setStatusLoading(true);
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          decision: "approve",
-          approvedBy: DEFAULT_USER_ID,
-        }),
-      });
-      const json = await res.json();
-      if (json.ok) {
-        setReport({ ...report, status: "approved" });
-      }
-    } catch (err) {
-      console.error("[cara/reports] Approve error:", err);
-    } finally {
-      setStatusLoading(false);
-    }
-  }
-
-  async function handleReject() {
-    if (!report) return;
-    setStatusLoading(true);
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          decision: "reject",
-          rejectedBy: DEFAULT_USER_ID,
-          reason: "Requires further editing",
-        }),
-      });
-      const json = await res.json();
-      if (json.ok) {
-        setReport({ ...report, status: "rejected" });
-      }
-    } catch (err) {
-      console.error("[cara/reports] Reject error:", err);
-    } finally {
-      setStatusLoading(false);
-    }
-  }
-
-  async function handleLock() {
-    if (!report) return;
-    setStatusLoading(true);
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/lock`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lockedBy: DEFAULT_USER_ID }),
-      });
-      const json = await res.json();
-      if (json.ok) {
-        setReport({ ...report, status: "locked" });
-      }
-    } catch (err) {
-      console.error("[cara/reports] Lock error:", err);
-    } finally {
-      setStatusLoading(false);
-    }
-  }
-
-  async function handleAddToReg45() {
-    if (!report) return;
-    setStatusLoading(true);
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/reg45`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ createdBy: DEFAULT_USER_ID }),
-      });
-      const json = await res.json();
-      if (json.ok) {
-        router.push("/cara/reg45");
-      }
-    } catch (err) {
-      console.error("[cara/reports] Reg45 link error:", err);
-    } finally {
-      setStatusLoading(false);
-    }
-  }
-
-  // ── File handler ──────────────────────────────────────────────────────
-  // Files a LOCKED report into the Cara filing cabinet (POST …/file). The
-  // button existed with no handler; the endpoint has existed all along.
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [filedPath, setFiledPath] = useState<string | null>(null);
-  async function handleFileReport() {
-    if (!report) return;
-    setStatusLoading(true);
-    setFileError(null);
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/file`, { method: "POST" });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json.ok) {
-        setFiledPath(json.filingPath ?? "the filing cabinet");
-      } else {
-        setFileError(json.error ?? `Filing failed (${res.status})`);
-      }
-    } catch (err) {
-      setFileError(err instanceof Error ? err.message : "Filing failed");
-    } finally {
-      setStatusLoading(false);
-    }
-  }
-
-  // ── Rewrite handler ───────────────────────────────────────────────────
-
-  async function handleRewrite(sectionId: string, audience: ReportAudience) {
-    setRewritingSection(sectionId);
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/rewrite`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sectionId, audience }),
-      });
-      const json = await res.json();
-      if (json.ok && json.data?.content) {
-        setSections((prev) =>
-          prev.map((s) =>
-            s.id === sectionId ? { ...s, content: json.data.content } : s,
-          ),
-        );
-      }
-    } catch (err) {
-      console.error("[cara/reports] Rewrite error:", err);
-    } finally {
-      setRewritingSection(null);
-    }
-  }
-
-  // ── Action accept/reject handler ──────────────────────────────────────
-
-  async function handleActionDecision(
-    actionId: string,
-    decision: "accept" | "reject",
-  ) {
-    try {
-      const res = await fetch(`/api/cara/reports/${reportId}/actions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ actionId, decision }),
-      });
-      const json = await res.json();
-      if (json.ok) {
-        setActions((prev) =>
-          prev.map((a) =>
-            a.id === actionId
-              ? {
-                  ...a,
-                  status: decision === "accept" ? "accepted" : "dismissed",
-                }
-              : a,
-          ),
-        );
-      }
-    } catch (err) {
-      console.error("[cara/reports] Action decision error:", err);
-    }
-  }
+  const refresh = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: key, exact: true }),
+    queryClient.invalidateQueries({ queryKey: ["cara-reports"] }),
+  ]);
+  const move = useMutation({
+    mutationFn: ({ step, body = {} }: { step: "approve" | "lock" | "file"; body?: Record<string, unknown> }) =>
+      api.post(`${at}/${step}`, body),
+    onSuccess: () => { setSendBackReason(null); return refresh(); },
+  });
+  const addToReg45 = useMutation({
+    mutationFn: () => api.post(`${at}/reg45`, {}),
+    onSuccess: () => router.push("/cara/reg45"),
+  });
+  const saveSection = useMutation({
+    mutationFn: (change: { sectionId: string; content: string }) => api.put(at, { action: "update_section", ...change }),
+    onSuccess: () => { setEditing(null); return refresh(); },
+  });
+  const rewrite = useMutation({
+    mutationFn: (change: { sectionId: string; audience: ReportAudience }) => api.post(`${at}/rewrite`, change),
+    onSuccess: refresh,
+  });
+  const decideAction = useMutation({
+    mutationFn: (change: { actionId: string; decision: "accept" | "reject" }) => api.post(`${at}/actions`, change),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [...key, "actions"] }),
+  });
+  const statusLoading = move.isPending || addToReg45.isPending;
 
   // ── Evidence toggle ───────────────────────────────────────────────────
 
@@ -428,9 +209,9 @@ export default function CaraReportDetailPage({
     );
   }
 
-  if (error || !report) {
+  if (!data) {
     return (
-      <PageShell title="Report Not Found" subtitle="">
+      <PageShell title="Report Not Opened" subtitle="">
         <Link
           href="/cara/reports"
           className="inline-flex items-center gap-1.5 text-xs text-[var(--cs-text-muted)] hover:text-blue-600 mb-6 transition-colors"
@@ -442,7 +223,7 @@ export default function CaraReportDetailPage({
           <CardContent className="py-12 text-center">
             <AlertCircle className="h-8 w-8 text-red-400 mx-auto mb-3" />
             <p className="text-sm text-[var(--cs-text-muted)] font-medium">
-              {error ?? "This report could not be found."}
+              {errorMessage(error, "This report could not be found.")}
             </p>
           </CardContent>
         </Card>
@@ -450,8 +231,12 @@ export default function CaraReportDetailPage({
     );
   }
 
-  const overallConfidence = report.overall_confidence_score ?? 0;
-  const childName = CHILD_NAMES[report.child_id] ?? report.child_id;
+  const { report, sections, evidence } = data;
+  const overallConfidence = report.overall_confidence_score;
+  const childName = childNameOf(report.child_id);
+  const open = report.status === "draft" || report.status === "pending_review" || report.status === "rejected";
+  const canWrite = caraCan(role, "cara.generate_drafts");
+  const canDecide = caraCan(role, "cara.approve_outputs");
 
   return (
     <PageShell
@@ -479,7 +264,7 @@ export default function CaraReportDetailPage({
                     {REPORT_TYPE_LABELS[report.report_type]}
                   </Badge>
                   <Badge
-                    variant={statusBadgeVariant(report.status)}
+                    variant={reportStatusVariant(report.status)}
                     className="text-xs"
                   >
                     {REPORT_STATUS_LABELS[report.status]}
@@ -513,23 +298,25 @@ export default function CaraReportDetailPage({
                   <span
                     className={cn(
                       "font-bold tabular-nums",
-                      overallConfidence >= 75
+                      overallConfidence === null
+                        ? "text-[var(--cs-text-muted)]"
+                        : overallConfidence >= 75
                         ? "text-emerald-700"
                         : overallConfidence >= 50
                           ? "text-amber-700"
                           : "text-red-700",
                     )}
                   >
-                    {overallConfidence}%
+                    {overallConfidence === null ? "Not scored" : `${overallConfidence}%`}
                   </span>
                 </div>
                 <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                   <div
                     className={cn(
                       "h-full rounded-full transition-all",
-                      confidenceBarColour(overallConfidence),
+                      confidenceBarColour(overallConfidence ?? 0),
                     )}
-                    style={{ width: `${overallConfidence}%` }}
+                    style={{ width: `${overallConfidence ?? 0}%` }}
                   />
                 </div>
               </div>
@@ -554,7 +341,7 @@ export default function CaraReportDetailPage({
             );
             const isEvidenceExpanded = expandedEvidence.has(section.id);
             const needsManagerReview =
-              section.evidence_status === "manager_input_required";
+              section.evidence_status === "manager_input_required" && !section.manager_edited;
 
             return (
               <Card key={section.id}>
@@ -573,9 +360,32 @@ export default function CaraReportDetailPage({
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {/* Section content */}
-                  <div className="prose prose-sm max-w-none text-[var(--cs-text-secondary)] whitespace-pre-wrap">
-                    {section.content}
-                  </div>
+                  {editing?.sectionId === section.id ? (
+                    <div className="space-y-2">
+                      <Textarea
+                        aria-label={section.title}
+                        rows={8}
+                        value={editing.content}
+                        onChange={(e) => setEditing({ ...editing, content: e.target.value })}
+                      />
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          disabled={!editing.content.trim() || saveSection.isPending}
+                          onClick={() => saveSection.mutate(editing)}
+                        >
+                          {saveSection.isPending ? "Saving…" : "Save section"}
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={saveSection.isPending} onClick={() => setEditing(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="prose prose-sm max-w-none text-[var(--cs-text-secondary)] whitespace-pre-wrap">
+                      {section.content}
+                    </div>
+                  )}
 
                   {/* Manager review notice */}
                   {needsManagerReview && (
@@ -627,13 +437,23 @@ export default function CaraReportDetailPage({
 
                   {/* Action buttons */}
                   <div className="flex items-center gap-2 pt-1">
-                    <RewriteDropdown
-                      sectionId={section.id}
-                      isRewriting={rewritingSection === section.id}
-                      onRewrite={(audience) =>
-                        handleRewrite(section.id, audience)
-                      }
-                    />
+                    {open && canWrite && editing?.sectionId !== section.id && (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-xs gap-1.5"
+                          onClick={() => setEditing({ sectionId: section.id, content: section.content ?? "" })}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </Button>
+                        <RewriteDropdown
+                          isRewriting={rewrite.isPending && rewrite.variables.sectionId === section.id}
+                          onRewrite={(audience) => rewrite.mutate({ sectionId: section.id, audience })}
+                        />
+                      </>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -713,17 +533,26 @@ export default function CaraReportDetailPage({
                   Current status:
                 </span>
                 <Badge
-                  variant={statusBadgeVariant(report.status)}
+                  variant={reportStatusVariant(report.status)}
                   className="text-xs"
                 >
                   {REPORT_STATUS_LABELS[report.status]}
                 </Badge>
               </div>
 
-              {report.status === "draft" && (
+              {report.status === "rejected" && (
+                <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                  Sent back by {nameOf(report.reviewed_by)}: {report.rejection_reason}
+                </p>
+              )}
+              {report.approved_by && (
+                <p className="text-xs text-[var(--cs-text-muted)]">Approved by {nameOf(report.approved_by)}</p>
+              )}
+
+              {(report.status === "draft" || report.status === "rejected") && canWrite && (
                 <Button
                   size="sm"
-                  onClick={handleSubmitForReview}
+                  onClick={() => move.mutate({ step: "approve", body: { decision: "submit" } })}
                   disabled={statusLoading}
                   className="w-full gap-1.5"
                 >
@@ -736,11 +565,15 @@ export default function CaraReportDetailPage({
                 </Button>
               )}
 
-              {report.status === "pending_review" && (
+              {!canDecide && report.status !== "draft" && report.status !== "rejected" && (
+                <p className="text-xs text-[var(--cs-text-muted)]">The next step is a manager&apos;s.</p>
+              )}
+
+              {report.status === "pending_review" && canDecide && sendBackReason === null && (
                 <div className="space-y-2">
                   <Button
                     size="sm"
-                    onClick={handleApprove}
+                    onClick={() => move.mutate({ step: "approve", body: { decision: "approve" } })}
                     disabled={statusLoading}
                     className="w-full gap-1.5 bg-emerald-600 hover:bg-emerald-700"
                   >
@@ -754,24 +587,45 @@ export default function CaraReportDetailPage({
                   <Button
                     size="sm"
                     variant="destructive"
-                    onClick={handleReject}
+                    onClick={() => setSendBackReason("")}
                     disabled={statusLoading}
                     className="w-full gap-1.5"
                   >
-                    {statusLoading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <XCircle className="h-3.5 w-3.5" />
-                    )}
+                    <XCircle className="h-3.5 w-3.5" />
                     Reject
                   </Button>
                 </div>
               )}
 
-              {report.status === "approved" && (
+              {report.status === "pending_review" && canDecide && sendBackReason !== null && (
+                <div className="space-y-2">
+                  <Label htmlFor="send-back-reason" className="text-xs">What needs changing? *</Label>
+                  <Textarea
+                    id="send-back-reason"
+                    rows={3}
+                    value={sendBackReason}
+                    onChange={(e) => setSendBackReason(e.target.value)}
+                  />
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={statusLoading || !sendBackReason.trim()}
+                      onClick={() => move.mutate({ step: "approve", body: { decision: "reject", reason: sendBackReason } })}
+                    >
+                      {statusLoading ? "Saving…" : "Send back"}
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={statusLoading} onClick={() => setSendBackReason(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {report.status === "approved" && canDecide && (
                 <Button
                   size="sm"
-                  onClick={handleLock}
+                  onClick={() => move.mutate({ step: "lock" })}
                   disabled={statusLoading}
                   className="w-full gap-1.5 bg-violet-600 hover:bg-violet-700"
                 >
@@ -784,15 +638,15 @@ export default function CaraReportDetailPage({
                 </Button>
               )}
 
-              {report.status === "locked" && (
+              {report.status === "locked" && canDecide && (
                 <div className="space-y-2">
                   <Button
                     size="sm"
-                    onClick={handleAddToReg45}
+                    onClick={() => addToReg45.mutate()}
                     disabled={statusLoading}
                     className="w-full gap-1.5"
                   >
-                    {statusLoading ? (
+                    {addToReg45.isPending ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Scale className="h-3.5 w-3.5" />
@@ -802,15 +656,16 @@ export default function CaraReportDetailPage({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={statusLoading || !!filedPath}
-                    onClick={handleFileReport}
+                    disabled={statusLoading || !!report.filed_document_id}
+                    onClick={() => move.mutate({ step: "file" })}
                     className="w-full gap-1.5"
                   >
                     <FileText className="h-3.5 w-3.5" />
-                    {filedPath ? "Filed" : "File Report"}
+                    {report.filed_document_id ? "Filed" : "File Report"}
                   </Button>
-                  {filedPath && <p className="text-[11px] text-emerald-700">Filed to {filedPath}.</p>}
-                  {fileError && <p className="text-[11px] text-red-600">Not filed — {fileError}</p>}
+                  {report.filed_document_id && (
+                    <p className="text-[11px] text-emerald-700">In the filing cabinet as &ldquo;{report.title}&rdquo;.</p>
+                  )}
                 </div>
               )}
             </CardContent>
@@ -841,7 +696,11 @@ export default function CaraReportDetailPage({
             </CardHeader>
             {challengeExpanded && (
               <CardContent className="space-y-2">
-                {challenges.length === 0 ? (
+                {challengeRead.error ? (
+                  <FeedError error={challengeRead.error} />
+                ) : challengeRead.isLoading ? (
+                  <p className="text-xs text-[var(--cs-text-muted)]">Checking the report…</p>
+                ) : challenges.length === 0 ? (
                   <p className="text-xs text-[var(--cs-text-muted)]">
                     No challenges raised for this report.
                   </p>
@@ -906,7 +765,11 @@ export default function CaraReportDetailPage({
             </CardHeader>
             {actionsExpanded && (
               <CardContent className="space-y-2">
-                {actions.length === 0 ? (
+                {actionsRead.error ? (
+                  <FeedError error={actionsRead.error} />
+                ) : actionsRead.isLoading ? (
+                  <p className="text-xs text-[var(--cs-text-muted)]">Looking for follow-up actions…</p>
+                ) : actions.length === 0 ? (
                   <p className="text-xs text-[var(--cs-text-muted)]">
                     No suggested actions for this report.
                   </p>
@@ -932,14 +795,13 @@ export default function CaraReportDetailPage({
                           {action.action_description}
                         </p>
                       )}
-                      {action.status === "suggested" && (
+                      {action.status === "suggested" && canDecide && (
                         <div className="flex items-center gap-2">
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() =>
-                              handleActionDecision(action.id, "accept")
-                            }
+                            disabled={decideAction.isPending}
+                            onClick={() => decideAction.mutate({ actionId: action.id, decision: "accept" })}
                             className="text-[10px] h-6 px-2 gap-1"
                           >
                             <CheckCircle2 className="h-3 w-3 text-emerald-600" />
@@ -948,9 +810,8 @@ export default function CaraReportDetailPage({
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() =>
-                              handleActionDecision(action.id, "reject")
-                            }
+                            disabled={decideAction.isPending}
+                            onClick={() => decideAction.mutate({ actionId: action.id, decision: "reject" })}
                             className="text-[10px] h-6 px-2 gap-1"
                           >
                             <XCircle className="h-3 w-3 text-red-500" />
@@ -959,9 +820,12 @@ export default function CaraReportDetailPage({
                         </div>
                       )}
                       {action.status === "accepted" && (
-                        <Badge variant="success" className="text-[10px]">
-                          Accepted
-                        </Badge>
+                        <span className="flex items-center gap-2 text-[10px]">
+                          <Badge variant="success" className="text-[10px]">Accepted</Badge>
+                          {action.linked_task_id && (
+                            <Link href={`/tasks/${action.linked_task_id}`} className="text-blue-700 hover:underline">Open the task</Link>
+                          )}
+                        </span>
                       )}
                       {action.status === "dismissed" && (
                         <Badge variant="secondary" className="text-[10px]">
@@ -1051,7 +915,6 @@ function RewriteDropdown({
   isRewriting,
   onRewrite,
 }: {
-  sectionId: string;
   isRewriting: boolean;
   onRewrite: (audience: ReportAudience) => void;
 }) {

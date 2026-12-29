@@ -65,7 +65,7 @@ export function HomeCaseFileAuditQualityIntelligenceCard() {
             <FolderSearch className={cn("h-4 w-4", isAlert ? "text-[--cs-risk]" : "text-slate-600")} />
             <span className="text-slate-900 font-bold">Case File Audit</span>
             <span className={cn("text-[10px] font-bold px-2 py-0.5 rounded-full border", ratingStyle.bg, ratingStyle.text, ratingStyle.border)}>{ratingStyle.label}</span>
-            {d.audit_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{d.audit_score}%</span>}
+            {d.audit_rating !== "insufficient_data" && <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.audit_score)}</span>}
           </CardTitle>
         </div>
         <p className="text-xs text-muted-foreground mt-1">{d.headline}</p>
@@ -79,7 +79,7 @@ export function HomeCaseFileAuditQualityIntelligenceCard() {
               <p className="text-[9px] text-muted-foreground">Audited</p>
             </div>
             <div className={cn("text-center rounded-lg p-1.5", (d.average_audit_score ?? 0) >= 85 ? "bg-green-50" : (d.average_audit_score ?? 0) >= 70 ? "bg-amber-50" : "bg-red-50")}>
-              <p className={cn("text-sm font-bold tabular-nums", (d.average_audit_score ?? 0) >= 85 ? "text-[--cs-success]" : (d.average_audit_score ?? 0) >= 70 ? "text-[--cs-warning]" : "text-[--cs-risk]")}>{d.average_audit_score}%</p>
+              <p className={cn("text-sm font-bold tabular-nums", (d.average_audit_score ?? 0) >= 85 ? "text-[--cs-success]" : (d.average_audit_score ?? 0) >= 70 ? "text-[--cs-warning]" : "text-[--cs-risk]")}>{formatRate(d.average_audit_score)}</p>
               <p className="text-[9px] text-muted-foreground">Avg Score</p>
             </div>
             <div className={cn("text-center rounded-lg p-1.5", (d.green_rag_rate ?? 0) >= 80 ? "bg-green-50" : (d.green_rag_rate ?? 0) >= 60 ? "bg-amber-50" : "bg-red-50")}>

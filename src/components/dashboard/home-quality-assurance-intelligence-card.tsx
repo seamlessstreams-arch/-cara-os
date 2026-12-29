@@ -108,7 +108,7 @@ export function HomeQualityAssuranceIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.qa_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.qa_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.qa_score)}</span>
             )}
           </CardTitle>
         </div>

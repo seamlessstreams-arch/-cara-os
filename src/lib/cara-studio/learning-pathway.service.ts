@@ -64,7 +64,7 @@ export async function generateStaffPathway(staffId: string): Promise<StaffLearni
     .eq("id", staffId)
     .single();
 
-  if (staffErr || !staff) return getDemoPathway(staffId);
+  if (staffErr) throw staffErr;
 
   // Look up incidents where staff was involved (for practice themes)
   const { data: incidents } = await sb.from("incidents")
@@ -118,7 +118,7 @@ export async function getLearningPathwaySummary(): Promise<LearningPathwaySummar
     .eq("is_active", true)
     .limit(30);
 
-  if (error || !staffList) return getDemoSummary();
+  if (error) throw error;
 
   const pathways: StaffLearningPathway[] = [];
   for (const s of staffList as Array<{ id: string; full_name: string; role: string }>) {

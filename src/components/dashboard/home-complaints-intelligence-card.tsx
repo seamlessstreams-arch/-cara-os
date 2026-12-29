@@ -103,7 +103,7 @@ export function HomeComplaintsIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.complaints_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.complaints_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.complaints_score)}</span>
             )}
           </CardTitle>
         </div>
@@ -123,7 +123,7 @@ export function HomeComplaintsIntelligenceCard() {
                   (d.response_profile.within_10_days_rate ?? 0) >= 80 ? "text-[--cs-success]" :
                   (d.response_profile.within_10_days_rate ?? 0) >= 60 ? "text-[--cs-warning]" : "text-[--cs-risk]"
                 )}>
-                  {d.response_profile.within_10_days_rate}%
+                  {formatRate(d.response_profile.within_10_days_rate)}
                 </p>
               </div>
               <p className="text-[10px] text-muted-foreground">&lt;10 days</p>

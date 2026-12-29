@@ -7,10 +7,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { storageFailure } from "@/lib/http/storage-error";
 import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import { checkCaraAccess, type CaraRole } from "@/lib/cara/cara-permissions";
+import { appRoleToCaraRole, checkCaraAccess } from "@/lib/cara/cara-permissions";
 
 import { seedDay } from "@/lib/seed-date";
 import type { SB as LooseSupabase } from "@/lib/supabase/loose-client";
+import { getRequestIdentity } from "@/lib/auth-guard";
 function loose(client: ReturnType<typeof createServerClient>): LooseSupabase {
   return client as unknown as LooseSupabase;
 }
@@ -29,25 +30,19 @@ export interface PendingOutput {
 }
 
 export async function GET(req: NextRequest) {
+  // Who is asking comes from the sign-in, never from the address.
+  const identity = await getRequestIdentity(req);
+  if (identity instanceof NextResponse) return identity;
   const url = new URL(req.url);
-  const actorUserId = url.searchParams.get("actorUserId") ?? "";
-  const actorRole = (url.searchParams.get("actorRole") ?? "none") as CaraRole;
-  const homeId = url.searchParams.get("homeId") ?? undefined;
+  const homeId = identity.homeId ?? undefined;
   const limit = Math.min(
     Number.parseInt(url.searchParams.get("limit") ?? "50", 10) || 50,
     200,
   );
 
-  if (!actorUserId) {
-    return NextResponse.json(
-      { error: "actorUserId query param is required" },
-      { status: 400 },
-    );
-  }
-
   // Require approve permission to view the pending queue
   const access = checkCaraAccess(
-    { userId: actorUserId, role: actorRole, homeId },
+    { userId: identity.userId, role: appRoleToCaraRole(identity.role), homeId },
     { permission: "cara.approve_outputs", homeId },
   );
   if (!access.allowed) {
@@ -70,17 +65,15 @@ export async function GET(req: NextRequest) {
   // Fetch outputs in pending statuses
   const { data, error } = await ((supabase.from("cara_outputs")))
     .select(
-      "id, request_id, generated_text, confidence, status, guardrail_flagged, guardrail_summary, created_at, cara_requests(command_id, user_id)",
+      "id, request_id, generated_text, edited_text, confidence, status, created_at, cara_requests(command_id, user_id)",
     )
     .in("status", ["draft", "edited", "submitted_for_approval"])
     .order("created_at", { ascending: false })
     .limit(limit);
 
   if (error) {
-      // A failed read is not an absence of records, and it is certainly not
-      // these invented ones. The table has no migration, so on live this is
-      // the path that runs — it used to answer with demo content that the
-      // page renders exactly as it renders real data.
+    // A failed read is not an absence of records, and it is certainly not the
+    // demo's invented ones, which the page can't tell from real data.
     return storageFailure("Cara pending approvals", error);
   }
 
@@ -89,11 +82,10 @@ export async function GET(req: NextRequest) {
     id: string;
     request_id: string;
     generated_text: string | null;
+    edited_text: string | null;
     confidence: string | null;
     status: string;
     created_at: string;
-    guardrail_flagged: boolean | null;
-    guardrail_summary: string | null;
     cara_requests?: { command_id?: string; user_id?: string } | { command_id?: string; user_id?: string }[];
   }
   const outputs: PendingOutput[] = (((data) as PendingRow[] | null) ?? []).map((row) => {
@@ -106,13 +98,14 @@ export async function GET(req: NextRequest) {
     id: row.id,
     requestId: row.request_id,
     commandId: request?.command_id ?? "unknown",
-    generatedText: row.generated_text ?? "",
+    generatedText: row.edited_text ?? row.generated_text ?? "",
     confidence: row.confidence ?? "medium",
     status: row.status,
     userId: request?.user_id ?? "",
     createdAt: row.created_at,
-    guardrailFlagged: row.guardrail_flagged ?? false,
-    guardrailSummary: row.guardrail_summary ?? null,
+    // The safety check's result is shown when the text is written; it isn't stored.
+    guardrailFlagged: false,
+    guardrailSummary: null,
     };
   });
 

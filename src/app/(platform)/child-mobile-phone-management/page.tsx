@@ -343,7 +343,7 @@ export default function ChildMobilePhoneManagementPage() {
                   ) : (
                     <div className="bg-white rounded-lg p-3 border">
                       <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Apps Installed</p>
-                      <p className="text-sm text-muted-foreground italic">No apps — basic feature phone (calls and texts only)</p>
+                      <p className="text-sm text-muted-foreground italic">No apps recorded</p>
                     </div>
                   )}
 

@@ -99,7 +99,7 @@ function useCompleteTask() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Complete task"),
+    onError: (err) => careToast.actionFailed("Complete task", err),
   });
 }
 
@@ -119,7 +119,7 @@ function useSignOffTask() {
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: () => careToast.actionFailed("Sign off task"),
+    onError: (err) => careToast.actionFailed("Sign off task", err),
   });
 }
 
@@ -415,6 +415,8 @@ export default function TaskDetailPage() {
     cancelTask.mutate({ id: task!.id }, { onSuccess: () => router.push("/tasks") });
   }
 
+  const createdBy = task.created_by === "system" ? "Cara" : task.created_by ? getStaffName(task.created_by) : "Not recorded";
+
   return (
     <PageShell
       title={editing ? "Editing Task" : task.title}
@@ -683,8 +685,8 @@ export default function TaskDetailPage() {
                   )}
                   <Field label="Created By">
                     <div className="flex items-center gap-2">
-                      <Avatar name={getStaffName(task.created_by)} size="sm" />
-                      <span className="text-sm text-[var(--cs-text-secondary)]">{getStaffName(task.created_by)}</span>
+                      <Avatar name={createdBy} size="sm" />
+                      <span className="text-sm text-[var(--cs-text-secondary)]">{createdBy}</span>
                     </div>
                   </Field>
                 </dl>
@@ -724,9 +726,9 @@ export default function TaskDetailPage() {
                     </Link>
                   )}
                   {task.linked_incident_id && (
-                    <Link href={`/incidents`} className="flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2 hover:bg-red-100 transition-colors">
+                    <Link href={`/incidents/${task.linked_incident_id}`} className="flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2 hover:bg-red-100 transition-colors">
                       <AlertTriangle className="h-4 w-4 text-red-500 shrink-0" />
-                      <span className="text-xs font-medium text-red-700 flex-1">{task.linked_incident_id.replace("inc_", "INC-")}</span>
+                      <span className="text-xs font-medium text-red-700 flex-1">Linked incident</span>
                       <ChevronRight className="h-3.5 w-3.5 text-red-400" />
                     </Link>
                   )}
@@ -822,7 +824,6 @@ export default function TaskDetailPage() {
               <span>ID: <code className="font-mono text-[var(--cs-text-muted)]">{task.id}</code></span>
               <span>Created: {formatDate(task.created_at)}</span>
               <span>Updated: {formatDate(task.updated_at)}</span>
-              <span>Home: {task.home_id}</span>
             </div>
           </CardContent>
         </Card>

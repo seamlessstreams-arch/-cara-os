@@ -29,7 +29,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn, todayStr } from "@/lib/utils";
+import { ChildSelect } from "@/components/young-people/child-select";
+import { useAuthContext } from "@/contexts/auth-context";
+import { api } from "@/hooks/use-api";
+import { usePermissions } from "@/hooks/use-permissions";
+import { currentUserId } from "@/lib/auth/current-user";
+import { errorMessage } from "@/lib/http/error-message";
+import { APP_ROLE_LABELS, PERMISSIONS, type AppRole } from "@/lib/permissions";
+import { getStaffName } from "@/lib/seed-data";
+import { cn, formatDateTime, todayStr } from "@/lib/utils";
 import {
   Sparkles,
   Loader2,
@@ -62,6 +70,16 @@ const RECORD_TYPES = [
   { value: "child_correspondence", label: "Child correspondence" },
   { value: "other", label: "Other" },
 ] as const;
+
+type Decision = "approve" | "edit" | "reject" | "request_rewrite" | "shared_with_child";
+
+const RECORDED: Record<Decision, string> = {
+  approve: "Approved",
+  edit: "Your wording is saved. It is still a draft",
+  reject: "Rejected",
+  request_rewrite: "Rewrite requested",
+  shared_with_child: "Recorded as shared with the child",
+};
 
 const THEME_LABEL: Record<string, string> = {
   safety: "Safety",
@@ -189,7 +207,6 @@ export default function VoiceOfChildPage() {
   const [childPseudonym, setChildPseudonym] = useState("");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
-  const [actorUserId, setActorUserId] = useState("manager_demo_user");
   const [records, setRecords] = useState<SourceRecordInput[]>([emptyRecord()]);
 
   // ─── Engine state ──────────────────────────────────────────────────────────
@@ -205,7 +222,13 @@ export default function VoiceOfChildPage() {
   const [rewriteInstructions, setRewriteInstructions] = useState("");
   const [decisionPending, setDecisionPending] = useState<null | string>(null);
   const [decisionMessage, setDecisionMessage] = useState<string | null>(null);
-  const [auditTrail, setAuditTrail] = useState<AuditEntry[]>([]);
+  const [status, setStatus] = useState("draft");
+  /** Null when it could not be loaded. */
+  const [auditTrail, setAuditTrail] = useState<AuditEntry[] | null>([]);
+  const { currentUser } = useAuthContext();
+  const { can } = usePermissions();
+  /** Approved and rejected are final, and only a manager decides. */
+  const locked = decisionPending !== null || status === "approved" || status === "rejected" || !can(PERMISSIONS.ADD_OVERSIGHT);
 
   const validRecords = useMemo(
     () =>
@@ -216,7 +239,7 @@ export default function VoiceOfChildPage() {
   );
 
   const canSubmit = useMemo(
-    () => childId.trim().length > 0 && validRecords.length > 0,
+    () => childId.length > 0 && validRecords.length > 0,
     [childId, validRecords],
   );
 
@@ -235,33 +258,25 @@ export default function VoiceOfChildPage() {
     setError(null);
     setResult(null);
     setDecisionMessage(null);
+    setStatus("draft");
+    setEditing(false);
+    setRejectionReason("");
+    setRewriteInstructions("");
     setAuditTrail([]);
     try {
-      const res = await fetch("/api/cara/voice-of-child", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          childId: childId.trim(),
-          childPseudonym: childPseudonym.trim() || undefined,
-          periodStart: periodStart || undefined,
-          periodEnd: periodEnd || undefined,
-          records: validRecords,
-          actorUserId,
-        }),
+      const { data } = await api.post<{ data: AnalysisResult }>("/api/cara/voice-of-child", {
+        childId,
+        childPseudonym: childPseudonym.trim() || undefined,
+        periodStart: periodStart || undefined,
+        periodEnd: periodEnd || undefined,
+        records: validRecords,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Engine error");
-      } else {
-        setResult(data.data);
-        setEditedNarrative(data.data.summary.narrativeDraft);
-        setEditedOfsted(data.data.summary.ofstedSummary);
-        if (data.data.persisted && data.data.summaryId) {
-          await loadAudit(data.data.summaryId);
-        }
-      }
+      setResult(data);
+      setEditedNarrative(data.summary.narrativeDraft);
+      setEditedOfsted(data.summary.ofstedSummary);
+      if (data.summaryId) await loadAudit(data.summaryId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setAnalysing(false);
     }
@@ -269,32 +284,24 @@ export default function VoiceOfChildPage() {
 
   async function loadAudit(summaryId: string) {
     try {
-      const res = await fetch(`/api/cara/voice-of-child?id=${summaryId}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      const entries: AuditEntry[] | undefined = data.data?.voice_summary_audit_log;
-      if (Array.isArray(entries)) setAuditTrail(entries);
+      const { data } = await api.get<{ data: { voice_summary_audit_log: AuditEntry[] } }>(
+        `/api/cara/voice-of-child?id=${summaryId}`,
+      );
+      setAuditTrail(data.voice_summary_audit_log);
     } catch {
-      // non-fatal
+      setAuditTrail(null);
     }
   }
 
-  async function decide(decision: "approve" | "edit" | "reject" | "request_rewrite") {
+  async function decide(decision: Decision) {
     if (!result?.summaryId) {
-      setDecisionMessage(
-        "Persistence is not active in this environment — decisions cannot be audit-logged. Configure Supabase to enable.",
-      );
+      setDecisionMessage("Decisions are not kept in the demo.");
       return;
     }
     setDecisionPending(decision);
     setDecisionMessage(null);
     try {
-      const body: Record<string, unknown> = {
-        summaryId: result.summaryId,
-        decision,
-        actorUserId,
-        actorRole: "registered_manager",
-      };
+      const body: Record<string, unknown> = { summaryId: result.summaryId, decision };
       if ((decision === "approve" || decision === "edit") && editing) {
         body.editedNarrative = editedNarrative;
         body.editedOfstedSummary = editedOfsted;
@@ -302,34 +309,18 @@ export default function VoiceOfChildPage() {
       if (decision === "reject") body.rejectionReason = rejectionReason.trim();
       if (decision === "request_rewrite")
         body.rewriteInstructions = rewriteInstructions.trim();
-      const res = await fetch("/api/cara/voice-of-child", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setDecisionMessage(data.error ?? "Decision failed");
-      } else {
-        setDecisionMessage(`Recorded: ${decision.replace(/_/g, " ")}.`);
-        if (result.summaryId) await loadAudit(result.summaryId);
-      }
+      const { data, not_updated } = await api.patch<{ data: { draft: { status: string } }; not_updated: string[] }>(
+        "/api/cara/voice-of-child", body,
+      );
+      setDecisionMessage([`${RECORDED[decision]}.`, ...not_updated].join(" "));
+      setStatus(data.draft.status);
+      if (decision === "approve" || decision === "edit") setEditing(false);
+      await loadAudit(result.summaryId);
     } catch (e) {
-      setDecisionMessage(e instanceof Error ? e.message : String(e));
+      setDecisionMessage(errorMessage(e));
     } finally {
       setDecisionPending(null);
     }
-  }
-
-  async function markSharedWithChild() {
-    // Special event — uses the same PATCH route conceptually but is just an
-    // audit event, not a state change. We post directly to GET-then-write
-    // pattern via a synthetic edit (no body changes). For now we surface a
-    // hint — the canonical path is for the manager to log it via the audit
-    // system once we wire a dedicated /share endpoint.
-    setDecisionMessage(
-      "To formally log 'Shared with child', record the date on the child's file and add an event to the audit log (event_type: 'shared_with_child'). Action item is included in the suggested actions list.",
-    );
   }
 
   const summary = result?.summary;
@@ -360,8 +351,8 @@ export default function VoiceOfChildPage() {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label htmlFor="d4de-child-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Child ID *</label>
-              <Input id="d4de-child-id" value={childId} onChange={(e) => setChildId(e.target.value)} placeholder="e.g. yp_casey" />
+              <label htmlFor="d4de-child-id" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Child *</label>
+              <ChildSelect id="d4de-child-id" value={childId} onChange={setChildId} includeFormer />
             </div>
             <div>
               <label htmlFor="d4de-child-reference-pseudonym" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Child reference (pseudonym)</label>
@@ -374,12 +365,6 @@ export default function VoiceOfChildPage() {
             <div>
               <label htmlFor="d4de-period-end" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">Period end</label>
               <Input id="d4de-period-end" type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
-            </div>
-            <div className="lg:col-span-4">
-              <label htmlFor="d4de-actor-user-id-your-sign-in-for-aud" className="block text-xs font-semibold text-[var(--cs-text-secondary)] mb-1">
-                Actor user ID (your sign-in for audit log)
-              </label>
-              <Input id="d4de-actor-user-id-your-sign-in-for-aud" value={actorUserId} onChange={(e) => setActorUserId(e.target.value)} />
             </div>
           </div>
         </CardContent>
@@ -745,10 +730,9 @@ export default function VoiceOfChildPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="text-xs text-[var(--cs-text-muted)]">
-                Acting as <span className="font-medium text-[var(--cs-text-secondary)]">{actorUserId}</span> ·
                 {result?.summaryId
-                  ? ` summary ${result.summaryId}`
-                  : " persistence not active — decisions cannot be audit-logged in this environment"}
+                  ? <>Your decision is recorded as <span className="font-medium text-[var(--cs-text-secondary)]">{getStaffName(currentUser?.id ?? currentUserId())}</span>.</>
+                  : "Decisions are not kept in the demo."}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -777,7 +761,7 @@ export default function VoiceOfChildPage() {
               <div className="flex flex-wrap gap-2">
                 <Button
                   onClick={() => decide("approve")}
-                  disabled={decisionPending !== null}
+                  disabled={locked}
                   className="gap-1.5 bg-emerald-600 hover:bg-emerald-700"
                 >
                   {decisionPending === "approve" ? (
@@ -790,7 +774,7 @@ export default function VoiceOfChildPage() {
                 <Button
                   variant="outline"
                   onClick={() => decide("edit")}
-                  disabled={decisionPending !== null || !editing}
+                  disabled={locked || !editing}
                   className="gap-1.5"
                   title={!editing ? "Toggle Edit on the narrative first" : undefined}
                 >
@@ -804,7 +788,7 @@ export default function VoiceOfChildPage() {
                 <Button
                   variant="outline"
                   onClick={() => decide("request_rewrite")}
-                  disabled={decisionPending !== null || rewriteInstructions.trim().length === 0}
+                  disabled={locked || rewriteInstructions.trim().length === 0}
                   className="gap-1.5"
                 >
                   {decisionPending === "request_rewrite" ? (
@@ -817,7 +801,7 @@ export default function VoiceOfChildPage() {
                 <Button
                   variant="outline"
                   onClick={() => decide("reject")}
-                  disabled={decisionPending !== null || rejectionReason.trim().length === 0}
+                  disabled={locked || rejectionReason.trim().length === 0}
                   className="gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
                 >
                   {decisionPending === "reject" ? (
@@ -829,7 +813,9 @@ export default function VoiceOfChildPage() {
                 </Button>
                 <Button
                   variant="outline"
-                  onClick={markSharedWithChild}
+                  onClick={() => decide("shared_with_child")}
+                  disabled={status !== "approved" || decisionPending !== null}
+                  title={status !== "approved" ? "Approve the summary first" : undefined}
                   className="gap-1.5 ml-auto border-[var(--cs-cara-gold-soft)] text-[var(--cs-cara-gold)] hover:bg-[var(--cs-cara-gold-bg)]"
                 >
                   <Share2 className="h-4 w-4" />
@@ -852,10 +838,10 @@ export default function VoiceOfChildPage() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              {auditTrail.length === 0 ? (
-                <p className="text-xs text-[var(--cs-text-muted)]">
-                  No audit entries — either persistence is not configured, or no events have been logged yet.
-                </p>
+              {!auditTrail ? (
+                <p className="text-xs text-red-700">The history of this summary could not be loaded.</p>
+              ) : auditTrail.length === 0 ? (
+                <p className="text-xs text-[var(--cs-text-muted)]">Nothing recorded yet.</p>
               ) : (
                 <ol className="space-y-3">
                   {auditTrail.map((e) => (
@@ -865,12 +851,12 @@ export default function VoiceOfChildPage() {
                           {e.event_type.replace(/_/g, " ")}
                         </Badge>
                         <span className="text-xs text-[var(--cs-text-muted)]">
-                          {new Date(e.created_at).toLocaleString()}
+                          {formatDateTime(e.created_at)}
                         </span>
                       </div>
                       <div className="text-xs text-[var(--cs-text-secondary)]">
-                        {e.actor_user_id ? `by ${e.actor_user_id}` : "system"}
-                        {e.actor_role ? ` · ${e.actor_role}` : ""}
+                        {e.actor_user_id ? `by ${getStaffName(e.actor_user_id)}` : "system"}
+                        {e.actor_role ? ` · ${APP_ROLE_LABELS[e.actor_role as AppRole] ?? e.actor_role}` : ""}
                       </div>
                       {Object.keys(e.event_detail).length > 0 ? (
                         <pre className="mt-1 text-xs text-[var(--cs-text-muted)] bg-slate-50 rounded p-2 overflow-x-auto">

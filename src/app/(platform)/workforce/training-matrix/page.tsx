@@ -9,6 +9,7 @@
 
 import React, { useCallback, useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -168,14 +169,14 @@ function CategoryCompliance({
                     "h-full rounded-full transition-all",
                     (pct ?? 0) === 100 ? "bg-emerald-400" : (pct ?? 0) >= 70 ? "bg-amber-400" : "bg-red-400",
                   )}
-                  style={{ width: `${pct}%` }}
+                  style={{ width: `${pct ?? 0}%` }}
                 />
               </div>
               <span className={cn(
                 "text-[11px] font-bold tabular-nums w-10 text-right",
                 (pct ?? 0) === 100 ? "text-emerald-600" : (pct ?? 0) >= 70 ? "text-amber-600" : "text-red-600",
               )}>
-                {pct}%
+                {formatRate(pct)}
               </span>
             </div>
           );
@@ -228,7 +229,7 @@ function StaffCompliance({
                   "h-full rounded-full transition-all",
                   (s.pct ?? 0) === 100 ? "bg-emerald-400" : (s.pct ?? 0) >= 70 ? "bg-amber-400" : "bg-red-400",
                 )}
-                style={{ width: `${s.pct}%` }}
+                style={{ width: `${s.pct ?? 0}%` }}
               />
             </div>
             <span className={cn(
@@ -354,7 +355,7 @@ export default function TrainingMatrixPage() {
         const st = getStatusForCategory(s.id, cat.key);
         return st === "completed" || st === "exempt";
       }).length;
-      row._pct = `${mandatoryCategories.length > 0 ? Math.round((compliant / mandatoryCategories.length) * 100) : null}%`;
+      row._pct = `${formatRate(mandatoryCategories.length > 0 ? Math.round((compliant / mandatoryCategories.length) * 100) : null)}`;
       return row;
     }),
   [staff, getStatusForCategory]);
@@ -410,7 +411,7 @@ export default function TrainingMatrixPage() {
           {[
             {
               label: "Team Compliance",
-              value: `${teamCompliancePct}%`,
+              value: `${formatRate(teamCompliancePct)}`,
               colour: (teamCompliancePct ?? 0) === 100 ? "text-emerald-700" : (teamCompliancePct ?? 0) >= 80 ? "text-amber-700" : "text-red-700",
               bg: (teamCompliancePct ?? 0) === 100 ? "border-emerald-200 bg-emerald-50" : (teamCompliancePct ?? 0) >= 80 ? "" : "border-red-200 bg-red-50",
               icon: <BarChart3 className={cn("h-4 w-4", (teamCompliancePct ?? 0) === 100 ? "text-emerald-500" : (teamCompliancePct ?? 0) >= 80 ? "text-amber-500" : "text-red-500")} />,
@@ -469,7 +470,7 @@ export default function TrainingMatrixPage() {
           <div className="h-2 rounded-full bg-white/60 overflow-hidden">
             <div
               className={cn("h-full rounded-full transition-all", (teamCompliancePct ?? 0) === 100 ? "bg-emerald-400" : (teamCompliancePct ?? 0) >= 80 ? "bg-amber-400" : "bg-red-400")}
-              style={{ width: `${teamCompliancePct}%` }}
+              style={{ width: `${teamCompliancePct ?? 0}%` }}
             />
           </div>
         </div>
@@ -609,7 +610,7 @@ export default function TrainingMatrixPage() {
                           "text-xs font-bold tabular-nums",
                           (pct ?? 0) === 100 ? "text-emerald-600" : (pct ?? 0) >= 70 ? "text-amber-600" : "text-red-600",
                         )}>
-                          {pct}%
+                          {formatRate(pct)}
                         </span>
                       </td>
                     </tr>

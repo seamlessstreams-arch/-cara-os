@@ -3,7 +3,7 @@ import { dal } from "@/lib/db/dal";
 import { resolveCommsUser, auditComms } from "@/lib/comms/comms-service";
 import { isManagerRole } from "@/lib/comms/comms-access";
 import { isValidRetentionCategory } from "@/lib/comms/comms-governance";
-import { persistCommsMessage } from "@/lib/supabase/comms";
+import { saving } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 // those routes) — and bumps its retention so it is preserved while a matter is live.
 // Releasing lifts the freeze. The message body is never altered here; only the hold
 // + retention flags change. Every change is audited.
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const POST = saving("This hold", async (req: NextRequest, { params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params;
   const user = await resolveCommsUser(req);
   if (!isManagerRole(user.role)) {
@@ -51,7 +51,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     reason: body.reason ?? null,
     retention_category,
   });
-  if (updated) void persistCommsMessage(updated);
 
   return NextResponse.json({ data: updated });
-}
+});

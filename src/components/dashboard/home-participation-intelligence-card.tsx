@@ -109,7 +109,7 @@ export function HomeParticipationIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.participation_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.participation_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.participation_score)}</span>
             )}
           </CardTitle>
         </div>
@@ -193,7 +193,7 @@ export function HomeParticipationIntelligenceCard() {
             <div className="rounded border p-2 text-xs">
               <p className="font-medium text-slate-700 mb-1">Engagement</p>
               <div className="space-y-0.5 text-[10px] text-muted-foreground">
-                <p>Voice score: <span className={cn("font-medium", (d.engagement_profile.child_voice_score ?? 0) >= 70 ? "text-[--cs-success]" : "text-[--cs-warning]")}>{d.engagement_profile.child_voice_score}%</span></p>
+                <p>Voice score: <span className={cn("font-medium", (d.engagement_profile.child_voice_score ?? 0) >= 70 ? "text-[--cs-success]" : "text-[--cs-warning]")}>{formatRate(d.engagement_profile.child_voice_score)}</span></p>
                 <p>Feedback: <span className="font-medium text-slate-600">{d.meeting_profile.avg_feedback_per_meeting}/meeting</span></p>
                 <p>Total actions: <span className="font-medium text-slate-600">{d.engagement_profile.total_new_actions}</span></p>
               </div>

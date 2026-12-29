@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { tenantHomeId } from "@/lib/supabase/tenant";
-import { db } from "@/lib/db/store";
 import { dal } from "@/lib/db/dal";
 import { resolveCommsUser, auditComms } from "@/lib/comms/comms-service";
 import { canViewChannel, canPostChannel, type CommsUser } from "@/lib/comms/comms-access";
-import { persistCommsMessage } from "@/lib/supabase/comms";
+import { saving } from "@/lib/http/storage-error";
+import { logRecordingFailure } from "@/lib/supabase/recording";
 import { sendPushToUser } from "@/lib/push/web-push";
 import type { CommsMessage, CommsMessageEnriched } from "@/types/comms";
 import { readJsonBody } from "@/lib/http/read-json";
@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/v1/comms/messages  → send a message (access-checked, audited, write-through).
-export async function POST(req: NextRequest) {
+export const POST = saving("This message", async (req: NextRequest) => {
   const user = await resolveCommsUser(req);
   let body: Record<string, unknown>;
   try {
@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
 
   const staff = await dal.staff.findAll();
   const priority = (["normal", "urgent", "emergency"].includes(body.priority as string) ? body.priority : "normal") as CommsMessage["priority"];
-  const msg = db.commsMessages.create({
+  const msg = await dal.commsMessages.create({
     channel_id: channelId,
     home_id: channel.home_id,
     author_id: user.id,
@@ -91,10 +91,11 @@ export async function POST(req: NextRequest) {
     linked_record_id: (body.linked_record_id as string) ?? null,
     retention_category: channel.access === "safeguarding" ? "safeguarding_linked_messages" : channel.linked_child_id ? "child_linked_messages" : "routine_messages",
   });
+  // The message is stored by now, so nothing below may answer that it wasn't.
   // Author has implicitly read their own message.
-  await dal.commsMessageReceipts.mark(msg.id, channelId, user.id, { read: true });
+  await dal.commsMessageReceipts.mark(msg.id, channelId, user.id, { read: true })
+    .catch((err) => logRecordingFailure(`receipt for message ${msg.id}`, err));
   auditComms("message_sent", user, msg.id, { channel_id: channelId, priority, has_link: !!msg.linked_child_id || !!msg.linked_incident_id });
-  void persistCommsMessage(msg);
 
   // Privacy-safe notification for urgent/emergency — NO message content, NO child/incident detail.
   if (priority !== "normal") {
@@ -113,7 +114,7 @@ export async function POST(req: NextRequest) {
         priority: priority === "emergency" ? "urgent" : "high",
         read: false,
         action_url: "/comms",
-      });
+      }).catch((err) => logRecordingFailure(`alert to ${r.id} about message ${msg.id}`, err));
       // Also ping the device — operational only (channel name, no message content).
       void sendPushToUser(r.id, {
         title: priority === "emergency" ? "Emergency broadcast" : "Urgent message",
@@ -126,4 +127,4 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ data: await enrich(msg, user, staff) }, { status: 201 });
-}
+});

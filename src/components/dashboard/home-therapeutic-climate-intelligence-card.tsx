@@ -103,7 +103,7 @@ export function HomeTherapeuticClimateIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.climate_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.climate_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.climate_score)}</span>
             )}
           </CardTitle>
         </div>

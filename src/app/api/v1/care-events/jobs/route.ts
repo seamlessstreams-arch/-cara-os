@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/store";
 import { careEventsDb } from "@/lib/db";
 import { dal } from "@/lib/db/dal";
 import { requirePermissionAsync } from "@/lib/auth-guard";
@@ -283,9 +282,7 @@ async function runPatternAnalysis(job: CareEventJob): Promise<Record<string, unk
 }
 
 async function runFilingCabinetIndexRebuild(job: CareEventJob): Promise<Record<string, unknown>> {
-  // filingCabinet has no live-safe reader yet — empty on a live tenant (reports
-  // 0 indexed, never throws). Promote when the filing cabinet is live-backed.
-  const items = db.filingCabinet.findAll();
+  const items = await dal.filingCabinet.findAll();
   return {
     job_type: "filing_cabinet_index_rebuild",
     care_event_id: job.care_event_id,

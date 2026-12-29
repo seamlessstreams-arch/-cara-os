@@ -59,6 +59,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import { ChildSelect } from "@/components/young-people/child-select";
 // ── Config ────────────────────────────────────────────────────────────────────
 
 const INTENSITY_CONFIG: Record<BehaviourIntensity, { label: string; colour: string }> = {
@@ -211,12 +212,15 @@ export default function BehaviourLogPage() {
       strategy_used: nStrategy,
       outcome: nOutcome,
       recorded_by: currentUser?.id || currentUserId(),
+    }, {
+      onSuccess: () => {
+        toast.success("Behaviour entry recorded");
+        setShowNew(false);
+        setNChild(""); setNDir(""); setNIntensity("moderate"); setNTitle("");
+        setNAntecedent(""); setNBehaviour(""); setNConsequence("");
+        setNTrigger(""); setNStrategy(""); setNOutcome("");
+      },
     });
-    toast.success("Behaviour entry recorded");
-    setShowNew(false);
-    setNChild(""); setNDir(""); setNIntensity("moderate"); setNTitle("");
-    setNAntecedent(""); setNBehaviour(""); setNConsequence("");
-    setNTrigger(""); setNStrategy(""); setNOutcome("");
   };
 
   if (isLoading) {
@@ -469,12 +473,7 @@ export default function BehaviourLogPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="407d-child" className="text-sm font-medium mb-1 block">Child *</label>
-                <Select value={nChild} onValueChange={setNChild}>
-                  <SelectTrigger id="407d-child"><SelectValue placeholder="Child" /></SelectTrigger>
-                  <SelectContent>
-                    {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+                <ChildSelect id="407d-child" value={nChild} onChange={setNChild} />
               </div>
               <div>
                 <label htmlFor="407d-direction" className="text-sm font-medium mb-1 block">Direction *</label>
@@ -535,7 +534,7 @@ export default function BehaviourLogPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!nChild || !nDir || !nTitle || !nBehaviour}>Save</Button>
+            <Button onClick={handleCreate} disabled={!nChild || !nDir || !nTitle || !nBehaviour || createEntry.isPending}>{createEntry.isPending ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

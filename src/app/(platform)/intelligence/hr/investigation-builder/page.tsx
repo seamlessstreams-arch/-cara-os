@@ -10,7 +10,7 @@
 //   3. Witness Interviews — structured questions, key points, notes
 //   4. Evidence Log — documents, CCTV, records, statements
 //   5. Findings — analysis against each allegation, on balance of probability
-//   6. Report — Cara drafts the investigation report
+//   6. Report — sets out what was entered as a report to edit
 //
 // Cara supports at every stage but the investigating officer remains the
 // decision-maker. All outputs are labelled as drafts requiring review.
@@ -33,7 +33,6 @@ import {
 import { cn } from "@/lib/utils";
 import {
   Sparkles,
-  Loader2,
   AlertTriangle,
   CheckCircle2,
   ClipboardList,
@@ -171,7 +170,6 @@ export default function InvestigationBuilderPage() {
 
   // Report
   const [reportDraft, setReportDraft] = useState("");
-  const [generating, setGenerating] = useState(false);
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -231,68 +229,8 @@ export default function InvestigationBuilderPage() {
 
   // ── Generate report ─────────────────────────────────────────────────────
 
-  async function handleGenerateReport() {
-    setGenerating(true);
-    try {
-      const res = await fetch("/api/cara/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actorUserId: "manager_demo_user",
-          actorRole: "registered_manager",
-          commandId: "write_investigation_report",
-          inputText: JSON.stringify({
-            investigationType,
-            staffName,
-            staffRole,
-            investigatingOfficer,
-            dateCommissioned,
-            targetCompletionDate,
-            background,
-            scopeNotes,
-            allegations: allegations.map((a) => ({
-              description: a.description,
-              policyBreach: a.policyBreach,
-              finding: a.finding,
-              findingRationale: a.findingRationale,
-            })),
-            witnesses: witnesses.map((w) => ({
-              name: w.name,
-              role: w.role,
-              relevance: w.relevance,
-              interviewed: w.interviewed,
-              keyPoints: w.keyPoints,
-            })),
-            evidenceItems: evidenceItems.map((e) => ({
-              type: e.type,
-              description: e.description,
-              source: e.source,
-              relevance: e.relevance,
-            })),
-            overallSummary,
-            mitigatingFactors,
-            aggravatingFactors,
-            recommendedOutcome,
-          }),
-        }),
-      });
-      if (!res.ok) throw new Error(`API error ${res.status}`);
-      const result = await res.json();
-      if (result.data?.draft_text) {
-        setReportDraft(result.data.draft_text);
-      } else if (result.data?.outputText) {
-        setReportDraft(result.data.outputText);
-      } else {
-        setReportDraft(buildDeterministicReport());
-      }
-    } catch {
-      setReportDraft(buildDeterministicReport());
-    } finally {
-      setGenerating(false);
-    }
-  }
-
-  function buildDeterministicReport(): string {
+  /** Sets out what has been entered on this page as a report. */
+  function buildReport(): string {
     const typeLabel = INVESTIGATION_TYPES.find((t) => t.value === investigationType)?.label ?? investigationType;
     const allegationLines = allegations
       .filter((a) => a.description.trim())
@@ -364,7 +302,7 @@ ${recommendedOutcome || "[The investigating officer should state their recommend
 ─── 6. Regulatory Considerations ─────────────────────────
 
 ${investigationType === "safeguarding_allegation"
-  ? "This investigation relates to a safeguarding allegation. The LADO has been consulted and their guidance should be recorded separately. The outcome of this investigation should be shared with the LADO before any formal action is taken.\n\nThe investigating officer should confirm whether a DBS referral is required, whether the matter meets the threshold for referral to the Disclosure and Barring Service, and whether notification to Ofsted under Regulation 40 is needed."
+  ? "This investigation relates to a safeguarding allegation. The LADO must be consulted, and the date, who was spoken to and their guidance recorded here. The outcome of this investigation should be shared with the LADO before any formal action is taken.\n\nThe investigating officer should confirm whether a DBS referral is required, whether the matter meets the threshold for referral to the Disclosure and Barring Service, and whether notification to Ofsted under Regulation 40 is needed."
   : "The investigating officer should consider whether any regulatory notifications are required:\n- Ofsted: Regulation 40 notification if the matter is a significant event\n- DBS: Referral if the staff member has been removed from regulated activity (or would have been removed) due to safeguarding concerns\n- LADO: Consultation if the matter involves allegations against staff relating to children\n- Professional bodies: Notification if the staff member holds a professional registration"}
 
 ─── 7. Appendices ─────────────────────────────────────────
@@ -858,20 +796,19 @@ gathered during the investigation.
           <h3 className="text-sm font-semibold text-[var(--cs-text-secondary)]">Investigation Report</h3>
           <Button
             size="sm"
-            onClick={handleGenerateReport}
-            disabled={generating}
+            onClick={() => setReportDraft(buildReport())}
             className="gap-1.5 bg-[var(--cs-navy)] hover:bg-[var(--cs-navy)]/90"
           >
-            {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            {generating ? "Generating..." : reportDraft ? "Regenerate with Cara" : "Generate Report with Cara"}
+            <Sparkles className="h-3.5 w-3.5" />
+            {reportDraft ? "Start again from what I entered" : "Put the report together"}
           </Button>
         </div>
 
-        {!reportDraft && !generating && (
+        {!reportDraft && (
           <div className="rounded-2xl border border-[var(--cs-border)] p-8 text-center">
             <ScrollText className="h-8 w-8 text-[var(--cs-text-gentle)] mx-auto mb-3" />
             <p className="text-sm text-[var(--cs-text-muted)]">
-              Complete the previous stages, then click &ldquo;Generate Report with Cara&rdquo; to produce a structured
+              Complete the previous stages, then click &ldquo;Put the report together&rdquo; to set it all out as a structured
               investigation report draft. You can edit the draft before finalising.
             </p>
           </div>
@@ -912,6 +849,9 @@ gathered during the investigation.
       }
     >
       <div className="max-w-4xl space-y-5 animate-fade-in">
+        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Nothing on this page is saved. Copy the report into the case file before you leave.
+        </p>
 
         {/* Progress bar */}
         <div className="rounded-2xl border border-[var(--cs-border)] bg-white p-4">

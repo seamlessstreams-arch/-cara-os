@@ -10,12 +10,13 @@
 // Cara never commits to a record without explicit manager approval.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { PageShell } from "@/components/layout/page-shell";
 import { CaraHealthPanel } from "@/components/cara/cara-health-panel";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useAuthContext } from "@/contexts/auth-context";
+import { appRoleToCaraRole } from "@/lib/cara/cara-permissions";
 import { ilFetch } from "@/lib/intelligence/il-fetch";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -68,7 +69,7 @@ function useCaraSuggestions(params?: { homeId?: string; status?: string }) {
 function useUpdateCaraSuggestion() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Record<string, unknown>) =>
+    mutationFn: (data: { id: string; status: SuggestionStatus }) =>
       ilFetch("/cara-suggestions", { method: "PATCH", body: JSON.stringify(data) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["il", "cara-suggestions"] });
@@ -143,13 +144,9 @@ const TYPE_CONFIG: Record<SuggestionType, { label: string; icon: React.ElementTy
 
 export default function CaraReviewQueuePage() {
   const { data: apiData } = useCaraSuggestions();
-  const updateMutation = useUpdateCaraSuggestion();
+  const { currentUser, currentRole } = useAuthContext();
 
-  // Server rows are DERIVED; the reviewer's optimistic status changes live in
-  // a small override map merged on top. The old shape copied rows into state
-  // and patched them there, so a refetch could silently undo an optimistic
-  // update mid-review.
-  const serverItems = useMemo<ReviewItem[]>(
+  const items = useMemo<ReviewItem[]>(
     () => (apiData?.persisted && Array.isArray(apiData.items)
       ? 
         (apiData.items as Record<string, unknown>[]).map((r) => ({
@@ -172,23 +169,10 @@ export default function CaraReviewQueuePage() {
       : []),
     [apiData],
   );
-  const [statusOverrides, setStatusOverrides] = useState<Record<string, SuggestionStatus>>({});
-  const items = useMemo<ReviewItem[]>(
-    () => serverItems.map((i) => (statusOverrides[i.id] ? { ...i, status: statusOverrides[i.id] } : i)),
-    [serverItems, statusOverrides],
-  );
   const [statusFilter, setStatusFilter] = useState<SuggestionStatus | "all">("awaiting_review");
   const [riskFilter, setRiskFilter] = useState<RiskLevel | "all">("all");
   const [typeFilter, setTypeFilter] = useState<SuggestionType | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
-
-  const handleStatusChange = useCallback(
-    (id: string, newStatus: SuggestionStatus) => {
-      setStatusOverrides((prev) => ({ ...prev, [id]: newStatus }));
-      updateMutation.mutate({ id, status: newStatus });
-    },
-    [updateMutation],
-  );
 
   const filtered = useMemo(() => {
     let list = items;
@@ -225,8 +209,8 @@ export default function CaraReviewQueuePage() {
     >
       {/* Cara health diagnostics — visible to managers only */}
       <CaraHealthPanel
-        userRole="registered_manager"
-        userId="current_user"
+        userRole={appRoleToCaraRole(currentRole)}
+        userId={currentUser?.id ?? ""}
         className="mb-6"
       />
 
@@ -305,7 +289,7 @@ export default function CaraReviewQueuePage() {
       ) : (
         <div className="space-y-3">
           {filtered.map((item) => (
-            <SuggestionRow key={item.id} item={item} onStatusChange={handleStatusChange} />
+            <SuggestionRow key={item.id} item={item} />
           ))}
         </div>
       )}
@@ -326,52 +310,18 @@ export default function CaraReviewQueuePage() {
 
 // ─── Suggestion row ─────────────────────────────────────────────────────────
 
-function SuggestionRow({
-  item,
-  onStatusChange,
-}: {
-  item: ReviewItem;
-  onStatusChange: (id: string, status: SuggestionStatus) => void;
-}) {
+const DECISIONS = { approve: "approved", reject: "rejected", no_action: "no_action_required" } as const;
+
+function SuggestionRow({ item }: { item: ReviewItem }) {
   const risk = RISK_CONFIG[item.risk_level];
   const status = STATUS_CONFIG[item.status];
   const type = TYPE_CONFIG[item.suggestion_type];
   const StatusIcon = status.icon;
   const TypeIcon = type.icon;
-  const [acting, setActing] = useState<"approve" | "reject" | "no_action" | null>(null);
+  const update = useUpdateCaraSuggestion();
 
-  async function handleDecision(decision: "approve" | "reject" | "no_action") {
-    setActing(decision);
-    // Optimistic update
-    const newStatus: SuggestionStatus =
-      decision === "approve" ? "approved"
-      : decision === "reject" ? "rejected"
-      : "no_action_required";
-    onStatusChange(item.id, newStatus);
-
-    // Best-effort API call — item.id acts as outputId.
-    // If Supabase isn't configured the call will return a graceful error; the
-    // optimistic UI update has already happened so the user sees the result.
-    try {
-      const res = await fetch("/api/cara/generate", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          outputId: item.id,
-          decision,
-          actorUserId: "current_user",
-          actorRole: "registered_manager",
-        }),
-      });
-      if (!res.ok) throw new Error(`API error ${res.status}`);
-    } catch {
-      // The optimistic state has already applied, so say out loud that the
-      // decision itself didn't reach the record.
-      toast.error("That review decision didn't save — the output is still awaiting review on the server.");
-    } finally {
-      setActing(null);
-    }
-  }
+  const acting = update.isPending ? update.variables.status : null;
+  const handleDecision = (decision: keyof typeof DECISIONS) => update.mutate({ id: item.id, status: DECISIONS[decision] });
 
   const awaiting = item.status === "awaiting_review";
 
@@ -430,7 +380,7 @@ function SuggestionRow({
                 disabled={acting !== null}
                 onClick={() => handleDecision("approve")}
               >
-                {acting === "approve" ? (
+                {acting === "approved" ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <CheckCircle2 className="h-3 w-3" />
@@ -444,7 +394,7 @@ function SuggestionRow({
                 disabled={acting !== null}
                 onClick={() => handleDecision("no_action")}
               >
-                {acting === "no_action" ? (
+                {acting === "no_action_required" ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <MinusCircle className="h-3 w-3" />
@@ -458,7 +408,7 @@ function SuggestionRow({
                 disabled={acting !== null}
                 onClick={() => handleDecision("reject")}
               >
-                {acting === "reject" ? (
+                {acting === "rejected" ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <XCircle className="h-3 w-3" />

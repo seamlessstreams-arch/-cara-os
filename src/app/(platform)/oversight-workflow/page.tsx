@@ -13,6 +13,7 @@ import React, { useState } from "react";
 import { useUrlParam } from "@/hooks/use-client-value";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { ShieldCheck, Loader2, Lock, Info, ListChecks, Sparkles } from "lucide-react";
@@ -132,7 +133,7 @@ export default function OversightWorkflowPage() {
             Choose an event to review
           </CardTitle>
           <CardDescription>
-            Run management oversight on a real event, or explore the worked example.
+            {isLiveTenant() ? "Run management oversight on an event." : "Run management oversight on a real event, or explore the worked example."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -149,12 +150,12 @@ export default function OversightWorkflowPage() {
                 selectedId={selectedId}
                 onSelect={select}
               />
-              <button
+              {!isLiveTenant() && <button
                 onClick={showExample}
                 className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--cs-teal,#0d9488)] hover:underline"
               >
                 <Sparkles className="h-3.5 w-3.5" /> Explore the worked example instead
-              </button>
+              </button>}
             </>
           )}
         </CardContent>
@@ -181,7 +182,7 @@ export default function OversightWorkflowPage() {
         </div>
       )}
 
-      {payload && (
+      {payload?.input && (
         <div className="space-y-4">
           <div className="flex items-start gap-2 rounded-xl border border-[var(--cs-border-subtle)] bg-[var(--cs-surface)] px-4 py-3">
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cs-teal,#0d9488)]" aria-hidden />

@@ -161,7 +161,7 @@ export default function OutdoorActivityRiskAssessmentsPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold">{total}</p><p className="text-xs text-muted-foreground">Active RAs</p></div>
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-amber-600">{highRisk}</p><p className="text-xs text-muted-foreground">High-Risk Activities</p></div>
-        <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-green-600">{allSignedOff ? "100%" : `${data.filter((a) => a.signed_off_by_rm).length}/${total}`}</p><p className="text-xs text-muted-foreground">RM Signed Off</p></div>
+        <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-green-600">{data.length === 0 ? "—" : allSignedOff ? "100%" : `${data.filter((a) => a.signed_off_by_rm).length}/${total}`}</p><p className="text-xs text-muted-foreground">RM Signed Off</p></div>
         <div className="rounded-xl border bg-white p-4 text-center"><p className="text-2xl font-bold text-blue-600">{new Set(data.flatMap((a) => a.young_people_attending)).size}</p><p className="text-xs text-muted-foreground">Children Engaged</p></div>
       </div>
       <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 mb-6 flex items-start gap-2">

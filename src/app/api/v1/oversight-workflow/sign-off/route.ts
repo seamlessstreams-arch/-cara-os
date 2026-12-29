@@ -15,6 +15,8 @@
 // Returns 200 when signed, 422 when sign-off is blocked (with the blocker list).
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists } from "@/lib/db/saved-lists";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { dal } from "@/lib/db/dal";
@@ -123,7 +125,7 @@ export async function POST(req: NextRequest) {
     // On a successful sign-off, record the manager's decision against the source
     // record so the oversight loop closes (the record drops off the "needs
     // oversight" queue). Only the human's own decision is persisted — no AI, no
-    // external notification. Mutates only the in-memory store.
+    // external notification.
     let persistedToRecord = false;
     if (result.signed && body.recordId && body.recordType === "incident") {
       const note = buildSignOffNote(body.finalProfessionalOversight, signOffInput.signOffRole);
@@ -136,7 +138,8 @@ export async function POST(req: NextRequest) {
     // very sign-off. (Integration stage, one of the cycle's closure questions.)
     let ethicalCycleStamped = false;
     if (result.signed && body.ethicalEventId) {
-      const stamped = markOversightCompleted(body.ethicalEventId, auth.userId);
+      const eventId = body.ethicalEventId;
+      const stamped = await withSavedLists(["ethicalIntelligenceEvents"], () => markOversightCompleted(eventId, auth.userId));
       ethicalCycleStamped = stamped.ok;
     }
 
@@ -144,7 +147,6 @@ export async function POST(req: NextRequest) {
     // + blockers), not a transport error. Genuine failures use 400/403/500.
     return NextResponse.json({ data: { ...result, persistedToRecord, ethicalCycleStamped } });
   } catch (error) {
-    console.error("[api] server error:", error);
-    return NextResponse.json({ error: "Failed to process workflow sign-off" }, { status: 500 });
+    return saveFailure("This sign-off", error);
   }
 }

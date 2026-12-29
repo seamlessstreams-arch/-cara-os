@@ -14,7 +14,7 @@ import { api } from "@/hooks/use-api";
 import React from "react";
 import Link from "next/link";
 import { Avatar } from "@/components/ui/avatar";
-import { getStaffName } from "@/lib/seed-data";
+import { useStaff, useStaffName } from "@/components/staff/staff-select";
 import { Users } from "lucide-react";
 
 const SHIFT_LABEL: Record<string, string> = {
@@ -35,11 +35,14 @@ export function OnDutyBar({ collapsed }: { collapsed: boolean }) {
     queryFn: () => api.get<{ data: DashboardData }>("/dashboard"),
     refetchInterval: 30_000,
   });
+  // The side bar is drawn outside the pages' wait for names, so it asks for its own.
+  const nameOf = useStaffName();
+  const { isLoading: namesLoading } = useStaff();
   const shifts = data?.data?.staffing.today_shifts ?? [];
   const onDuty = shifts.filter((s) => s.status === "in_progress");
   const scheduled = shifts.filter((s) => s.status === "scheduled");
 
-  if (onDuty.length === 0 && scheduled.length === 0) return null;
+  if (namesLoading || (onDuty.length === 0 && scheduled.length === 0)) return null;
 
   if (collapsed) {
     // Collapsed sidebar — just show count dot
@@ -82,7 +85,7 @@ export function OnDutyBar({ collapsed }: { collapsed: boolean }) {
       {/* On duty now */}
       <div className="space-y-1">
         {onDuty.slice(0, 5).map((shift) => {
-          const name = getStaffName(shift.staff_id);
+          const name = nameOf(shift.staff_id);
           return (
             <div key={shift.id} className="flex items-center gap-2 rounded-lg px-2 py-1">
               <Avatar name={name} size="xs" />
@@ -109,7 +112,7 @@ export function OnDutyBar({ collapsed }: { collapsed: boolean }) {
           </div>
           <div className="space-y-1">
             {scheduled.slice(0, 3).map((shift) => {
-              const name = getStaffName(shift.staff_id);
+              const name = nameOf(shift.staff_id);
               return (
                 <div key={shift.id} className="flex items-center gap-2 rounded-lg px-2 py-1 opacity-60">
                   <Avatar name={name} size="xs" />

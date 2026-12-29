@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ilFetch } from "@/lib/intelligence/il-fetch";
-import { api } from "@/hooks/use-api";
 import { useAuthContext } from "@/contexts/auth-context";
 import { CreateTaskDialog } from "@/components/workflow/create-task-dialog";
 import {
@@ -22,7 +21,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
+import { rate } from "@/lib/metrics/rate";
+import { PERMISSIONS } from "@/lib/permissions";
+import { toastSuccess } from "@/lib/toast";
+import { usePermissions } from "@/hooks/use-permissions";
+import { FeedError } from "@/components/audit/feed-error";
+import { useStaff, useStaffName } from "@/components/staff/staff-select";
 import {
   Shield,
   CheckCircle2,
@@ -41,14 +46,10 @@ import {
 
 // ── inlined intelligence layer hooks ──────────────────────────────────────────
 
-function useCompetenceRecords(params?: { homeId?: string; staffId?: string }) {
-  const query = new URLSearchParams();
-  if (params?.homeId) query.set("homeId", params.homeId);
-  if (params?.staffId) query.set("staffId", params.staffId);
-
+function useCompetencePassports() {
   return useQuery({
-    queryKey: ["il", "competence", params],
-    queryFn: () => ilFetch<{ ok: boolean; records: unknown[]; persisted: boolean }>(`/competence?${query}`),
+    queryKey: ["il", "competence", "passports"],
+    queryFn: () => ilFetch<{ ok: boolean; richRecords: StaffRecord[] }>("/competence?passports=1"),
   });
 }
 
@@ -59,13 +60,14 @@ function useCreateCompetenceRecord() {
       ilFetch("/competence", { method: "POST", body: JSON.stringify(data) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["il", "competence"] });
+      toastSuccess("Saved to their competence passport");
     },
   });
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-type ComplianceStatus = "valid" | "expiring" | "expired" | "not_started" | "in_progress";
+type ComplianceStatus = "valid" | "expiring" | "expired" | "not_started" | "in_progress" | "not_recorded";
 
 interface PassportItem {
   label: string;
@@ -122,6 +124,7 @@ const STATUS_META: Record<ComplianceStatus, { label: string; color: string; icon
   expiring: { label: "Expiring Soon", color: "bg-amber-100 text-amber-800", icon: <Clock className="h-3.5 w-3.5 text-amber-600" /> },
   expired: { label: "Expired", color: "bg-red-100 text-red-800", icon: <XCircle className="h-3.5 w-3.5 text-red-600" /> },
   not_started: { label: "Not Started", color: "bg-gray-100 text-gray-800", icon: <Clock className="h-3.5 w-3.5 text-gray-500" /> },
+  not_recorded: { label: "Not recorded", color: "bg-gray-100 text-gray-600", icon: <Clock className="h-3.5 w-3.5 text-gray-400" /> },
   in_progress: { label: "In Progress", color: "bg-blue-100 text-blue-800", icon: <Clock className="h-3.5 w-3.5 text-blue-600" /> },
 };
 
@@ -132,71 +135,25 @@ const SEVERITY_META: Record<string, { color: string }> = {
   critical: { color: "bg-red-100 text-red-800" },
 };
 
-// ── Demo Data ────────────────────────────────────────────────────────────────
-
-
 // ── Component ────────────────────────────────────────────────────────────────
 
 export default function StaffCompetencePassportPage() {
   const { currentUser } = useAuthContext();
-  const [selectedStaff, setSelectedStaff] = useState("staff-a");
+  const { can } = usePermissions();
+  const [selectedStaff, setSelectedStaff] = useState("");
   const [assignTrainingOpen, setAssignTrainingOpen] = useState(false);
   const [superviseOpen, setSuperviseOpen] = useState(false);
   const [restrictOpen, setRestrictOpen] = useState(false);
 
-  /* ── API hooks ─────────────────────────────────────────────────────────── */
-  const { data: apiData } = useCompetenceRecords();
+  const { data, isLoading, error } = useCompetencePassports();
   const updateCompetence = useCreateCompetenceRecord();
+  /* The home's staff, for the two actions that write a record of their own: a supervision and a task. */
+  const { staff: people } = useStaff();
+  const nameOf = useStaffName();
+  const roster = people.map(({ id }) => ({ id, full_name: nameOf(id) }));
 
-  /* The roster, for the two actions that write a record ABOUT a person: a
-   * supervision and an assigned task both need a real staff id, and the
-   * passport's own ids ("staff-a") belong to the intelligence layer. */
-  const { data: rosterData } = useQuery({
-    queryKey: ["staff", { competencePassport: true }],
-    queryFn: () => api.get<{ data: { id: string; full_name: string }[] }>("/staff"),
-  });
-  const roster = rosterData?.data ?? [];
-
-  const staffRecords = useMemo<StaffRecord[]>(() => {
-    const rich = (apiData as unknown as { richRecords?: unknown[] } | undefined)?.richRecords;
-    if (apiData?.persisted && Array.isArray(rich) && rich.length > 0) {
-      return rich as StaffRecord[];
-    }
-    if (apiData?.persisted && Array.isArray(apiData.records) && apiData.records.length > 0) {
-      return (apiData.records as Record<string, unknown>[]).map((row) => ({
-        id: row.id as string,
-        name: (row.staff_id as string) ?? "",
-        role: "",
-        startDate: "",
-        passport: [
-          { label: "Safer Recruitment", status: row.safer_recruitment_complete ? "valid" as ComplianceStatus : "not_started" as ComplianceStatus, detail: row.safer_recruitment_complete ? "Complete" : "Incomplete" },
-          { label: "DBS Check", status: (row.dbs_status as ComplianceStatus) ?? "not_started", detail: (row.dbs_status as string) ?? "", expiryDate: (row.dbs_date as string) ?? undefined },
-          { label: "Induction", status: row.induction_complete ? "valid" as ComplianceStatus : "not_started" as ComplianceStatus, detail: row.induction_complete ? "Complete" : "Incomplete" },
-          { label: "Mandatory Training", status: row.mandatory_training_complete ? "valid" as ComplianceStatus : "not_started" as ComplianceStatus, detail: row.mandatory_training_complete ? "Complete" : "Incomplete" },
-          { label: "Safeguarding Training", status: row.safeguarding_training_date ? "valid" as ComplianceStatus : "not_started" as ComplianceStatus, detail: (row.safeguarding_training_date as string) ?? "" },
-          { label: "Medication Competency", status: row.medication_competency ? "valid" as ComplianceStatus : "not_started" as ComplianceStatus, detail: row.medication_competency ? "Passed" : "Not assessed" },
-          { label: "Supervision", status: row.last_supervision_date ? "valid" as ComplianceStatus : "not_started" as ComplianceStatus, detail: row.last_supervision_date ? `Last: ${row.last_supervision_date}` : "None recorded" },
-        ],
-        competencyFlags: [
-          { label: "Can Lead Shift", granted: (row.can_lead_shift as boolean) ?? false },
-          { label: "Can Administer Medication", granted: (row.can_administer_medication as boolean) ?? false },
-          { label: "Can Lone Work", granted: (row.can_lone_work as boolean) ?? false },
-        ],
-        warnings: (row.performance_concerns as string)
-          ? [{ id: "w1", severity: "medium" as const, title: "Performance Concern", description: row.performance_concerns as string, date: "" }]
-          : [],
-        restrictions: (row.restrictions as string)
-          ? [{ id: "r1", restriction: row.restrictions as string, reason: "", appliedDate: "", appliedBy: "" }]
-          : [],
-        compliments: (row.compliments as string)
-          ? [{ id: "c1", text: row.compliments as string, from: "", date: "" }]
-          : [],
-      }));
-    }
-    return [];
-  }, [apiData]);
-
-  const staff = staffRecords.find((s) => s.id === selectedStaff) || staffRecords[0];
+  const staffRecords = data?.richRecords ?? [];
+  const staff = staffRecords.find((s) => s.id === selectedStaff) ?? staffRecords[0];
 
   if (!staff) {
     return (
@@ -205,14 +162,17 @@ export default function StaffCompetencePassportPage() {
         subtitle="Competencies, compliance, warnings, and restrictions"
         caraContext={{ pageTitle: "Staff Competence Passport", sourceType: "staff" }}
       >
-        <div className="p-12 text-center text-muted-foreground">Loading staff competence records…</div>
+        {error ? <FeedError error={error} /> : (
+          <div className="p-12 text-center text-muted-foreground">{isLoading ? "Loading staff competence records…" : "No staff are recorded for this home yet."}</div>
+        )}
       </PageShell>
     );
   }
 
   const validCount = staff.passport.filter((p) => p.status === "valid").length;
-  const totalCount = staff.passport.length;
-  const compliancePercent = Math.round((validCount / totalCount) * 100);
+  const recorded = staff.passport.some((p) => p.status !== "not_recorded");
+  const compliancePercent = recorded ? rate(validCount, staff.passport.length) : null;
+  const trainingMarked = staff.passport.find((p) => p.label === "Mandatory Training")?.status === "valid";
 
   return (
     <PageShell
@@ -225,7 +185,7 @@ export default function StaffCompetencePassportPage() {
         {/* Staff Selector */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <Select value={selectedStaff} onValueChange={setSelectedStaff}>
+            <Select value={staff.id} onValueChange={setSelectedStaff}>
               <SelectTrigger className="w-[280px]">
                 <SelectValue placeholder="Select staff member" />
               </SelectTrigger>
@@ -242,18 +202,20 @@ export default function StaffCompetencePassportPage() {
             <Badge
               className={cn(
                 "text-xs",
-                compliancePercent === 100
+                compliancePercent === null
+                  ? "bg-gray-100 text-gray-600"
+                  : compliancePercent === 100
                   ? "bg-green-100 text-green-800"
                   : compliancePercent >= 75
                   ? "bg-amber-100 text-amber-800"
                   : "bg-red-100 text-red-800"
               )}
             >
-              {compliancePercent}% compliant
+              {compliancePercent === null ? "Nothing recorded yet" : `${compliancePercent}% in place`}
             </Badge>
-            <Badge variant="outline" className="text-xs">
+            {staff.role && <Badge variant="outline" className="text-xs">
               {staff.role}
-            </Badge>
+            </Badge>}
           </div>
         </div>
 
@@ -306,6 +268,7 @@ export default function StaffCompetencePassportPage() {
           </CardHeader>
           <CardContent>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {staff.competencyFlags.length === 0 && <p className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-4">None recorded.</p>}
               {staff.competencyFlags.map((flag) => (
                 <div
                   key={flag.label}
@@ -358,9 +321,7 @@ export default function StaffCompetencePassportPage() {
                       <span className="text-sm font-medium">{warning.title}</span>
                     </div>
                     <p className="text-sm text-muted-foreground">{warning.description}</p>
-                    <p className="text-xs text-muted-foreground">
-                      Flagged: {new Date(warning.date).toLocaleDateString("en-GB")}
-                    </p>
+                    {warning.date && <p className="text-xs text-muted-foreground">Flagged: {formatDate(warning.date)}</p>}
                   </div>
                 ))}
               </div>
@@ -387,7 +348,7 @@ export default function StaffCompetencePassportPage() {
                     <p className="text-sm font-medium text-red-900">{restriction.restriction}</p>
                     <p className="text-sm text-muted-foreground">{restriction.reason}</p>
                     <p className="text-xs text-muted-foreground">
-                      Applied {new Date(restriction.appliedDate).toLocaleDateString("en-GB")} by {restriction.appliedBy}
+                      Applied {formatDate(restriction.appliedDate) || "on a date not recorded"} by {restriction.appliedBy || "someone not recorded"}
                     </p>
                   </div>
                 ))}
@@ -414,7 +375,7 @@ export default function StaffCompetencePassportPage() {
                   >
                     <p className="text-sm italic text-green-900">&ldquo;{compliment.text}&rdquo;</p>
                     <p className="text-xs text-muted-foreground">
-                      {compliment.from} - {new Date(compliment.date).toLocaleDateString("en-GB")}
+                      {[compliment.from, formatDate(compliment.date)].filter(Boolean).join(" - ")}
                     </p>
                   </div>
                 ))}
@@ -424,7 +385,7 @@ export default function StaffCompetencePassportPage() {
         )}
 
         {/* Manager Actions */}
-        <Card>
+        {can(PERMISSIONS.MANAGE_STAFF) && <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <UserCheck className="h-5 w-5 text-blue-600" />
@@ -448,19 +409,15 @@ export default function StaffCompetencePassportPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={updateCompetence.isPending}
-                onClick={() => updateCompetence.mutate({
-                  staffId: selectedStaff,
-                  homeId: "oak-house",
-                  mandatoryTrainingComplete: true,
-                })}
+                disabled={updateCompetence.isPending || trainingMarked}
+                onClick={() => updateCompetence.mutate({ staffId: staff.id, mandatoryTrainingComplete: true })}
               >
                 <Star className="h-4 w-4 mr-1" />
-                {updateCompetence.isPending ? "Saving..." : "Approve Competency"}
+                {updateCompetence.isPending ? "Saving…" : trainingMarked ? "Mandatory Training Complete" : "Mark Mandatory Training Complete"}
               </Button>
             </div>
           </CardContent>
-        </Card>
+        </Card>}
       </div>
       <CaraPanel
         mode="assist"
@@ -491,7 +448,6 @@ export default function StaffCompetencePassportPage() {
         passportStaffId={staff.id}
         staffLabel={staff.name}
         existing={staff.restrictions ?? []}
-        appliedBy={currentUser?.full_name ?? ""}
       />
     </PageShell>
   );

@@ -33,6 +33,8 @@ import {
 } from "@/components/ui/select";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { api } from "@/hooks/use-api";
+import { errorMessage } from "@/lib/http/error-message";
+import { careToast } from "@/lib/toast";
 import { todayStr, londonTimeStr } from "@/lib/utils";
 import { INCIDENT_TYPE_LABELS, type IncidentSeverity, type IncidentType } from "@/lib/constants";
 
@@ -96,7 +98,7 @@ export function LogConcernDialog({
 
   const create = useMutation({
     mutationFn: () =>
-      api.post("/incidents", {
+      api.post<{ data: { reference: string }; not_updated: string[] }>("/incidents", {
         child_id: childId,
         type,
         severity,
@@ -109,7 +111,9 @@ export function LogConcernDialog({
         requires_oversight: forcedOversight || oversight,
         status: "open",
       }),
-    onSuccess: () => {
+    onSuccess: ({ data, not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete(`Concern ${data.reference}`, not_updated);
+      else careToast.incidentLogged(data.reference);
       qc.invalidateQueries({ queryKey: ["incidents"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       reset();
@@ -227,10 +231,10 @@ export function LogConcernDialog({
 
         {create.isError && (
           <p className="text-sm text-red-600">
-            This concern was <strong>not</strong> recorded —{" "}
-            {create.error instanceof Error && create.error.message ? create.error.message : "the request failed"}.
-            Nothing has been saved. Your entries are still here; try again, and tell the shift
-            leader now if this cannot wait.
+            This concern was <strong>not</strong> recorded.{" "}
+            {errorMessage(create.error, "The request failed.")}{" "}
+            What you typed is still here, so you can try again. Tell the shift leader now if this
+            cannot wait.
           </p>
         )}
 

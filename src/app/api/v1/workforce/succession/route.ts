@@ -1,16 +1,17 @@
+import { saveFailure } from "@/lib/http/storage-error";
+import { dal } from "@/lib/db";
 import { readJsonBody } from "@/lib/http/read-json";
 import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor, tenantHomeId } from "@/lib/supabase/tenant";
 import { requireFields } from "@/lib/http/require-fields";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db/store";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id");
+  const asked = searchParams.get("home_id");
 
-  let results = db.successionPlans.findAll();
-  if (homeId) results = results.filter((s) => s.home_id === homeId);
+  let results = await dal.successionPlans.findAll();
+  if (asked) results = results.filter((s) => s.home_id === homeFor(asked));
 
   return NextResponse.json({
     data: results.sort((a, b) => a.urgency.localeCompare(b.urgency)),
@@ -28,11 +29,15 @@ export async function POST(req: NextRequest) {
   if (__identity instanceof NextResponse) return __identity;
   const __missing = requireFields(body, ["staff_id"]);
   if (__missing) return __missing;
-  const plan = db.successionPlans.create({
-    ...body,
-    created_by: __identity.userId,
-    home_id: body.home_id ?? tenantHomeId(),
-    candidates: body.candidates ?? [],
-  });
-  return NextResponse.json({ data: plan }, { status: 201 });
+  try {
+    const plan = await dal.successionPlans.create({
+      ...body,
+      created_by: __identity.userId,
+      home_id: tenantHomeId(),
+      candidates: body.candidates ?? [],
+    });
+    return NextResponse.json({ data: plan }, { status: 201 });
+  } catch (err) {
+    return saveFailure("This succession plan", err);
+  }
 }

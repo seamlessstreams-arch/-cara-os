@@ -1,15 +1,14 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// COMMS CENTRE — Supabase write-through (Phase 1)
+// COMMS CENTRE — channels, messages, receipts and trust notices in the database
 //
-// Durable persistence for comms channels/messages/receipts/trust-notice acks.
-// Fully gated by isSupabaseEnabled():
-//   • Supabase off (demo) → every function is a safe no-op; the in-memory store
-//     already holds the data. Zero behaviour change.
-//   • Supabase on → rows are upserted to the comms_* tables (migration 403) and
-//     survive restarts. Best-effort: a failure never breaks the in-memory write.
+//   • Supabase off (demo) → every function does nothing; the in-memory store
+//     already holds the data.
+//   • Supabase on → rows are upserted to the comms_* tables (migration 403). A
+//     refusal is thrown, so nobody is told a message was sent when it wasn't.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { createServerClient, isSupabaseEnabled } from "./server";
+import { RecordingError } from "./recording";
 import type { CommsChannel, CommsMessage, CommsMessageReceipt, CommsMessageAction, StaffTrustNoticeAck } from "@/types/comms";
 import type { SB } from "@/lib/supabase/loose-client";
 
@@ -18,16 +17,11 @@ function sb(): SB | null {
   return createServerClient() as unknown as SB;
 }
 
-async function upsert(table: string, row: Record<string, unknown>): Promise<{ persisted: boolean; error?: string }> {
-  if (!isSupabaseEnabled()) return { persisted: false };
-  const s = sb();
-  if (!s) return { persisted: false };
-  try {
-    const { error } = await s.from(table).upsert(row);
-    return error ? { persisted: false, error: error.message } : { persisted: true };
-  } catch (err) {
-    return { persisted: false, error: err instanceof Error ? err.message : String(err) };
-  }
+async function upsert(table: string, row: Record<string, unknown>): Promise<void> {
+  const s = isSupabaseEnabled() ? sb() : null;
+  if (!s) return;
+  const { error } = await s.from(table).upsert(row);
+  if (error) throw new RecordingError(table, error);
 }
 
 export function persistCommsChannel(c: CommsChannel) {

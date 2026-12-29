@@ -109,7 +109,7 @@ export function HomePlacementStabilityIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.stability_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.stability_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.stability_score)}</span>
             )}
           </CardTitle>
         </div>

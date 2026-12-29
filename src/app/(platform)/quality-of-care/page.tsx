@@ -22,7 +22,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { cn, todayStr } from "@/lib/utils";
-import { getStaffName } from "@/lib/seed-data";
+import { getStaffName, staffNameOrText } from "@/lib/seed-data";
 import { toast } from "sonner";
 import type {
   QualityOfCareReview,
@@ -138,7 +138,7 @@ export default function QualityOfCarePage() {
     { header: "ID", accessor: (r) => r.id },
     { header: "Date", accessor: (r) => r.date },
     { header: "Type", accessor: (r) => QOC_REVIEW_TYPE_LABEL[r.type] },
-    { header: "Lead Reviewer", accessor: (r) => getStaffName(r.lead_reviewer) },
+    { header: "Lead Reviewer", accessor: (r) => staffNameOrText(r.lead_reviewer) },
     { header: "Overall Rating", accessor: (r) => QOC_RATING_LABEL[r.overall_rating] },
     { header: "Strengths", accessor: (r) => r.strengths.join("; ") },
     { header: "Areas for Improvement", accessor: (r) => r.areas_for_improvement.join("; ") },
@@ -272,7 +272,7 @@ export default function QualityOfCarePage() {
                     <div className="min-w-0">
                       <p className="font-medium">{review.date} — {QOC_REVIEW_TYPE_LABEL[review.type]}</p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        Led by {getStaffName(review.lead_reviewer)} · {open} open action(s)
+                        Led by {staffNameOrText(review.lead_reviewer)} · {open} open action(s)
                       </p>
                     </div>
                   </div>

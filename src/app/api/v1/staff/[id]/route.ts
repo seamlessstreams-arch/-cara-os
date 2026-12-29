@@ -5,6 +5,10 @@ import { readJsonBody } from "@/lib/http/read-json";
 import { rejectFutureDates } from "@/lib/http/retrospective-dates";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { saving } from "@/lib/http/storage-error";
+import { staffName } from "@/lib/staffing/staff-name";
+import { saferRecruitmentColumns } from "@/lib/supabase/queries";
 
 function daysBetween(dateStr: string | null): number | null {
   if (!dateStr) return null;
@@ -87,10 +91,10 @@ export async function GET(
  * error has to be correctable, and a cleared check reads as not recorded,
  * which is the truth about it.
  */
-export async function PATCH(
+export const PATCH = saving("This check", async (
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
-) {
+) => {
   const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_STAFF);
   if (auth instanceof NextResponse) return auth;
 
@@ -109,12 +113,36 @@ export async function PATCH(
   const existing = await dal.staff.findById(id);
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const updated = await dal.staff.updateSaferRecruitment(id, parsed.data);
-  if (!updated) {
-    return NextResponse.json(
-      { error: "No recordable pre-employment field was supplied" },
-      { status: 400 },
-    );
+  const before = { ...existing };
+  const changes = saferRecruitmentColumns(
+    signedChecks(parsed.data, before as unknown as Record<string, unknown>, await staffName(auth.userId)),
+  );
+  if (Object.keys(changes).length === 0) {
+    return NextResponse.json({ error: "There is nothing to save: no check was added or changed." }, { status: 400 });
   }
+  const updated = await dal.staff.updateSaferRecruitment(id, changes);
+  auditFromRequest(req, {
+    entityType: "staff_member",
+    entityId: id,
+    action: "update",
+    performedBy: auth.userId,
+    before: before as unknown as Record<string, unknown>,
+    after: { ...before, ...changes },
+  });
   return NextResponse.json({ data: updated });
+});
+
+/** The person who made a check is whoever is signed in when its date is entered or
+ *  changed. A check that wasn't touched keeps the name it was recorded under. */
+function signedChecks(given: Record<string, unknown>, existing: Record<string, unknown>, person: string) {
+  const changes = { ...given };
+  for (const check of ["right_to_work", "barred_list", "prohibition"]) {
+    const date = `${check}_checked_date`;
+    delete changes[`${check}_checked_by`];
+    if (changes[date] === undefined) continue;
+    const checked = changes[date] || null;
+    if (checked === (existing[date] ?? null)) delete changes[date];
+    else Object.assign(changes, { [date]: checked, [`${check}_checked_by`]: checked && person });
+  }
+  return changes;
 }

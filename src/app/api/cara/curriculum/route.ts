@@ -1,13 +1,15 @@
 // CARA STUDIO — POST /api/cara/curriculum
 import { NextResponse, type NextRequest } from "next/server";
+import { saving } from "@/lib/http/storage-error";
 import { CurriculumRequestSchema, CaraCurriculumMapOutputSchema } from "@/lib/cara-studio/cara-types";
 import { generateCaraCurriculumMap } from "@/lib/cara-studio/cara-curriculum-generator";
-import { actorFromHeaders, loadContext, persistCaraOutput, caraResponse } from "@/lib/cara-studio/cara-studio-service";
+import { studioActor, loadContext, persistCaraOutput, caraResponse } from "@/lib/cara-studio/cara-studio-service";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest) {
-  const actor = actorFromHeaders(req.headers);
+export const POST = saving("This draft", async (req: NextRequest) => {
+  const actor = await studioActor(req);
+  if (actor instanceof NextResponse) return actor;
   const body = CurriculumRequestSchema.safeParse(await req.json().catch(() => null));
   if (!body.success) return NextResponse.json({ error: body.error.issues[0]?.message ?? "Invalid request" }, { status: 422 });
 
@@ -28,4 +30,4 @@ export async function POST(req: NextRequest) {
     enrichWith: ctx.contextText,
   });
   return NextResponse.json({ data: caraResponse(result) }, { status: 201 });
-}
+});

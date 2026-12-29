@@ -1,8 +1,9 @@
-import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { VoiceRecord } from "@/types/extended";
 
 export async function GET(req: NextRequest) {
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "child_id is required" }, { status: 400 });
   }
 
-  let results = intelligenceDb.voice.findByChild(childId);
+  let results = await intelligenceDal.voice.findByChild(childId);
   if (theme) {
     results = results.filter((v) => v.theme === theme);
   }
@@ -34,17 +35,17 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This record of the child's voice", async (req: NextRequest) => {
 
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<VoiceRecord>;
   const denied = assertChildHomeAccess(identity, (body as { child_id?: string }).child_id);
   if (denied) return denied;
 
-  const required = ["child_id", "recorded_at", "theme", "capture_method", "recorded_by"] as const;
+  const required = ["child_id", "recorded_at", "theme", "capture_method"] as const;
   for (const field of required) {
     if (!body[field]) {
       return NextResponse.json({ error: `Missing required field: ${field}` }, { status: 400 });
@@ -69,8 +70,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `capture_method must be one of: ${validMethods.join(", ")}` }, { status: 400 });
   }
 
-  const record = intelligenceDb.voice.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const record = await intelligenceDal.voice.create({
+    home_id: homeFor(body.home_id),
     child_id: body.child_id!,
     recorded_at: body.recorded_at!,
     theme: body.theme!,
@@ -83,8 +84,8 @@ export async function POST(req: NextRequest) {
     voice_heeded: body.voice_heeded ?? null,
     source_ref_type: body.source_ref_type ?? null,
     source_ref_id: body.source_ref_id ?? null,
-    recorded_by: body.recorded_by!,
+    recorded_by: identity.userId,
   });
 
   return NextResponse.json({ data: record }, { status: 201 });
-}
+});

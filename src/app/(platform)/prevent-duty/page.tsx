@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { useChildren } from "@/components/young-people/child-select";
+import { formatRate } from "@/lib/metrics/rate";
 import { useStaff } from "@/components/staff/staff-select";
 import { currentUserId } from "@/lib/auth/current-user";
 import { PageShell } from "@/components/layout/page-shell";
@@ -40,6 +41,9 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { toast } from "sonner";
 function usePreventRecords(childId?: string) {
   return useQuery<PreventRecord[]>({
     queryKey: ["prevent-records", childId],
@@ -57,15 +61,7 @@ function usePreventRecords(childId?: string) {
 function useCreatePreventRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Partial<PreventRecord>) => {
-      const res = await fetch("/api/v1/prevent-records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create prevent record");
-      return res.json();
-    },
+    mutationFn: (data: NewRecord<PreventRecord>) => api.post("/prevent-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["prevent-records"] }),
   });
 }
@@ -99,6 +95,22 @@ const d = (n: number) => {
   return dt.toISOString().slice(0, 10);
 };
 
+const blankEntry = () => ({
+  date: d(0),
+  staff_id: currentUserId(),
+  child_id: "",
+  referral_type: "" as PreventReferralType | "",
+  risk_level: "" as PreventRiskLevel | "",
+  status: "open" as PreventStatus,
+  indicators: "",
+  description: "",
+  actions_taken: "",
+  multi_agency: "",
+  channel_outcome: "",
+  training_completed: false,
+  review_date: "",
+});
+
 /* ── component ──────────────────────────────────────────────────────── */
 export default function PreventDutyPage() {
   const { data: recordsData, isLoading, isError, refetch } = usePreventRecords();
@@ -112,21 +124,7 @@ export default function PreventDutyPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   /* ── new-entry draft state ────────────────────────────────────────── */
-  const [draft, setDraft] = useState({
-    date: d(0),
-    staff_id: currentUserId(),
-    child_id: "",
-    referral_type: "community_concern" as PreventReferralType,
-    risk_level: "low" as PreventRiskLevel,
-    status: "open" as PreventStatus,
-    indicators: "",
-    description: "",
-    actions_taken: "",
-    multi_agency: "",
-    channel_outcome: "",
-    training_completed: false,
-    review_date: "",
-  });
+  const [draft, setDraft] = useState(blankEntry);
 
   /* ── stats ────────────────────────────────────────────────────────── */
   const totalRecords = records.length;
@@ -183,13 +181,23 @@ export default function PreventDutyPage() {
 
   /* ── handlers ─────────────────────────────────────────────────────── */
   const handleSubmit = () => {
+    const { referral_type, risk_level } = draft;
+    const description = draft.description.trim();
+    if (!draft.date || !referral_type || !risk_level || !description) {
+      toast.error("Please fill in the date, type, risk level and description.");
+      return;
+    }
     createMutation.mutate({
       ...draft,
+      referral_type,
+      risk_level,
+      description,
       child_id: draft.child_id === "none" || !draft.child_id ? null : draft.child_id,
       indicators: draft.indicators ? draft.indicators.split(",").map((s) => s.trim()).filter(Boolean) : [],
       multi_agency: draft.multi_agency ? draft.multi_agency.split(",").map((s) => s.trim()).filter(Boolean) : [],
+    }, {
+      onSuccess: () => { toast.success("Prevent duty entry saved"); setDialogOpen(false); setDraft(blankEntry()); },
     });
-    setDialogOpen(false);
   };
 
   const staffIds = useStaff().staff.map((s) => s.id);
@@ -229,7 +237,7 @@ export default function PreventDutyPage() {
             { label: "Total Records", value: totalRecords, icon: FileText, colour: "text-blue-600" },
             { label: "Referrals", value: referralCount, icon: Shield, colour: referralCount > 0 ? "text-[--cs-risk]" : "text-[var(--cs-text-muted)]" },
             { label: "Active Monitoring", value: activeMonitoring, icon: Eye, colour: activeMonitoring > 0 ? "text-orange-600" : "text-[--cs-success]" },
-            { label: "Training Compliance", value: `${trainingCompliance}%`, icon: BookOpen, colour: trainingCompliance === 100 ? "text-[--cs-success]" : "text-amber-600" },
+            { label: "Training Compliance", value: `${formatRate(trainingCompliance)}`, icon: BookOpen, colour: trainingCompliance === 100 ? "text-[--cs-success]" : "text-amber-600" },
           ].map((s) => (
             <div key={s.label} className="rounded-xl border bg-white p-4 flex items-center gap-3">
               <s.icon className={cn("h-5 w-5", s.colour)} />
@@ -476,7 +484,7 @@ export default function PreventDutyPage() {
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1">
-              <Label htmlFor="pd-date">Date</Label>
+              <Label htmlFor="pd-date">Date *</Label>
               <Input id="pd-date" type="date" max={todayStr()} value={draft.date} onChange={(e) => setDraft({ ...draft, date: e.target.value })} />
             </div>
             <div className="space-y-1">
@@ -499,9 +507,9 @@ export default function PreventDutyPage() {
               </Select>
             </div>
             <div className="space-y-1">
-              <Label htmlFor="pd-type">Type</Label>
+              <Label htmlFor="pd-type">Type *</Label>
               <Select value={draft.referral_type} onValueChange={(v) => setDraft({ ...draft, referral_type: v as PreventReferralType })}>
-                <SelectTrigger id="pd-type"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="pd-type"><SelectValue placeholder="Select…" /></SelectTrigger>
                 <SelectContent>
                   {(Object.entries(PREVENT_REFERRAL_TYPE_LABEL) as [PreventReferralType, string][]).map(([k, v]) => (
                     <SelectItem key={k} value={k}>{v}</SelectItem>
@@ -510,9 +518,9 @@ export default function PreventDutyPage() {
               </Select>
             </div>
             <div className="space-y-1">
-              <Label htmlFor="pd-risk">Risk Level</Label>
+              <Label htmlFor="pd-risk">Risk Level *</Label>
               <Select value={draft.risk_level} onValueChange={(v) => setDraft({ ...draft, risk_level: v as PreventRiskLevel })}>
-                <SelectTrigger id="pd-risk"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="pd-risk"><SelectValue placeholder="Select…" /></SelectTrigger>
                 <SelectContent>
                   {(Object.entries(PREVENT_RISK_LEVEL_LABEL) as [PreventRiskLevel, string][]).map(([k, v]) => (
                     <SelectItem key={k} value={k}>{v}</SelectItem>
@@ -536,7 +544,7 @@ export default function PreventDutyPage() {
               <Input id="pd-indicators" placeholder="e.g. Secretive behaviour, Change in language" value={draft.indicators} onChange={(e) => setDraft({ ...draft, indicators: e.target.value })} />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="pd-desc">Description</Label>
+              <Label htmlFor="pd-desc">Description *</Label>
               <Textarea id="pd-desc" rows={4} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
             </div>
             <div className="space-y-1">
@@ -558,7 +566,7 @@ export default function PreventDutyPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSubmit}>Save Entry</Button>
+            <Button onClick={handleSubmit} disabled={createMutation.isPending}>{createMutation.isPending ? "Saving…" : "Save Entry"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

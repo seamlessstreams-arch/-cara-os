@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { ChildSelect } from "@/components/young-people/child-select";
+import { formatRate } from "@/lib/metrics/rate";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
@@ -39,6 +40,7 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 import { ChildVoiceDimensionsPanel } from "@/components/child-voice/child-voice-dimensions-panel";
 
 import { api } from "@/hooks/use-api";
+import { yesNo } from "@/components/forms/questions";
 // ── data (inlined from the former use-child-feedback-loops hook) ─────────────
 
 const CHILD_FEEDBACK_LOOPS_KEY = "child-feedback-loops";
@@ -68,7 +70,7 @@ const exportCols: ExportColumn<ChildFeedbackLoop>[] = [
   { header: "Type", accessor: (r: ChildFeedbackLoop) => FEEDBACK_LOOP_TYPE_LABEL[r.feedback_type] },
   { header: "Decision", accessor: (r: ChildFeedbackLoop) => FEEDBACK_DECISION_LABEL[r.decision_made] },
   { header: "Days to Close", accessor: (r: ChildFeedbackLoop) => String(r.duration_days_to_close) },
-  { header: "Child Accepts", accessor: (r: ChildFeedbackLoop) => r.child_accepts ? "Yes" : "No" },
+  { header: "Child Accepts", accessor: (r: ChildFeedbackLoop) => yesNo(r.child_accepts) },
 ];
 
 export default function ChildFeedbackLoopsPage() {
@@ -127,7 +129,7 @@ export default function ChildFeedbackLoopsPage() {
           <p className="text-xs text-muted-foreground">Feedback Loops</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
-          <p className="text-2xl font-bold text-green-600">{total > 0 ? Math.round((actedOn / total) * 100) : null}%</p>
+          <p className="text-2xl font-bold text-green-600">{formatRate(total > 0 ? Math.round((actedOn / total) * 100) : null)}</p>
           <p className="text-xs text-muted-foreground">Acted On</p>
         </div>
         <div className="rounded-xl border bg-white p-4 text-center">
@@ -259,13 +261,13 @@ export default function ChildFeedbackLoopsPage() {
                     <span>Decided by: {getStaffName(f.decision_maker)}</span>
                     <span>Recorded: {getStaffName(f.recorded_by)}</span>
                     {f.child_accepts && <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-800 font-medium">Child Accepts</span>}
-                    {!f.child_accepts && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium">Child Disagrees — Continuing Dialogue</span>}
+                    {f.child_accepts === false && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium">Child Disagrees — Continuing Dialogue</span>}
                   </div>
 
-                  {!f.child_accepts && (
+                  {f.child_accepts === false && (
                     <div className="bg-amber-50 rounded-lg p-3 flex items-start gap-2">
                       <AlertCircle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
-                      <p className="text-sm">Child does not yet accept the outcome. Open dialogue continues. Follow-up scheduled for {f.follow_up_date}.</p>
+                      <p className="text-sm">Child does not accept the outcome. {f.follow_up_date ? `Follow-up: ${f.follow_up_date}.` : "No follow-up date recorded."}</p>
                     </div>
                   )}
 

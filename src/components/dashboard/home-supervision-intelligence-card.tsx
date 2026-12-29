@@ -102,7 +102,7 @@ export function HomeSupervisionIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.supervision_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.supervision_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.supervision_score)}</span>
             )}
           </CardTitle>
         </div>

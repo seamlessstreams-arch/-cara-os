@@ -48,7 +48,8 @@ export interface MedicationAuditInput {
   discrepancies_found: number;
   discrepancies_resolved: number;
   controlled_drugs_checked: boolean;
-  mar_charts_correct: boolean;
+  /** Null means nobody checked them. */
+  mar_charts_correct: boolean | null;
   created_at: string;
 }
 
@@ -301,10 +302,8 @@ export function computeMedicationSafetyCompliance(
   ).length;
   const auditComplianceRate = rate(accurateAudits, totalAudits);
 
-  const auditsWithMarCorrect = medication_audit_records.filter(
-    (a) => a.mar_charts_correct,
-  ).length;
-  const marChartAccuracyRate = rate(auditsWithMarCorrect, totalAudits);
+  const marChecks = medication_audit_records.filter((a) => a.mar_charts_correct !== null);
+  const marChartAccuracyRate = rate(marChecks.filter((a) => a.mar_charts_correct).length, marChecks.length);
 
   const totalDiscrepanciesFound = medication_audit_records.reduce(
     (sum, a) => sum + a.discrepancies_found,

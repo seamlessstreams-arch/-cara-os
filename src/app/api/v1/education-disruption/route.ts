@@ -21,11 +21,13 @@ import {
   type DisruptionEducationRecord,
   type DisruptionPepRecord,
 } from "@/lib/education-disruption/education-disruption-engine";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
+    await knowPeople();
     const childId = new URL(req.url).searchParams.get("child_id");
     const identity = await getRequestIdentity(req);
     if (identity instanceof NextResponse) return identity;

@@ -31,6 +31,9 @@ import { SLEEP_IN_STATUS_LABEL, SLEEP_IN_ROOM_CONDITION_LABEL } from "@/types/ex
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { Tick, YesNoSelect } from "@/components/forms/questions";
 
 function useSleepInRecords() {
   return useQuery<SleepInRecord[]>({
@@ -46,15 +49,7 @@ function useSleepInRecords() {
 function useCreateSleepInRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Omit<SleepInRecord, "id">) => {
-      const res = await fetch("/api/v1/sleep-in-records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create sleep-in record");
-      return res.json();
-    },
+    mutationFn: (data: NewRecord<SleepInRecord>) => api.post("/sleep-in-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["sleep-in-records"] }),
   });
 }
@@ -64,6 +59,22 @@ function useCreateSleepInRecord() {
 const STATUS_ROW: Record<SleepInStatus, RowSeverity> = { completed: "success", disturbed: "warning", abandoned: "risk", in_progress: "info" };
 const STATUS_TEXT: Record<SleepInStatus, string> = { completed: "text-[--cs-success]", disturbed: "text-[--cs-warning]", abandoned: "text-[--cs-risk]", in_progress: "text-[--cs-info]" };
 const ROOM_CLR: Record<SleepInRoomCondition, string> = { clean: "bg-[--cs-success-bg] text-[--cs-success]", acceptable: "bg-yellow-100 text-yellow-800", needs_attention: "bg-[--cs-risk-bg] text-[--cs-risk]" };
+
+const blankSleepIn = () => ({
+  date: todayStr(),
+  staff_member: currentUserId(),
+  start_time: "22:00",
+  end_time: "07:00",
+  room_used: "",
+  room_condition: "" as SleepInRoomCondition | "",
+  woken: null as boolean | null,
+  minutes_awake: "",
+  rest_achieved: null as boolean | null,
+  safety_check_completed: false,
+  alarms_working: false,
+  handover_notes: "",
+  handover_to: "",
+});
 
 /* ── component ─────────────────────────────────────────────────────────── */
 
@@ -76,16 +87,40 @@ export default function SleepInLogPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const createSleepIn = useCreateSleepInRecord();
-  const [siForm, setSiForm] = useState({ date: todayStr(), staff_member: currentUserId(), start_time: "22:00", end_time: "07:00", room_used: "Sleep-in room (ground floor)", handover_notes: "", handover_to: "" });
-  const setSI = (k: keyof typeof siForm, v: string) => setSiForm((p) => ({ ...p, [k]: v }));
+  const [siForm, setSiForm] = useState(blankSleepIn);
+  const setSI = (part: Partial<ReturnType<typeof blankSleepIn>>) => setSiForm((p) => ({ ...p, ...part }));
 
-  const handleCreateSleepIn = async (e: React.FormEvent) => {
+  const handleCreateSleepIn = (e: React.FormEvent) => {
     e.preventDefault();
+    if (siForm.woken === null) { toast.error("Please say whether you were woken."); return; }
     if (!siForm.handover_notes.trim()) { toast.error("Handover notes are required."); return; }
-    await createSleepIn.mutateAsync({ date: siForm.date, staff_member: siForm.staff_member, start_time: siForm.start_time, end_time: siForm.end_time, room_used: siForm.room_used, disturbances: [], total_disturbance_minutes: 0, rest_achieved: true, handover_notes: siForm.handover_notes.trim(), handover_to: siForm.handover_to, room_condition: "clean", safety_check_completed: true, alarms_working: true, issues_reported: [], compensatory_rest: false, compensatory_rest_date: null, status: "completed", notes: "" });
-    toast.success("Sleep-in logged.");
-    setSiForm({ date: todayStr(), staff_member: currentUserId(), start_time: "22:00", end_time: "07:00", room_used: "Sleep-in room (ground floor)", handover_notes: "", handover_to: "" });
-    setDialogOpen(false);
+    createSleepIn.mutate({
+      date: siForm.date,
+      staff_member: siForm.staff_member,
+      start_time: siForm.start_time,
+      end_time: siForm.end_time,
+      room_used: siForm.room_used.trim(),
+      room_condition: siForm.room_condition,
+      total_disturbance_minutes: !siForm.woken ? 0 : siForm.minutes_awake ? Number(siForm.minutes_awake) : null,
+      rest_achieved: siForm.rest_achieved,
+      safety_check_completed: siForm.safety_check_completed,
+      alarms_working: siForm.alarms_working,
+      handover_notes: siForm.handover_notes.trim(),
+      handover_to: siForm.handover_to,
+      status: siForm.woken ? "disturbed" : "completed",
+      // This form doesn't ask about these.
+      disturbances: [],
+      issues_reported: [],
+      compensatory_rest: false,
+      compensatory_rest_date: null,
+      notes: "",
+    }, {
+      onSuccess: () => {
+        toast.success("Sleep-in logged.");
+        setSiForm(blankSleepIn());
+        setDialogOpen(false);
+      },
+    });
   };
 
   const toggle = (id: string) => setExpanded(expanded === id ? null : id);
@@ -97,7 +132,7 @@ export default function SleepInLogPage() {
     out.sort((a, b) => {
       switch (sortBy) {
         case "oldest": return a.date.localeCompare(b.date);
-        case "disturbed": return b.total_disturbance_minutes - a.total_disturbance_minutes;
+        case "disturbed": return (b.total_disturbance_minutes ?? 0) - (a.total_disturbance_minutes ?? 0);
         default: return b.date.localeCompare(a.date);
       }
     });
@@ -108,7 +143,8 @@ export default function SleepInLogPage() {
   // Null on empty — "0% disturbed" on no records reads as "we had sleep-in shifts and none were disturbed".
   const disturbedPct = records.length > 0 ? Math.round(records.filter(r => r.status !== "completed").length / records.length * 100) : null;
   const compRestOwed = records.filter(r => r.compensatory_rest && !r.compensatory_rest_date).length;
-  const avgDistMins = records.length > 0 ? Math.round(records.reduce((s, r) => s + r.total_disturbance_minutes, 0) / records.length) : null;
+  const minutesAwake = records.flatMap((r) => r.total_disturbance_minutes ?? []);
+  const avgDistMins = minutesAwake.length > 0 ? Math.round(minutesAwake.reduce((sum, m) => sum + m, 0) / minutesAwake.length) : null;
 
   /* staff summary */
   const staffIds = useMemo(() => [...new Set(records.map(r => r.staff_member))], [records]);
@@ -210,7 +246,7 @@ export default function SleepInLogPage() {
             const open = expanded === r.id;
             return (
               <div key={r.id}>
-                <FlatListRow severity={!r.rest_achieved ? "risk" : STATUS_ROW[r.status]} onClick={() => toggle(r.id)} aria-expanded={open}>
+                <FlatListRow severity={r.rest_achieved === false ? "risk" : STATUS_ROW[r.status]} onClick={() => toggle(r.id)} aria-expanded={open}>
                     <div className="flex items-center justify-between flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <Moon className="h-4 w-4 text-muted-foreground shrink-0" />
@@ -218,7 +254,7 @@ export default function SleepInLogPage() {
                         <span className="text-sm text-muted-foreground">{getStaffName(r.staff_member)}</span>
                         <span className={cn("text-[11px] font-semibold uppercase tracking-wide", STATUS_TEXT[r.status])}>{SLEEP_IN_STATUS_LABEL[r.status]}</span>
                         {r.disturbances.length > 0 && <span className="text-xs text-muted-foreground">{r.disturbances.length} disturbance{r.disturbances.length > 1 ? "s" : ""}</span>}
-                        {!r.rest_achieved && <span className="text-[11px] font-semibold uppercase tracking-wide text-[--cs-risk]">Rest NOT achieved</span>}
+                        {r.rest_achieved === false && <span className="text-[11px] font-semibold uppercase tracking-wide text-[--cs-risk]">Rest NOT achieved</span>}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="text-xs text-muted-foreground">{r.start_time}–{r.end_time}</span>
@@ -229,17 +265,17 @@ export default function SleepInLogPage() {
                 {open && (
                   <FlatListRowDetail>
                     <div className="flex flex-wrap gap-4 text-sm">
-                      <span><strong>Room:</strong> {r.room_used}</span>
-                      <span><strong>Room Condition:</strong> <Badge className={cn("text-xs", ROOM_CLR[r.room_condition])}>{SLEEP_IN_ROOM_CONDITION_LABEL[r.room_condition]}</Badge></span>
-                      <span><strong>Rest Achieved:</strong> {r.rest_achieved ? <CheckCircle2 className="inline h-4 w-4 text-[--cs-success]" /> : <XCircle className="inline h-4 w-4 text-[--cs-risk]" />}</span>
+                      <span><strong>Room:</strong> {r.room_used || "Not recorded"}</span>
+                      <span><strong>Room Condition:</strong> {r.room_condition ? <Badge className={cn("text-xs", ROOM_CLR[r.room_condition])}>{SLEEP_IN_ROOM_CONDITION_LABEL[r.room_condition]}</Badge> : "Not recorded"}</span>
+                      <span><strong>Rest Achieved:</strong> {r.rest_achieved === null ? "Not recorded" : r.rest_achieved ? <CheckCircle2 className="inline h-4 w-4 text-[--cs-success]" /> : <XCircle className="inline h-4 w-4 text-[--cs-risk]" />}</span>
                     </div>
 
                     {/* disturbance timeline */}
                     {r.disturbances.length > 0 ? (
                       <div>
-                        <p className="text-xs font-semibold mb-2">Disturbances ({r.total_disturbance_minutes} mins total)</p>
+                        <p className="text-xs font-semibold mb-2">Disturbances{r.total_disturbance_minutes !== null && ` (${r.total_disturbance_minutes} mins total)`}</p>
                         <div className="w-full bg-gray-200 rounded-full h-2 mb-3">
-                          <div className={cn("h-2 rounded-full", r.total_disturbance_minutes >= 60 ? "bg-red-500" : r.total_disturbance_minutes >= 30 ? "bg-amber-500" : "bg-green-500")} style={{ width: `${Math.min(r.total_disturbance_minutes / 120 * 100, 100)}%` }} />
+                          <div className={cn("h-2 rounded-full", (r.total_disturbance_minutes ?? 0) >= 60 ? "bg-red-500" : (r.total_disturbance_minutes ?? 0) >= 30 ? "bg-amber-500" : "bg-green-500")} style={{ width: `${Math.min((r.total_disturbance_minutes ?? 0) / 120 * 100, 100)}%` }} />
                         </div>
                         <div className="space-y-3 border-l-2 border-indigo-200 pl-4">
                           {r.disturbances.map((dist, i) => (
@@ -259,6 +295,10 @@ export default function SleepInLogPage() {
                             </div>
                           ))}
                         </div>
+                      </div>
+                    ) : r.status === "disturbed" ? (
+                      <div className="rounded-lg bg-[--cs-warning-bg] border border-[--cs-warning-soft] p-3 text-sm text-[--cs-warning]">
+                        <AlertTriangle className="inline h-4 w-4 mr-1" />Woken in the night{r.total_disturbance_minutes !== null && ` — awake for ${r.total_disturbance_minutes} minutes`}
                       </div>
                     ) : (
                       <div className="rounded-lg bg-[--cs-success-bg] border border-[--cs-success-soft] p-3 text-sm text-[--cs-success]">
@@ -285,7 +325,7 @@ export default function SleepInLogPage() {
 
                     {/* handover */}
                     <div className="rounded-lg bg-[--cs-info-bg] border border-[--cs-info-soft] p-3">
-                      <p className="text-xs font-semibold text-[--cs-info] mb-1">Handover Notes → {getStaffName(r.handover_to)}</p>
+                      <p className="text-xs font-semibold text-[--cs-info] mb-1">Handover Notes{r.handover_to && ` → ${getStaffName(r.handover_to)}`}</p>
                       <p className="text-sm text-[--cs-info]">{r.handover_notes}</p>
                     </div>
 
@@ -309,12 +349,22 @@ export default function SleepInLogPage() {
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Log Sleep-In</DialogTitle></DialogHeader>
           <form onSubmit={handleCreateSleepIn} className="space-y-3">
-            <div><Label htmlFor="d4d5-date">Date</Label><Input id="d4d5-date" type="date" max={todayStr()} value={siForm.date} onChange={(e) => setSI("date", e.target.value)} /></div>
-            <div><Label htmlFor="d4d5-staff-member">Staff Member</Label><Select value={siForm.staff_member} onValueChange={(v) => setSI("staff_member", v)}><SelectTrigger id="d4d5-staff-member"><SelectValue placeholder="Select staff" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => <SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>)}</SelectContent></Select></div>
-            <div className="grid grid-cols-2 gap-3"><div><Label htmlFor="d4d5-start-time">Start Time</Label><Input id="d4d5-start-time" type="time" value={siForm.start_time} onChange={(e) => setSI("start_time", e.target.value)} /></div><div><Label htmlFor="d4d5-end-time">End Time</Label><Input id="d4d5-end-time" type="time" value={siForm.end_time} onChange={(e) => setSI("end_time", e.target.value)} /></div></div>
-            <div><Label htmlFor="d4d5-room-used">Room Used</Label><Input id="d4d5-room-used" value={siForm.room_used} onChange={(e) => setSI("room_used", e.target.value)} /></div>
-            <div><Label htmlFor="d4d5-handover-notes">Handover Notes *</Label><Textarea id="d4d5-handover-notes" rows={3} placeholder="Summary of the night…" value={siForm.handover_notes} onChange={(e) => setSI("handover_notes", e.target.value)} /></div>
-            <div><Label htmlFor="d4d5-handover-to">Handover To</Label><Select value={siForm.handover_to} onValueChange={(v) => setSI("handover_to", v)}><SelectTrigger id="d4d5-handover-to"><SelectValue placeholder="Select staff" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => <SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>)}</SelectContent></Select></div>
+            <div><Label htmlFor="d4d5-date">Date</Label><Input id="d4d5-date" type="date" max={todayStr()} value={siForm.date} onChange={(e) => setSI({ date: e.target.value })} /></div>
+            <div><Label htmlFor="d4d5-staff-member">Staff Member</Label><Select value={siForm.staff_member} onValueChange={(v) => setSI({ staff_member: v })}><SelectTrigger id="d4d5-staff-member"><SelectValue placeholder="Select staff" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => <SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="grid grid-cols-2 gap-3"><div><Label htmlFor="d4d5-start-time">Start Time</Label><Input id="d4d5-start-time" type="time" value={siForm.start_time} onChange={(e) => setSI({ start_time: e.target.value })} /></div><div><Label htmlFor="d4d5-end-time">End Time</Label><Input id="d4d5-end-time" type="time" value={siForm.end_time} onChange={(e) => setSI({ end_time: e.target.value })} /></div></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><Label htmlFor="d4d5-room-used">Room Used</Label><Input id="d4d5-room-used" value={siForm.room_used} onChange={(e) => setSI({ room_used: e.target.value })} /></div>
+              <div><Label htmlFor="d4d5-room-condition">Room Condition</Label><Select value={siForm.room_condition} onValueChange={(v) => setSI({ room_condition: v as SleepInRoomCondition })}><SelectTrigger id="d4d5-room-condition"><SelectValue placeholder="Not recorded" /></SelectTrigger><SelectContent>{(Object.keys(SLEEP_IN_ROOM_CONDITION_LABEL) as SleepInRoomCondition[]).map((c) => <SelectItem key={c} value={c}>{SLEEP_IN_ROOM_CONDITION_LABEL[c]}</SelectItem>)}</SelectContent></Select></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><Label htmlFor="d4d5-woken">Were you woken? *</Label><YesNoSelect id="d4d5-woken" value={siForm.woken} onChange={(woken) => setSI({ woken })} /></div>
+              {siForm.woken && <div><Label htmlFor="d4d5-minutes">Minutes awake</Label><Input id="d4d5-minutes" type="number" min={0} value={siForm.minutes_awake} onChange={(e) => setSI({ minutes_awake: e.target.value })} /></div>}
+              <div><Label htmlFor="d4d5-rest">Did you get enough rest?</Label><YesNoSelect id="d4d5-rest" value={siForm.rest_achieved} onChange={(rest_achieved) => setSI({ rest_achieved })} /></div>
+            </div>
+            <Tick checked={siForm.safety_check_completed} onChange={(safety_check_completed) => setSI({ safety_check_completed })}>I did the safety check</Tick>
+            <Tick checked={siForm.alarms_working} onChange={(alarms_working) => setSI({ alarms_working })}>The alarms were working</Tick>
+            <div><Label htmlFor="d4d5-handover-notes">Handover Notes *</Label><Textarea id="d4d5-handover-notes" rows={3} placeholder="Summary of the night…" value={siForm.handover_notes} onChange={(e) => setSI({ handover_notes: e.target.value })} /></div>
+            <div><Label htmlFor="d4d5-handover-to">Handover To</Label><Select value={siForm.handover_to} onValueChange={(v) => setSI({ handover_to: v })}><SelectTrigger id="d4d5-handover-to"><SelectValue placeholder="Select staff" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => <SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>)}</SelectContent></Select></div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
               <Button type="submit" disabled={createSleepIn.isPending}>{createSleepIn.isPending ? "Saving…" : "Save Entry"}</Button>

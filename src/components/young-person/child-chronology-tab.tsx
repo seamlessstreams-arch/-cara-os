@@ -14,6 +14,7 @@ import { Activity, ArrowRight, Sparkles, FileUp } from "lucide-react";
 import { api } from "@/hooks/use-api";
 import { getStaffName } from "@/lib/seed-data";
 import { ChronologyImportDialog } from "@/components/young-person/chronology-import-dialog";
+import { FeedError } from "@/components/audit/feed-error";
 
 // ── useChildChronology (inlined from deleted src/hooks/use-child-chronology.ts) ─
 // Also used, byte-identical, in
@@ -123,17 +124,19 @@ const BAR: Record<ChronologyItem["severity"], string> = {
 };
 
 function fmtDate(date: string): string {
+  if (!date) return "No date";
   const d = new Date(`${date}T00:00:00`);
   return isNaN(d.getTime()) ? date : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function monthKey(date: string): string {
+  if (!date) return "No date";
   const d = new Date(`${date}T00:00:00`);
   return isNaN(d.getTime()) ? date : d.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 }
 
 export function ChildChronologyTab({ childId, childName }: { childId: string; childName: string }) {
-  const { data, isLoading } = useChildChronology({ childId, limit: 80 });
+  const { data, isLoading, error } = useChildChronology({ childId, limit: 80 });
   const [importOpen, setImportOpen] = useState(false);
   const items = useMemo(() => data?.data ?? [], [data]);
   const stats = data?.stats;
@@ -186,6 +189,8 @@ export function ChildChronologyTab({ childId, childName }: { childId: string; ch
 
       {isLoading ? (
         <p className="py-6 text-sm text-slate-500">Loading chronology…</p>
+      ) : error && !data ? (
+        <FeedError error={error} />
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-slate-100 bg-slate-50 px-4 py-10 text-center">
           <Activity className="mx-auto h-6 w-6 text-slate-300" />

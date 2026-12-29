@@ -13,6 +13,7 @@ import {
   type SleepEntryInput,
   type BehaviourSupportPlanInput,
 } from "@/lib/engines/child-behaviour-safety-intelligence-engine";
+import { missingRiskForScoring } from "@/lib/missing/risk-level";
 
 export const dynamic = "force-dynamic";
 
@@ -134,7 +135,7 @@ export async function GET(request: NextRequest) {
       // the collection says it is. Stated as a constant rather than hidden
       // behind a read of a field that does not exist.
       category: "missing",
-      risk_level: m.risk_level,
+      risk_level: missingRiskForScoring(m.risk_level),
       return_interview_completed: m.return_interview_completed,
     }));
 

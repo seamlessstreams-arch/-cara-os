@@ -20,9 +20,10 @@ export interface MedAuditInput {
   audit_type: string;
   result: "pass" | "fail" | "action_required";
   discrepancy: number;
-  storage_correct: boolean;
-  temperature_ok: boolean;
-  labelling_correct: boolean;
+  /** Null means nobody checked it. */
+  storage_correct: boolean | null;
+  temperature_ok: boolean | null;
+  labelling_correct: boolean | null;
   follow_up_required: boolean;
 }
 
@@ -236,10 +237,14 @@ export function computeHomeMedicationGovernance(
   const auditFailCount = audits.filter(a => a.result === "fail").length;
   const auditActionCount = audits.filter(a => a.result === "action_required").length;
   const auditPassRate = rate(auditPassCount, audits.length);
-  const auditDiscrepancies = audits.filter(a => a.discrepancy > 0).length;
-  const storageCorrectRate = rate(audits.filter(a => a.storage_correct).length, audits.length);
-  const temperatureOkRate = rate(audits.filter(a => a.temperature_ok).length, audits.length);
-  const labellingCorrectRate = rate(audits.filter(a => a.labelling_correct).length, audits.length);
+  const auditDiscrepancies = audits.filter(a => a.discrepancy !== 0).length;
+  const checkRate = (check: "storage_correct" | "temperature_ok" | "labelling_correct") => {
+    const checked = audits.filter(a => a[check] !== null);
+    return rate(checked.filter(a => a[check]).length, checked.length);
+  };
+  const storageCorrectRate = checkRate("storage_correct");
+  const temperatureOkRate = checkRate("temperature_ok");
+  const labellingCorrectRate = checkRate("labelling_correct");
   const followUpRequired = audits.filter(a => a.follow_up_required).length;
 
   const audit: AuditProfile = {

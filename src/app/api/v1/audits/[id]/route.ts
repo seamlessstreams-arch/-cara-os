@@ -1,9 +1,16 @@
 import { readJsonBody } from "@/lib/http/read-json";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db/dal";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 
 import { seedDay } from "@/lib/seed-date";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { InputError } from "@/lib/http/input-error";
+import { saving } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { readChoice } from "@/lib/recording/read-input";
+import { todayStr } from "@/lib/utils";
 // ── Contextual findings seeded per audit ID ───────────────────────────────────
 // Since the Audit model stores finding/action counts but no detail, we derive
 // meaningful per-audit narratives here so the detail page is substantive.
@@ -103,7 +110,7 @@ export async function GET(
   const findings = AUDIT_FINDINGS[id] ?? [];
 
   // Linked training needs
-  const allNeeds = intelligenceDb.trainingNeeds.findAll(audit.home_id);
+  const allNeeds = await intelligenceDal.trainingNeeds.findAll(audit.home_id);
   const linkedNeeds = allNeeds.filter(
     (n) => n.linked_audit_id === id
   );
@@ -129,15 +136,72 @@ export async function GET(
   });
 }
 
-export async function PATCH(
+/** Starting an audit, or recording its result. The person signed in is the one who
+ *  completed it, and a completed audit stays as it was recorded. */
+export const PATCH = saving("This audit", async (
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
-) {
+) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_AUDITS);
+  if (auth instanceof NextResponse) return auth;
+
   const { id } = await params;
   const __parsed = await readJsonBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data;
-  const updated = await dal.qaAudits.update(id, body);
-  if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  const audit = await dal.qaAudits.findById(id);
+  if (!audit) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (audit.status === "completed") {
+    return NextResponse.json(
+      { error: "This audit has already been completed. Please refresh the page to see its result." },
+      { status: 409 },
+    );
+  }
+
+  const before = { ...audit };
+  const status = readChoice(body.status, ["in_progress", "completed"] as const, "stage of the audit");
+  const updated = await dal.qaAudits.update(id, {
+    ...(status === "completed" ? { ...readResult(body), completed_by: auth.userId } : {}),
+    status,
+    date: todayStr(),
+    updated_by: auth.userId,
+  });
+  auditFromRequest(req, {
+    entityType: "audit",
+    entityId: id,
+    homeId: audit.home_id ?? null,
+    action: status === "completed" ? "sign_off" : "update",
+    performedBy: auth.userId,
+    before: before as unknown as Record<string, unknown>,
+    after: updated as unknown as Record<string, unknown>,
+  });
   return NextResponse.json({ data: updated });
+});
+
+/** An audit that isn't scored is kept with nothing to score out of, never as 0%. */
+function readResult(body: Record<string, unknown>) {
+  const blank = (value: unknown) => value === undefined || value === null || value === "";
+  const count = (value: unknown, what: string) => {
+    if (blank(value) || !Number.isInteger(Number(value)) || Number(value) < 0) {
+      throw new InputError(`${what} needs to be a whole number. Enter 0 if there were none.`);
+    }
+    return Number(value);
+  };
+
+  let score = 0;
+  let max_score = 0;
+  if (!blank(body.score)) {
+    score = Number(body.score);
+    max_score = Number(body.max_score);
+    if (!(max_score > 0 && score >= 0 && score <= max_score)) {
+      throw new InputError("The score needs to be a number between 0 and what it is out of.");
+    }
+  }
+  return {
+    score,
+    max_score,
+    findings: count(body.findings, "The number of findings"),
+    actions: count(body.actions, "The number of actions"),
+  };
 }

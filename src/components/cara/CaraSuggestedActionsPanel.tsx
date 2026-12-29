@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { toast } from "sonner";
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -15,7 +15,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { api } from "@/hooks/use-api";
+import { toastSuccess } from "@/lib/toast";
+import { cn, daysFromNow } from "@/lib/utils";
+import type { Task } from "@/types";
 import type { SuggestedAction } from "@/lib/cara/orchestrator/types";
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -56,83 +59,45 @@ const PRIORITY_CONFIG: Record<
   },
 };
 
-type CaraSuggestedActionsPanelProps = {
-  actions: SuggestedAction[];
-  homeId: string;
-  userId: string;
-  className?: string;
+/** What each label means for the task it becomes. */
+const TASK_TIMING: Record<SuggestedAction["priority"], { priority: Task["priority"]; dueInDays: number | null }> = {
+  immediate: { priority: "urgent", dueInDays: 0 },
+  today: { priority: "high", dueInDays: 0 },
+  this_week: { priority: "medium", dueInDays: 7 },
+  this_month: { priority: "low", dueInDays: 30 },
+  monitor: { priority: "low", dueInDays: null },
 };
 
-export function CaraSuggestedActionsPanel({
-  actions,
-  homeId,
-  userId,
-  className,
-}: CaraSuggestedActionsPanelProps) {
-  const [creatingTask, setCreatingTask] = useState<number | null>(null);
-  const [sendingAll, setSendingAll] = useState(false);
+export function CaraSuggestedActionsPanel({ actions, className }: { actions: SuggestedAction[]; className?: string }) {
+  const qc = useQueryClient();
   const [createdTasks, setCreatedTasks] = useState<Set<number>>(new Set());
 
-  const handleCreateTask = useCallback(
-    async (action: SuggestedAction, index: number) => {
-      setCreatingTask(index);
-      try {
-        const response = await fetch("/api/cara/create-tasks", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            homeId,
-            userId,
-            tasks: [
-              {
-                title: action.title,
-                description: action.description,
-                priority: action.priority,
-                ownerRole: action.ownerRole,
-                rationale: action.rationale,
-                actionType: action.actionType,
-              },
-            ],
-          }),
+  // One at a time, each ticked off as it is saved, so a refusal part-way
+  // through leaves the screen showing exactly which tasks exist.
+  const create = useMutation({
+    mutationFn: async ({ indexes, toManager }: { indexes: number[]; toManager: boolean }) => {
+      for (const index of indexes) {
+        const action = actions[index];
+        const { priority, dueInDays } = TASK_TIMING[action.priority];
+        await api.post("/tasks", {
+          title: action.title,
+          description: [action.description, action.rationale && `Why Cara suggested it: ${action.rationale}`].filter(Boolean).join("\n\n"),
+          priority,
+          due_date: dueInDays === null ? null : daysFromNow(dueInDays),
+          assigned_role: toManager ? "registered_manager" : action.ownerRole,
+          tags: ["cara-suggested"],
+          auto_generated: true,
         });
-
-        if (response.ok) {
-          setCreatedTasks((prev) => new Set([...prev, index]));
-        }
-      } finally {
-        setCreatingTask(null);
+        setCreatedTasks((prev) => new Set(prev).add(index));
       }
     },
-    [homeId, userId],
-  );
-
-  const handleSendAllToManager = useCallback(async () => {
-    setSendingAll(true);
-    try {
-      const res = await fetch("/api/cara/create-tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          homeId,
-          userId,
-          sendToManager: true,
-          tasks: actions.map((action) => ({
-            title: action.title,
-            description: action.description,
-            priority: action.priority,
-            ownerRole: action.ownerRole,
-            rationale: action.rationale,
-            actionType: action.actionType,
-          })),
-        }),
-      });
-      if (!res.ok) throw new Error(`API error ${res.status}`);
-    } catch {
-      toast.error("Couldn't send the actions to the manager — nothing has been created. Please try again.");
-    } finally {
-      setSendingAll(false);
-    }
-  }, [actions, homeId, userId]);
+    onSuccess: (_, { toManager }) => {
+      if (toManager) toastSuccess("Tasks created for the manager");
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["tasks"] }),
+  });
+  const waiting = actions.map((_, index) => index).filter((index) => !createdTasks.has(index));
+  const sendingAll = create.isPending && create.variables.toManager;
 
   if (actions.length === 0) return null;
 
@@ -146,8 +111,8 @@ export function CaraSuggestedActionsPanel({
         <Button
           variant="outline"
           size="sm"
-          onClick={handleSendAllToManager}
-          disabled={sendingAll}
+          onClick={() => create.mutate({ indexes: waiting, toManager: true })}
+          disabled={create.isPending || waiting.length === 0}
           className="gap-1.5"
         >
           {sendingAll ? (
@@ -164,7 +129,7 @@ export function CaraSuggestedActionsPanel({
           const priorityCfg = PRIORITY_CONFIG[action.priority];
           const PriorityIcon = priorityCfg.icon;
           const isCreated = createdTasks.has(index);
-          const isCreating = creatingTask === index;
+          const isCreating = create.isPending && !create.variables.toManager && create.variables.indexes[0] === index;
 
           return (
             <Card key={index} className="p-3 hover:shadow-none">
@@ -201,8 +166,8 @@ export function CaraSuggestedActionsPanel({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleCreateTask(action, index)}
-                      disabled={isCreating}
+                      onClick={() => create.mutate({ indexes: [index], toManager: false })}
+                      disabled={create.isPending}
                       className="h-7 gap-1 text-xs"
                     >
                       {isCreating ? (

@@ -52,7 +52,7 @@ function ReferralCard({ r }: { r: ReferralProfile }) {
           <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${urgencyDot}`} />
           <div>
             <p className="text-sm font-semibold text-slate-800">{r.child_name}</p>
-            <p className="text-xs text-slate-500">Age {r.age} · {r.gender} · {r.local_authority}</p>
+            <p className="text-xs text-slate-500">{[r.age === null ? "Age not recorded" : `Age ${r.age}`, r.gender, r.local_authority].filter(Boolean).join(" · ")}</p>
           </div>
         </div>
         <span className={`rounded border px-1.5 py-0.5 text-xs font-medium ${statusCls}`}>
@@ -89,7 +89,7 @@ function SourceBar({ s }: { s: SourceAnalysis }) {
     <div className="flex items-center gap-3">
       <p className="w-36 shrink-0 truncate text-xs text-slate-700 capitalize">{s.source.replace(/_/g, " ")}</p>
       <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-        <div className="h-full rounded-full bg-teal-400" style={{ width: `${acceptPct}%` }} />
+        <div className="h-full rounded-full bg-teal-400" style={{ width: `${acceptPct ?? 0}%` }} />
       </div>
       <span className="w-28 shrink-0 text-right text-xs text-slate-500">
         {s.accepted}/{s.count} accepted{s.avg_days_to_decision !== null ? ` · ${s.avg_days_to_decision}d avg` : ""}

@@ -9,7 +9,7 @@ import { NextRequest } from "next/server";
 const h = vi.hoisted(() => ({ state: { live: true, liveThrows: false } }));
 
 vi.mock("@/lib/supabase/server", () => ({ isSupabaseEnabled: () => h.state.live }));
-vi.mock("@/lib/supabase/tenant", () => ({ tenantHomeId: () => "home-oak" }));
+vi.mock("@/lib/supabase/tenant", () => ({ tenantHomeId: () => "home-oak", homeFor: () => "home-oak" }));
 vi.mock("@/lib/http/read-json", () => ({ readJsonBody: async () => ({ ok: true, data: {} }) }));
 vi.mock("@/lib/cara/cara-studio-guard", () => ({
   requireCaraStudioPermission: async () => ({ ok: true, actor: { userId: "u1" } }),

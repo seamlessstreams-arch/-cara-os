@@ -53,6 +53,12 @@ export function useChildName() {
   }, [children]);
 }
 
+/** The home's children, as the options of a plain <select>. */
+export function ChildOptions() {
+  const { children } = useChildren();
+  return <>{children.map((c) => <option key={c.id} value={c.id}>{childDisplayName(c)}</option>)}</>;
+}
+
 export function ChildSelect({
   value,
   onChange,

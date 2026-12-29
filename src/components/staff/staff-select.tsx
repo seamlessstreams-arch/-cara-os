@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { worksHere } from "@/lib/staffing/works-here";
 
 /**
  * id -> the staff member's name, from the API.
@@ -19,14 +20,21 @@ export interface StaffOption {
   full_name?: string | null;
   first_name?: string | null;
   last_name?: string | null;
+  role?: string | null;
+  is_active?: boolean | null;
+  employment_status?: string | null;
 }
 
+/** Everybody the home has a record of: people who have left are still named on
+ *  what they wrote. */
+const EVERYBODY = {
+  queryKey: ["staff", "everybody"],
+  queryFn: () => api.get<{ data: StaffOption[] }>("/staff?status=all"),
+  staleTime: 5 * 60_000,
+};
+
 export function useStaffName() {
-  const { data } = useQuery({
-    queryKey: ["staff"],
-    queryFn: () => api.get<{ data: StaffOption[] }>("/staff"),
-    staleTime: 5 * 60_000,
-  });
+  const { data } = useQuery(EVERYBODY);
   return useMemo(() => {
     const byId = new Map((data?.data ?? []).map((m) => [m.id, m]));
     return (id: string | null | undefined): string => {
@@ -44,25 +52,35 @@ export function useStaffName() {
 /** The home's staff, from the API. Pages hardcode this list as the demo seed's
  *  eight people, so on a live tenant the picker offers staff who do not work
  *  there and omits everyone who does. */
-export function useStaff() {
-  const q = useQuery({
-    queryKey: ["staff"],
-    queryFn: () => api.get<{ data: StaffOption[] }>("/staff"),
-    staleTime: 5 * 60_000,
-  });
-  return { staff: q.data?.data ?? [], isLoading: q.isLoading };
+export function useStaff(opts?: { includeFormer?: boolean }) {
+  const q = useQuery(EVERYBODY);
+  const staff = useMemo(() => {
+    const all = q.data?.data ?? [];
+    return opts?.includeFormer ? all : all.filter(worksHere);
+  }, [q.data, opts?.includeFormer]);
+  return { staff, isLoading: q.isLoading };
+}
+
+/** The name of whoever holds a post, from the home's own staff list. Blank when nobody does. */
+export function usePostHolder(role: string): string {
+  const { staff } = useStaff();
+  const nameOf = useStaffName();
+  const holder = staff.find((person) => person.role === role);
+  return holder ? nameOf(holder.id) : "";
 }
 
 export function StaffSelect({
-  value, onChange, id, placeholder = "Select staff member", disabled,
+  value, onChange, id, placeholder = "Select staff member", includeFormer = false, disabled,
 }: {
   value: string;
   onChange: (id: string) => void;
   id?: string;
   placeholder?: string;
+  /** Also offers people who are suspended or have left, and says so. */
+  includeFormer?: boolean;
   disabled?: boolean;
 }) {
-  const { staff, isLoading } = useStaff();
+  const { staff, isLoading } = useStaff({ includeFormer });
   const name = useStaffName();
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled || isLoading}>
@@ -77,7 +95,9 @@ export function StaffSelect({
       </SelectTrigger>
       <SelectContent>
         {staff.map((m) => (
-          <SelectItem key={m.id} value={m.id}>{name(m.id)}</SelectItem>
+          <SelectItem key={m.id} value={m.id}>
+            {name(m.id)}{worksHere(m) ? "" : m.employment_status === "suspended" ? " (suspended)" : " (no longer working here)"}
+          </SelectItem>
         ))}
       </SelectContent>
     </Select>

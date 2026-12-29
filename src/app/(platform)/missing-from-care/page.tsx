@@ -46,7 +46,8 @@ function useYoungPeople(status = "current") {
 }
 import type { MissingEpisode } from "@/types/extended";
 import { useAuthContext } from "@/contexts/auth-context";
-import { cn, formatDate, todayStr } from "@/lib/utils";
+import { cn, formatDate, formatDateAndTime, todayStr } from "@/lib/utils";
+import { careToast } from "@/lib/toast";
 import { getStaffName, getYPName } from "@/lib/seed-data";
 import { api } from "@/hooks/use-api";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
@@ -80,6 +81,7 @@ import { InlinePracticeReasoning } from "@/components/cara-reasoning/inline-prac
 import { InlinePracticeModules } from "@/components/intelligence/practice-module-panels";
 import { InlineCaraHeartPanel } from "@/components/cara-heart/inline-cara-heart-panel";
 import type { CaraPracticeRecord } from "@/lib/cara-heart/types";
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
 
 // ── Inlined from the former use-missing-episodes hook ─────────────────────────
 interface PatternAnalysis {
@@ -126,12 +128,14 @@ function useCreateMissingEpisode() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: Partial<MissingEpisode>) =>
-      api.post<MissingEpisodesSingleResponse<MissingEpisode>>("/missing-episodes", data),
-    onSuccess: () => {
+      api.post<MissingEpisodesSingleResponse<MissingEpisode> & { not_updated: string[] }>("/missing-episodes", data),
+    onSuccess: (res) => {
+      if (res.not_updated.length > 0) careToast.followUpIncomplete("The missing episode", res.not_updated);
       qc.invalidateQueries({ queryKey: ["missing-episodes"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["sidebar-counts"] });
     },
+    onError: (err) => careToast.actionFailed("Report missing", err),
   });
 }
 
@@ -144,6 +148,7 @@ function useUpdateMissingEpisode() {
       qc.invalidateQueries({ queryKey: ["missing-episodes"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
+    onError: (err) => careToast.actionFailed("Update missing episode", err),
   });
 }
 
@@ -155,7 +160,7 @@ const MFC_EXPORT_COLS: ExportColumn<MissingEpisode>[] = [
   { header: "Date Returned", accessor: (e) => e.date_returned ?? "" },
   { header: "Time Returned", accessor: (e) => e.time_returned ?? "" },
   { header: "Duration (hrs)", accessor: (e) => e.duration_hours !== null ? String(e.duration_hours) : "" },
-  { header: "Risk Level", accessor: (e) => e.risk_level },
+  { header: "Risk Level", accessor: (e) => missingRiskLabel(e.risk_level) },
   { header: "Status", accessor: (e) => e.status },
   { header: "Last Seen Location", accessor: (e) => e.location_last_seen },
   { header: "Police Reported", accessor: (e) => e.reported_to_police ? "Yes" : "No" },
@@ -234,6 +239,9 @@ function EpisodeCard({
   const [expanded, setExpanded] = useState(false);
   const ypName = getYPName(episode.child_id);
 
+  // Colour only: an episode nobody has assessed must not appear in green.
+  const risk = missingRiskForScoring(episode.risk_level);
+
   const awaitingRHI =
     episode.status !== "active" &&
     !episode.return_interview_completed;
@@ -242,7 +250,7 @@ function EpisodeCard({
     <div
       className={cn(
         "rounded-2xl border bg-white transition-all",
-        RISK_BORDER[episode.risk_level] ?? "border-[var(--cs-border)]",
+        RISK_BORDER[risk],
         episode.status === "active" && "ring-1 ring-[var(--cs-risk-soft)]"
       )}
     >
@@ -250,15 +258,15 @@ function EpisodeCard({
       <div className="flex items-start gap-3 p-4">
         <div className={cn(
           "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl",
-          episode.risk_level === "critical" || episode.risk_level === "high"
+          risk === "critical" || risk === "high"
             ? "bg-[--cs-risk-bg]"
-            : episode.risk_level === "medium" ? "bg-[--cs-warning-bg]" : "bg-[--cs-success-bg]"
+            : risk === "medium" ? "bg-[--cs-warning-bg]" : "bg-[--cs-success-bg]"
         )}>
           <MapPin className={cn(
             "h-4.5 w-4.5",
-            episode.risk_level === "critical" || episode.risk_level === "high"
+            risk === "critical" || risk === "high"
               ? "text-[--cs-risk]"
-              : episode.risk_level === "medium" ? "text-[--cs-warning]" : "text-[--cs-success]"
+              : risk === "medium" ? "text-[--cs-warning]" : "text-[--cs-success]"
           )} style={{ width: "1.125rem", height: "1.125rem" }} />
         </div>
 
@@ -268,8 +276,8 @@ function EpisodeCard({
             <span className="text-[10px] font-mono text-[var(--cs-text-muted)]">{episode.reference}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-1.5">
-            <Badge className={cn("text-[10px] h-4 px-1.5 border", RISK_COLOURS[episode.risk_level])}>
-              {episode.risk_level.toUpperCase()} RISK
+            <Badge className={cn("text-[10px] h-4 px-1.5 border", RISK_COLOURS[risk])}>
+              {missingRiskLabel(episode.risk_level).toUpperCase()}
             </Badge>
             <Badge className={cn("text-[10px] h-4 px-1.5", STATUS_COLOURS[episode.status] ?? "")}>
               {episode.status === "active" ? "ACTIVE — MISSING" : episode.status === "returned" ? "Returned" : "Closed"}
@@ -298,12 +306,12 @@ function EpisodeCard({
           <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--cs-text-muted)]">
             <span className="flex items-center gap-1">
               <Calendar className="h-3 w-3" />
-              Missing: {formatDate(episode.date_missing)} {episode.time_missing && `at ${episode.time_missing}`}
+              Missing: {formatDateAndTime(episode.date_missing, episode.time_missing)}
             </span>
             {episode.date_returned && (
               <span className="flex items-center gap-1">
                 <RotateCcw className="h-3 w-3" />
-                Returned: {formatDate(episode.date_returned)} {episode.time_returned && `at ${episode.time_returned}`}
+                Returned: {formatDateAndTime(episode.date_returned, episode.time_returned)}
               </span>
             )}
             {episode.duration_hours !== null && (
@@ -408,10 +416,11 @@ function EpisodeCard({
 // ── Pattern row ────────────────────────────────────────────────────────────────
 
 function PatternRow({ p }: { p: PatternAnalysis }) {
+  const risk = missingRiskForScoring(p.highest_risk);
   const riskColour =
-    p.highest_risk === "critical" ? "text-[--cs-risk]"
-    : p.highest_risk === "high" ? "text-orange-700"
-    : p.highest_risk === "medium" ? "text-[--cs-warning]"
+    risk === "critical" ? "text-[--cs-risk]"
+    : risk === "high" ? "text-orange-700"
+    : risk === "medium" ? "text-[--cs-warning]"
     : "text-[--cs-success]";
 
   return (
@@ -435,7 +444,7 @@ function PatternRow({ p }: { p: PatternAnalysis }) {
           {p.last_episode_date && <span>last: {formatDate(p.last_episode_date)}</span>}
         </div>
       </div>
-      <span className={cn("text-xs font-bold uppercase", riskColour)}>{p.highest_risk}</span>
+      <span className={cn("text-xs font-bold uppercase", riskColour)}>{missingRiskLabel(p.highest_risk)}</span>
     </div>
   );
 }
@@ -445,8 +454,6 @@ function PatternRow({ p }: { p: PatternAnalysis }) {
 function ReportMissingDialog({
   open, onClose,
 }: { open: boolean; onClose: () => void }) {
-  const { currentUser } = useAuthContext();
-  const homeId = currentUser?.home_id ?? "";
   const ypQuery = useYoungPeople("current");
   const youngPeople = ypQuery.data?.data ?? [];
   const createMutation = useCreateMissingEpisode();
@@ -459,31 +466,22 @@ function ReportMissingDialog({
   const [reportedToPolice, setReportedToPolice] = useState(false);
   const [policeRef, setPoliceRef] = useState("");
   const [reportedToLA, setReportedToLA] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   const canSubmit = !!childId && !!dateMissing && !!riskLevel;
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
     if (!canSubmit) return;
-    setSaving(true);
-    try {
-      await createMutation.mutateAsync({
-        child_id: childId,
-        date_missing: dateMissing,
-        time_missing: timeMissing || "00:00",
-        risk_level: riskLevel,
-        location_last_seen: locationLastSeen,
-        reported_to_police: reportedToPolice,
-        police_reference: policeRef || null,
-        reported_to_la: reportedToLA,
-        la_notified_at: reportedToLA ? new Date().toISOString() : null,
-        home_id: homeId,
-        created_by: currentUser?.id ?? "",
-      });
-      onClose();
-    } finally {
-      setSaving(false);
-    }
+    createMutation.mutate({
+      child_id: childId,
+      date_missing: dateMissing,
+      // Left blank it stays blank. It used to be sent as midnight.
+      time_missing: timeMissing,
+      risk_level: riskLevel,
+      location_last_seen: locationLastSeen,
+      reported_to_police: reportedToPolice,
+      police_reference: policeRef || null,
+      reported_to_la: reportedToLA,
+    }, { onSuccess: onClose });
   };
 
   return (
@@ -554,11 +552,11 @@ function ReportMissingDialog({
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button
-            disabled={!canSubmit || saving}
+            disabled={!canSubmit || createMutation.isPending}
             onClick={handleSubmit}
             className="bg-red-600 hover:bg-red-700"
           >
-            {saving ? "Saving…" : "Report Missing"}
+            {createMutation.isPending ? "Saving…" : "Report Missing"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -576,27 +574,20 @@ function LogReturnDialog({
   const [timeReturned, setTimeReturned] = useState("");
   const [returnLocation, setReturnLocation] = useState("");
   const [csRisk, setCsRisk] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   if (!episode) return null;
 
   const ypName = getYPName(episode.child_id);
 
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await updateMutation.mutateAsync({
-        id: episode.id,
-        date_returned: dateReturned,
-        time_returned: timeReturned || null,
-        return_location: returnLocation || null,
-        contextual_safeguarding_risk: csRisk,
-        status: "returned",
-      });
-      onClose();
-    } finally {
-      setSaving(false);
-    }
+  const handleSave = () => {
+    updateMutation.mutate({
+      id: episode.id,
+      date_returned: dateReturned,
+      time_returned: timeReturned || null,
+      return_location: returnLocation || null,
+      contextual_safeguarding_risk: csRisk,
+      status: "returned",
+    }, { onSuccess: onClose });
   };
 
   return (
@@ -610,7 +601,7 @@ function LogReturnDialog({
         </DialogHeader>
         <div className="space-y-4">
           <div className="rounded-lg bg-[--cs-warning-bg] border border-[--cs-warning-soft] p-3 text-xs text-[--cs-warning]">
-            Missing since {formatDate(episode.date_missing)} {episode.time_missing && `at ${episode.time_missing}`} · {episode.reference}
+            Missing since {formatDateAndTime(episode.date_missing, episode.time_missing)} · {episode.reference}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -633,8 +624,8 @@ function LogReturnDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={saving} onClick={handleSave}>
-            {saving ? "Saving…" : "Log Return"}
+          <Button disabled={updateMutation.isPending} onClick={handleSave}>
+            {updateMutation.isPending ? "Saving…" : "Log Return"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -654,8 +645,7 @@ function RhiDialog({
   const [rhiResult, setRhiResult] = useState<RhiResult | null>(null);
   const [interviewNotes, setInterviewNotes] = useState("");
   const [context, setContext] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const saved = updateMutation.isSuccess;
 
   const rhiHeartRecord = useMemo<CaraPracticeRecord | null>(() => {
     if (!episode || interviewNotes.length < 30) return null;
@@ -664,7 +654,7 @@ function RhiDialog({
       childId: episode.child_id,
       type: "missing_episode",
       dateTime: new Date().toISOString(),
-      severity: ({ low: 2, medium: 3, high: 4, critical: 5 } as Record<string, number>)[episode.risk_level] as 1|2|3|4|5 ?? 3,
+      severity: ({ low: 2, medium: 3, high: 4, critical: 5 } as const)[missingRiskForScoring(episode.risk_level)],
       description: interviewNotes,
       missingFromCare: true,
       policeCalled: episode.reported_to_police,
@@ -710,26 +700,20 @@ function RhiDialog({
     }
   };
 
-  const saveInterview = async () => {
+  const saveInterview = () => {
     if (!interviewNotes.trim()) return;
-    setSaving(true);
-    try {
-      await updateMutation.mutateAsync({
-        id: episode.id,
-        return_interview_completed: true,
-        return_interview_by: currentUser?.id ?? "",
-        return_interview_date: todayStr(),
-        return_interview_notes: interviewNotes,
-        contextual_safeguarding_risk:
-          episode.contextual_safeguarding_risk ||
-          (rhiResult?.escalation_required ?? false) ||
-          (rhiResult?.risk_level_assessment === "critical" || rhiResult?.risk_level_assessment === "high"),
-        status: "closed",
-      });
-      setSaved(true);
-    } finally {
-      setSaving(false);
-    }
+    updateMutation.mutate({
+      id: episode.id,
+      return_interview_completed: true,
+      return_interview_by: currentUser?.id ?? "",
+      return_interview_date: todayStr(),
+      return_interview_notes: interviewNotes,
+      contextual_safeguarding_risk:
+        episode.contextual_safeguarding_risk ||
+        (rhiResult?.escalation_required ?? false) ||
+        (rhiResult?.risk_level_assessment === "critical" || rhiResult?.risk_level_assessment === "high"),
+      status: "closed",
+    });
   };
 
   return (
@@ -906,10 +890,10 @@ function RhiDialog({
           </Button>
           {!saved && (
             <Button
-              disabled={!interviewNotes.trim() || saving}
+              disabled={!interviewNotes.trim() || updateMutation.isPending}
               onClick={saveInterview}
             >
-              {saving ? "Saving…" : "Save Interview & Close Episode"}
+              {updateMutation.isPending ? "Saving…" : "Save Interview & Close Episode"}
             </Button>
           )}
         </DialogFooter>

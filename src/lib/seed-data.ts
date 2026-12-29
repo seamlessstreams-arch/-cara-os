@@ -283,3 +283,7 @@ export const DAILY_LOG: DailyLogEntry[] = [
   { ...base, id: "log_cs_06", child_id: "yp_casey", date: daysFromNow(-12), time: "19:00", entry_type: "mood", content: "Casey has been unusually quiet today — one word answers at dinner and went up to her room straight after.", mood_score: 4, staff_id: "staff_chervelle", linked_incident_id: null, is_significant: false },
   { ...base, id: "log_cs_07", child_id: "yp_casey", date: daysFromNow(-6), time: "17:00", entry_type: "general", content: "Declined to join the cinema trip — stayed in her room most of the afternoon with headphones on. Ate a little at dinner, not much said.", mood_score: 4, staff_id: "staff_chervelle", linked_incident_id: null, is_significant: false },
 ];
+
+/** For boxes that hold either one of our people or plain words, such as a contractor's name. */
+export const staffNameOrText = (value: string): string => (getStaffById(value) ? getStaffName(value) : value);
+export const childNameOrText = (value: string): string => (getYPById(value) ? getYPName(value) : value);

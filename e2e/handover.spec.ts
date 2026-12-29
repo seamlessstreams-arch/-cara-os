@@ -19,8 +19,8 @@ test.describe("Handover Page", () => {
   });
 
   test("shows stats row", async ({ page }) => {
-    await expect(page.getByText("Total Handovers")).toBeVisible();
-    await expect(page.getByText("Signed Off")).toBeVisible();
+    await expect(page.getByText("Recent Handovers")).toBeVisible();
+    await expect(page.getByText("Acknowledged by Everyone")).toBeVisible();
     await expect(page.getByText("With Flags")).toBeVisible();
     await expect(page.getByText("YP Alerts")).toBeVisible();
     await expect(page.getByText("Avg Mood")).toBeVisible();

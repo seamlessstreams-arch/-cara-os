@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { useQuery } from "@tanstack/react-query";
+import { getStaffName } from "@/lib/seed-data";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/hooks/use-api";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
@@ -376,13 +377,14 @@ function ClearancePanel({ candidate, offer, onClose }: ClearancePanelProps) {
   const [checked, setChecked] = useState<Record<string, boolean>>(
     Object.fromEntries(CLEARANCE_ITEMS.map(i => [i.key, false]))
   );
-  const [localCleared, setLocalCleared] = useState(offer.final_clearance_given);
+  const cleared = offer.final_clearance_given;
+  const qc = useQueryClient();
+  const grant = useMutation({
+    mutationFn: () => api.patch("/recruitment/offers", { candidate_id: candidate.id, action: "grant_final_clearance" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["recruitment"] }),
+  });
 
   const allChecked = Object.values(checked).every(Boolean);
-
-  function handleGrantClearance() {
-    setLocalCleared(true);
-  }
 
   return (
     <div className="fixed inset-y-0 right-0 z-50 w-full max-w-sm bg-white border-l border-[var(--cs-border)] shadow-xl flex flex-col">
@@ -448,19 +450,24 @@ function ClearancePanel({ candidate, offer, onClose }: ClearancePanelProps) {
         </div>
       </div>
       <div className="p-4 border-t border-[var(--cs-border-subtle)] space-y-2">
-        {localCleared && (
+        {cleared ? (
           <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800 font-medium flex items-center gap-2">
-            <CheckCircle2 className="h-3.5 w-3.5" />Final clearance granted successfully.
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            Given {formatDate(offer.final_clearance_date)} by {getStaffName(offer.final_clearance_by ?? "")}
           </div>
+        ) : (
+          <p className="text-xs text-[var(--cs-text-muted)]">This is recorded in your name. Each check also has to be recorded as verified on the candidate&apos;s page.</p>
         )}
         <Button
           size="sm"
-          disabled={!allChecked || localCleared}
-          onClick={handleGrantClearance}
-          className={cn("w-full", allChecked && !localCleared ? "bg-emerald-600 hover:bg-emerald-700" : "opacity-60")}
+          disabled={!allChecked || cleared || grant.isPending}
+          onClick={() => grant.mutate()}
+          className={cn("w-full", allChecked && !cleared ? "bg-emerald-600 hover:bg-emerald-700" : "opacity-60")}
         >
-          {localCleared
+          {cleared
             ? "Final Clearance Given"
+            : grant.isPending
+              ? "Saving…"
             : allChecked
               ? "Grant Final Clearance"
               : `Complete checklist (${Object.values(checked).filter(Boolean).length}/${CLEARANCE_ITEMS.length})`}

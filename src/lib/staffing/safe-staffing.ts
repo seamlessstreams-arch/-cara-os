@@ -7,6 +7,8 @@
 // so it's fully unit-tested; the service layer reads the store.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { londonTimeStr } from "@/lib/utils";
+
 export type StaffingPeriod = "day" | "night";
 
 export interface StaffOnShiftLite {
@@ -39,9 +41,9 @@ export function getStaffingConfig(homeId: string): StaffingConfig {
   return HOME_STAFFING[homeId] ?? DEFAULT_STAFFING_CONFIG;
 }
 
-/** Night runs 22:00–06:59 (local-ish, from the injected ISO hour). */
+/** Night runs 22:00–06:59, London time. */
 export function currentPeriod(nowIso: string): StaffingPeriod {
-  const hour = new Date(Date.parse(nowIso)).getUTCHours();
+  const hour = Number(londonTimeStr(new Date(nowIso)).slice(0, 2));
   return hour >= 22 || hour < 7 ? "night" : "day";
 }
 

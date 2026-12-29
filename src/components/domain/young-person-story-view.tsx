@@ -186,7 +186,7 @@ function useChildStoryData(childId: string): ChildStoryData {
     const sevenDaysAgo = daysFromNow(-7);
     const dailyLog = store.dailyLog
       .filter((dl) => dl.child_id === childId && dl.date >= sevenDaysAgo)
-      .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));
+      .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? "").localeCompare(a.time ?? ""));
 
     // Key working sessions (last 5)
     const keyWorkingSessions = (

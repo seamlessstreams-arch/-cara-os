@@ -21,6 +21,8 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
+import { ConfidentialPage } from "@/components/staff/confidential-page";
+import { PERMISSIONS } from "@/lib/permissions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { cn, todayStr } from "@/lib/utils";
 import { getStaffName, STAFF } from "@/lib/seed-data";
@@ -91,6 +93,10 @@ const STATUS_TYPES: StaffExitInterviewStatus[] = ["completed", "declined", "pend
 
 /* ── component ───────────────────────────────────────────────────────── */
 export default function StaffExitInterviewsPage() {
+  return <ConfidentialPage needs={PERMISSIONS.VIEW_STAFF_HR_CONFIDENTIAL} title="Staff Exit Interviews"><StaffExitInterviewsRecords /></ConfidentialPage>;
+}
+
+function StaffExitInterviewsRecords() {
   const { data: records = [], isLoading, isError, refetch } = useStaffExitInterviewRecords();
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");

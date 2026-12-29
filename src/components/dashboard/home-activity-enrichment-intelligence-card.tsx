@@ -8,6 +8,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatRate } from "@/lib/metrics/rate";
 import { IntelligenceCardEmpty } from "@/components/dashboard/intelligence-card-empty";
 import {
   AlertTriangle,
@@ -185,7 +186,7 @@ export function HomeActivityEnrichmentIntelligenceCard() {
                 <span key={i} className="inline-flex items-center gap-1 bg-white/60 rounded px-1.5 py-0.5 text-[10px] text-[--cs-oversight] border border-purple-200 capitalize">
                   <span className={cn("w-1.5 h-1.5 rounded-full", CAT_COLORS[cat.category] ?? "bg-slate-400")} />
                   {cat.category.replace("_", " ")} <span className="font-bold">{cat.count}</span>
-                  <span className="opacity-50">({cat.percentage}%)</span>
+                  <span className="opacity-50">({formatRate(cat.percentage)})</span>
                 </span>
               ))}
             </div>

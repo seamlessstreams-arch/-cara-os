@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSignInStaff } from "@/lib/attendance/sign-in-service";
+import { getRequestIdentity } from "@/lib/auth-guard";
+import { storageFailure } from "@/lib/http/storage-error";
 import { buildWorkforceEvidencePackForHome } from "@/lib/oversight/workforce-oversight-service";
+import { tenantHomeId } from "@/lib/supabase/tenant";
 
 export const dynamic = "force-dynamic";
 
@@ -8,9 +10,13 @@ export const dynamic = "force-dynamic";
 // Audit-ready, inspector-facing evidence pack assembling what the workforce engine
 // captured. Read-only.
 export async function GET(req: NextRequest) {
-  const staff = resolveSignInStaff(req.headers);
-  const now = new Date().toISOString();
+  const identity = await getRequestIdentity(req);
+  if (identity instanceof NextResponse) return identity;
   const period = Number(req.nextUrl.searchParams.get("period"));
   const periodDays = Number.isFinite(period) && period > 0 ? period : undefined;
-  return NextResponse.json({ data: buildWorkforceEvidencePackForHome(staff.home_id, now, periodDays) });
+  try {
+    return NextResponse.json({ data: await buildWorkforceEvidencePackForHome(tenantHomeId(), new Date().toISOString(), periodDays) });
+  } catch (err) {
+    return storageFailure("The workforce evidence pack", err as Error);
+  }
 }

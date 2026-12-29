@@ -1,6 +1,7 @@
 "use client";
 
 import { formatRate } from "@/lib/metrics/rate";
+import { staffNameOrText } from "@/lib/seed-data";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
@@ -75,7 +76,7 @@ function ComplaintCard({ c }: { c: ComplaintClock }) {
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--cs-text-muted)]">
           <span className="inline-flex items-center gap-1"><MessageSquareWarning className="h-3 w-3" />{c.complainant}</span>
           {c.child_name && <span className="inline-flex items-center gap-1 text-indigo-600">{c.child_name}</span>}
-          {c.assigned_to && <span className="inline-flex items-center gap-1"><User className="h-3 w-3" />{c.assigned_to}</span>}
+          {c.assigned_to && <span className="inline-flex items-center gap-1"><User className="h-3 w-3" />{staffNameOrText(c.assigned_to)}</span>}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           <StageChip label="Acknowledgement" clock={c.acknowledgement} />

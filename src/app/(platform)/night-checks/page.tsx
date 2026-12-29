@@ -14,7 +14,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { cn, daysFromNow, londonTimeStr, todayStr } from "@/lib/utils";
 import { PrintButton } from "@/components/ui/print-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { getStaffName, getYPName, YOUNG_PEOPLE } from "@/lib/seed-data";
@@ -54,11 +54,7 @@ function useNightChecks(childId?: string) {
 function useCreateNightCheck() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Partial<NightCheck>) => {
-      const res = await fetch(NIGHT_CHECKS_BASE, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-      if (!res.ok) throw new Error("Failed to create night check");
-      return res.json();
-    },
+    mutationFn: (data: NewRecord<NightCheck>) => api.post(NIGHT_CHECKS_BASE, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["night-checks"] }),
   });
 }
@@ -66,8 +62,22 @@ import { NIGHT_CHECK_SLEEP_STATUS_LABEL, NIGHT_CHECK_TYPE_LABEL } from "@/types/
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { Tick, YesNoSelect, yesNo } from "@/components/forms/questions";
 
-const d = (n: number) => { const dt = new Date(); dt.setDate(dt.getDate() + n); return dt.toISOString().slice(0, 10); };
+const d = daysFromNow;
+
+const BLANK_CHECK = {
+  child_id: "",
+  check_type: "scheduled" as NightCheckType,
+  sleep_status: "" as NightCheckSleepStatus | "",
+  door_position: "ajar" as DoorPosition,
+  room_temp_ok: null as boolean | null,
+  concern_raised: false,
+  concern_detail: "",
+  notes: "",
+};
 
 const SLEEP_STATUS_CONFIG: Record<NightCheckSleepStatus, { label: string; icon: React.ElementType; color: string; bg: string; border: string }> = {
   sleeping:        { label: "Sleeping",          icon: Moon,          color: "text-indigo-700",  bg: "bg-indigo-50",  border: "border-indigo-200" },
@@ -112,7 +122,7 @@ function CheckRow({ check }: { check: NightCheck }) {
             </div>
           )}
           <div className="flex items-center gap-4 text-[10px] text-slate-400">
-            <span>Room temp: {check.room_temp_ok ? "OK" : "Issue"}</span>
+            <span>Room temp: {check.room_temp_ok === null ? "Not checked" : check.room_temp_ok ? "OK" : "Issue"}</span>
             <span>Door: {check.door_position}</span>
             <span>Staff: {getStaffName(check.staff_id)}</span>
           </div>
@@ -130,17 +140,33 @@ export default function NightChecksPage() {
   const [showNew, setShowNew] = useState(false);
 
   const createNightCheck = useCreateNightCheck();
-  const [ncForm, setNcForm] = useState({ child_id: "", check_type: "scheduled" as NightCheckType, sleep_status: "sleeping" as NightCheckSleepStatus, door_position: "ajar" as DoorPosition, notes: "" });
-  const setNC = (k: string, v: unknown) => setNcForm((p) => ({ ...p, [k]: v }));
+  const [ncForm, setNcForm] = useState(BLANK_CHECK);
+  const setNC = (part: Partial<typeof BLANK_CHECK>) => setNcForm((p) => ({ ...p, ...part }));
 
-  const handleSaveCheck = async (e: React.FormEvent) => {
+  const handleSaveCheck = (e: React.FormEvent) => {
     e.preventDefault();
     if (!ncForm.child_id) { toast.error("Please select a young person."); return; }
-    const now = new Date();
-    await createNightCheck.mutateAsync({ date: now.toISOString().slice(0, 10), time: now.toTimeString().slice(0, 5), child_id: ncForm.child_id, staff_id: currentUserId(), sleep_status: ncForm.sleep_status, check_type: ncForm.check_type, notes: ncForm.notes.trim(), concern_raised: false, concern_detail: "", room_temp_ok: true, door_position: ncForm.door_position, created_at: now.toISOString() });
-    toast.success("Night check recorded.");
-    setNcForm({ child_id: "", check_type: "scheduled", sleep_status: "sleeping", door_position: "ajar", notes: "" });
-    setShowNew(false);
+    if (!ncForm.sleep_status) { toast.error("Please say how they were."); return; }
+    if (ncForm.concern_raised && !ncForm.concern_detail.trim()) { toast.error("Please describe the concern."); return; }
+    createNightCheck.mutate({
+      date: todayStr(),
+      time: londonTimeStr(),
+      child_id: ncForm.child_id,
+      staff_id: currentUserId(),
+      sleep_status: ncForm.sleep_status,
+      check_type: ncForm.check_type,
+      notes: ncForm.notes.trim(),
+      concern_raised: ncForm.concern_raised,
+      concern_detail: ncForm.concern_raised ? ncForm.concern_detail.trim() : null,
+      room_temp_ok: ncForm.room_temp_ok,
+      door_position: ncForm.door_position,
+    }, {
+      onSuccess: () => {
+        toast.success("Night check recorded.");
+        setNcForm(BLANK_CHECK);
+        setShowNew(false);
+      },
+    });
   };
   const [dateFilter, setDateFilter] = useState(d(0));
   const [childFilter, setChildFilter] = useState("all");
@@ -201,7 +227,7 @@ export default function NightChecksPage() {
     { header: "Concern", accessor: (r) => r.concern_raised ? "Yes" : "No" },
     { header: "Concern Detail", accessor: (r) => r.concern_detail ?? "" },
     { header: "Notes", accessor: (r) => r.notes },
-    { header: "Room Temp OK", accessor: (r) => r.room_temp_ok ? "Yes" : "No" },
+    { header: "Room Temp OK", accessor: (r) => yesNo(r.room_temp_ok) },
     { header: "Door", accessor: (r) => r.door_position },
     { header: "Staff", accessor: (r) => getStaffName(r.staff_id) },
   ];
@@ -334,26 +360,38 @@ export default function NightChecksPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="15a0-young-person" className="text-[11px] font-medium text-slate-600 mb-1 block">Young Person *</label>
-                <Select value={ncForm.child_id} onValueChange={(v) => setNC("child_id", v)}><SelectTrigger id="15a0-young-person" className="h-8 text-xs"><SelectValue placeholder="Select" /></SelectTrigger><SelectContent>{YOUNG_PEOPLE.filter((y) => y.status === "current").map((y) => <SelectItem key={y.id} value={y.id}>{y.preferred_name ?? y.first_name}</SelectItem>)}</SelectContent></Select>
+                <Select value={ncForm.child_id} onValueChange={(v) => setNC({ child_id: v })}><SelectTrigger id="15a0-young-person" className="h-8 text-xs"><SelectValue placeholder="Select" /></SelectTrigger><SelectContent>{YOUNG_PEOPLE.filter((y) => y.status === "current").map((y) => <SelectItem key={y.id} value={y.id}>{y.preferred_name ?? y.first_name}</SelectItem>)}</SelectContent></Select>
               </div>
               <div>
                 <label htmlFor="15a0-check-type" className="text-[11px] font-medium text-slate-600 mb-1 block">Check Type</label>
-                <Select value={ncForm.check_type} onValueChange={(v) => setNC("check_type", v)}><SelectTrigger id="15a0-check-type" className="h-8 text-xs"><SelectValue /></SelectTrigger><SelectContent>{(Object.keys(NIGHT_CHECK_TYPE_LABEL) as NightCheckType[]).map((t) => <SelectItem key={t} value={t}>{NIGHT_CHECK_TYPE_LABEL[t]}</SelectItem>)}</SelectContent></Select>
+                <Select value={ncForm.check_type} onValueChange={(v) => setNC({ check_type: v as NightCheckType })}><SelectTrigger id="15a0-check-type" className="h-8 text-xs"><SelectValue /></SelectTrigger><SelectContent>{(Object.keys(NIGHT_CHECK_TYPE_LABEL) as NightCheckType[]).map((t) => <SelectItem key={t} value={t}>{NIGHT_CHECK_TYPE_LABEL[t]}</SelectItem>)}</SelectContent></Select>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="15a0-sleep-status" className="text-[11px] font-medium text-slate-600 mb-1 block">Sleep Status</label>
-                <Select value={ncForm.sleep_status} onValueChange={(v) => setNC("sleep_status", v)}><SelectTrigger id="15a0-sleep-status" className="h-8 text-xs"><SelectValue /></SelectTrigger><SelectContent>{(Object.keys(SLEEP_STATUS_CONFIG) as NightCheckSleepStatus[]).map((s) => <SelectItem key={s} value={s}>{SLEEP_STATUS_CONFIG[s].label}</SelectItem>)}</SelectContent></Select>
+                <label htmlFor="15a0-sleep-status" className="text-[11px] font-medium text-slate-600 mb-1 block">How were they? *</label>
+                <Select value={ncForm.sleep_status} onValueChange={(v) => setNC({ sleep_status: v as NightCheckSleepStatus })}><SelectTrigger id="15a0-sleep-status" className="h-8 text-xs"><SelectValue placeholder="Choose…" /></SelectTrigger><SelectContent>{(Object.keys(SLEEP_STATUS_CONFIG) as NightCheckSleepStatus[]).map((s) => <SelectItem key={s} value={s}>{SLEEP_STATUS_CONFIG[s].label}</SelectItem>)}</SelectContent></Select>
               </div>
               <div>
                 <label htmlFor="15a0-door-position" className="text-[11px] font-medium text-slate-600 mb-1 block">Door Position</label>
-                <Select value={ncForm.door_position} onValueChange={(v) => setNC("door_position", v)}><SelectTrigger id="15a0-door-position" className="h-8 text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="open">Open</SelectItem><SelectItem value="ajar">Ajar</SelectItem><SelectItem value="closed">Closed</SelectItem></SelectContent></Select>
+                <Select value={ncForm.door_position} onValueChange={(v) => setNC({ door_position: v as DoorPosition })}><SelectTrigger id="15a0-door-position" className="h-8 text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="open">Open</SelectItem><SelectItem value="ajar">Ajar</SelectItem><SelectItem value="closed">Closed</SelectItem></SelectContent></Select>
               </div>
             </div>
             <div>
+              <label htmlFor="15a0-room-temp" className="text-[11px] font-medium text-slate-600 mb-1 block">Was the room a comfortable temperature?</label>
+              <YesNoSelect id="15a0-room-temp" value={ncForm.room_temp_ok} onChange={(room_temp_ok) => setNC({ room_temp_ok })} />
+            </div>
+            <Tick checked={ncForm.concern_raised} onChange={(concern_raised) => setNC({ concern_raised })}>Something worried me</Tick>
+            {ncForm.concern_raised && (
+              <div>
+                <label htmlFor="15a0-concern" className="text-[11px] font-medium text-slate-600 mb-1 block">What was it? *</label>
+                <Textarea id="15a0-concern" className="text-xs min-h-[60px]" value={ncForm.concern_detail} onChange={(e) => setNC({ concern_detail: e.target.value })} />
+                <p className="mt-1 text-[11px] font-medium text-[--cs-risk]">Saving this doesn&apos;t alert anyone. If you are worried, phone your manager now.</p>
+              </div>
+            )}
+            <div>
               <label htmlFor="15a0-notes" className="text-[11px] font-medium text-slate-600 mb-1 block">Notes</label>
-              <Textarea id="15a0-notes" placeholder="Observations during this check…" className="text-xs min-h-[60px]" value={ncForm.notes} onChange={(e) => setNC("notes", e.target.value)} />
+              <Textarea id="15a0-notes" placeholder="Observations during this check…" className="text-xs min-h-[60px]" value={ncForm.notes} onChange={(e) => setNC({ notes: e.target.value })} />
             </div>
             <DialogFooter>
               <Button variant="outline" size="sm" className="text-xs" type="button" onClick={() => setShowNew(false)}>Cancel</Button>

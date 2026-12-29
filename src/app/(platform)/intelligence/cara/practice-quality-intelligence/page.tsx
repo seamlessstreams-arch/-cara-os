@@ -9,6 +9,7 @@ import type {
   PracticeQualityEnvelope,
   PracticeSignal,
 } from "@/app/api/v1/practice-quality-intelligence/route";
+import { staffNameOrText } from "@/lib/seed-data";
 
 import { EmptyState } from "@/components/ui/empty-state";
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -140,7 +141,7 @@ function AssessmentCard({ a }: { a: PracticeAssessment }) {
         </div>
       )}
 
-      <p className="text-xs text-slate-400">Assessed by {a.createdBy}</p>
+      <p className="text-xs text-slate-400">Assessed by {staffNameOrText(a.createdBy)}</p>
     </div>
   );
 }

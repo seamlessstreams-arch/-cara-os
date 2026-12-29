@@ -1,8 +1,9 @@
-import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { readSignedBody } from "@/lib/http/read-signed";
+import { saving } from "@/lib/http/storage-error";
+import { homeFor } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { intelligenceDb } from "@/lib/intelligence/store";
+import { intelligenceDal } from "@/lib/intelligence/saved";
 import type { PracticeBankEntry } from "@/types/extended";
 
 export async function GET(req: NextRequest) {
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "child_id is required" }, { status: 400 });
   }
 
-  let results = intelligenceDb.practiceBank.findByChild(childId);
+  let results = await intelligenceDal.practiceBank.findByChild(childId);
   if (activeOnly) {
     results = results.filter((p) => p.is_active);
   }
@@ -30,11 +31,11 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function POST(req: NextRequest) {
+export const POST = saving("This entry", async (req: NextRequest) => {
 
   const identity = await getRequestIdentity(req);
   if (identity instanceof NextResponse) return identity;
-  const __parsed = await readJsonBody(req);
+  const __parsed = await readSignedBody(req);
   if (!__parsed.ok) return __parsed.response;
   const body = __parsed.data as Partial<PracticeBankEntry>;
   const denied = assertChildHomeAccess(identity, (body as { child_id?: string }).child_id);
@@ -58,8 +59,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const entry = intelligenceDb.practiceBank.create({
-    home_id: body.home_id ?? tenantHomeId(),
+  const entry = await intelligenceDal.practiceBank.create({
+    home_id: homeFor(body.home_id),
     child_id: body.child_id!,
     category: body.category!,
     title: body.title!,
@@ -75,4 +76,4 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json({ data: entry }, { status: 201 });
-}
+});

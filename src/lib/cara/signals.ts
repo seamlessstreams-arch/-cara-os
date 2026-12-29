@@ -26,7 +26,7 @@ export async function generateRiskSignals(input: {
   let incidentsQuery = sb.from("incidents")
     .select("*")
     .eq("home_id", input.homeId)
-    .gte("incident_date", since.toISOString());
+    .gte("date", since.toISOString().slice(0, 10));
 
   if (input.childId) incidentsQuery = incidentsQuery.eq("child_id", input.childId);
 

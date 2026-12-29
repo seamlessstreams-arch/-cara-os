@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Avatar } from "@/components/ui/avatar";
 import {
   Clock, Download, CheckCircle2, AlertTriangle,
-  Timer, Coffee, ArrowUpRight, Coins,
+  Timer, ArrowUpRight, Coins,
   Play, Square, Edit3, FileText, Loader2,
   Search, ArrowUpDown,
 } from "lucide-react";
@@ -48,7 +48,11 @@ function useStaff(params?: { role?: string; status?: string; employment_type?: s
       api.get<{ data: StaffEnriched[]; meta: Record<string, number> }>(`/staff?${query}`),
   });
 }
-import { cn, daysFromNow, todayStr } from "@/lib/utils";
+import { addDays, cn, daysFromNow, formatDate, londonTimeStr, londonWeekStart, todayStr } from "@/lib/utils";
+import { isAbsent, shiftMinutes } from "@/lib/rota/shift-patterns";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { toast } from "sonner";
 import type { Shift, LeaveRequest, StaffMember } from "@/types";
 // ── Create-leave mutation (inlined from use-leave) ───────────────────────────
 
@@ -86,17 +90,18 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 type Tab = "timesheets" | "clock" | "overtime" | "payroll";
-type WeekFilter = "this_week" | "last_week" | "this_month";
 
-// Clock log — reflects today's clock-in activity using real staff IDs
-const CLOCK_LOG = [
-  { staffId: "staff_ryan",      clockIn: "07:02", clockOut: null,    break: null,    status: "clocked_in", shiftStart: "07:00", shiftEnd: "15:00" },  // seed-actor-ok: demo clock-log fixture — page-local seed staff id, empty on live
-  { staffId: "staff_chervelle", clockIn: "14:55", clockOut: null,    break: null,    status: "clocked_in", shiftStart: "15:00", shiftEnd: "23:00" },
-  { staffId: "staff_anna",      clockIn: "08:45", clockOut: "17:10", break: "30min", status: "completed",  shiftStart: "09:00", shiftEnd: "17:00" },  // seed-actor-ok: demo clock-log fixture — page-local seed staff id, empty on live
-  { staffId: "staff_diane",     clockIn: null,    clockOut: null,    break: null,    status: "scheduled",  shiftStart: "23:00", shiftEnd: "07:00" },
-];
+/** What the figures and the export cover. Never past today: a shift nobody has
+ *  worked yet isn't hours worked. */
+const PERIODS = {
+  two_weeks: { label: "Last 2 weeks", dates: () => ({ from: daysFromNow(-14), to: todayStr() }) },
+  this_week: { label: "This week",    dates: () => ({ from: londonWeekStart(), to: todayStr() }) },
+  last_week: { label: "Last week",    dates: () => ({ from: londonWeekStart(-1), to: addDays(londonWeekStart(), -1) }) },
+};
+type Period = keyof typeof PERIODS;
 
-const EMPTY_CLOCK_FORM = { staffId: "", clockIn: "", clockOut: "", breakMins: "30", reason: "" };
+const EMPTY_CLOCK_FORM = { staffId: "", shiftId: "", clockIn: "", clockOut: "", breakMins: "", reason: "" };
+const clockTime = (stamp: string | null) => (stamp ? londonTimeStr(new Date(stamp)) : "");
 
 function hoursLabel(mins: number) {
   const h = Math.floor(mins / 60);
@@ -104,14 +109,9 @@ function hoursLabel(mins: number) {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-function buildTimesheetData(staff: StaffEnriched, shifts: Shift[]) {
-  const staffShifts = shifts.filter((s) => s.staff_id === staff.id && s.date >= daysFromNow(-14));
-  const totalScheduled = staffShifts.reduce((acc, s) => {
-    const [sh, sm] = s.start_time.split(":").map(Number);
-    const [eh, em] = s.end_time.split(":").map(Number);
-    const mins = (eh * 60 + em) - (sh * 60 + sm) - s.break_minutes;
-    return acc + Math.max(0, mins);
-  }, 0);
+function buildTimesheetData(staff: StaffEnriched, shifts: Shift[], { from, to }: { from: string; to: string }) {
+  const staffShifts = shifts.filter((s) => s.staff_id === staff.id && s.date >= from && s.date <= to && !isAbsent(s));
+  const totalScheduled = staffShifts.reduce((acc, s) => acc + shiftMinutes(s), 0);
   const overtimeMinutes = staffShifts.reduce((acc, s) => acc + (s.overtime_minutes || 0), 0);
   const clockedIn = staffShifts.filter((s) => s.clock_in_at).length;
   const totalShifts = staffShifts.length;
@@ -128,7 +128,6 @@ function buildTimesheetData(staff: StaffEnriched, shifts: Shift[]) {
     hourlyRate,
     overtimePay,
     status: (totalShifts > 0 && clockedIn === totalShifts ? "complete" : clockedIn > 0 ? "partial" : "not_submitted") as "complete" | "partial" | "not_submitted",
-    initiallyApproved: staff.role === "registered_manager" || staff.role === "deputy_manager",
   };
 }
 
@@ -195,13 +194,12 @@ type StatusFilterKey = "all" | "complete" | "partial" | "not_submitted";
 export default function TimesheetsPage() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("timesheets");
-  const [weekFilter, setWeekFilter] = useState<WeekFilter>("this_week");
+  const [period, setPeriod] = useState<Period>("two_weeks");
+  const { can } = usePermissions();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
   const [sortBy, setSortBy] = useState<"name" | "hours" | "overtime" | "status">("name");
   const [clockForm, setClockForm] = useState(EMPTY_CLOCK_FORM);
-  const [clockError, setClockError] = useState("");
-  const [clockSaved, setClockSaved] = useState(false);
 
   const staffQuery = useStaff();
   const activeStaff = useMemo(
@@ -234,29 +232,42 @@ export default function TimesheetsPage() {
 
   // Build timesheet data from live staff + live shifts
   const timesheetData = useMemo(
-    () => activeStaff.map((s) => buildTimesheetData(s, allShifts)),
+    () => activeStaff.map((s) => buildTimesheetData(s, allShifts, PERIODS[period].dates())),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeStaff, rotaThisWeek.data, rotaLastWeek.data, rotaPrevWeek.data]
+    [activeStaff, period, rotaThisWeek.data, rotaLastWeek.data, rotaPrevWeek.data]
   );
 
-  // Approval state — managers start pre-approved
+  // Who has clocked in today, and who is still here from a night shift
+  const today = todayStr(), yesterday = daysFromNow(-1);
+  const clockedInNow = allShifts.filter((s) => s.date >= yesterday && s.date <= today && s.clock_in_at && !s.clock_out_at && !isAbsent(s));
+  const todaysShifts = allShifts
+    .filter((s) => s.staff_id && !isAbsent(s) && (s.date === today || clockedInNow.includes(s)))
+    .sort((a, b) => `${a.date}${a.start_time}`.localeCompare(`${b.date}${b.start_time}`));
+
+  // Ticked for the files exported from this page. Nothing keeps it once the page
+  // is closed, and the page says so.
   const [approvedIds, setApprovedIds] = useState<Set<string>>(() => new Set());
-  const initialApprovedIds = useMemo(
-    () => new Set(timesheetData.filter((d) => d.initiallyApproved).map((d) => d.staff.id)),
-    [timesheetData]
-  );
-  const effectiveApprovedIds = useMemo(
-    () => new Set([...initialApprovedIds, ...approvedIds]),
-    [initialApprovedIds, approvedIds]
-  );
 
   const createLeave = useCreateLeave();
   const [toilConverted, setToilConverted] = useState<Set<string>>(new Set());
-  const [toilError, setToilError] = useState<string | null>(null);
 
-  function periodSlug() {
-    return weekFilter === "this_week" ? "this-week" : weekFilter === "last_week" ? "last-week" : "this-month";
-  }
+  const qc = useQueryClient();
+  const saveClock = useMutation({
+    mutationFn: () => api.patch("/timesheets/clock", {
+      shift_id: clockForm.shiftId, clock_in: clockForm.clockIn, clock_out: clockForm.clockOut,
+      break_minutes: clockForm.breakMins, reason: clockForm.reason,
+    }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["rota"] });
+      toast.success("Clock times saved.");
+      setClockForm(EMPTY_CLOCK_FORM);
+    },
+  });
+  const theirShifts = allShifts
+    .filter((s) => s.staff_id === clockForm.staffId && s.date <= today)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const periodSlug = () => PERIODS[period].label.toLowerCase().replace(/ /g, "-");
 
   function downloadCsv(csv: string, filename: string) {
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -269,13 +280,12 @@ export default function TimesheetsPage() {
   }
 
   function exportCSV() {
-    const csv = timesheetCsv(timesheetData, effectiveApprovedIds);
+    const csv = timesheetCsv(timesheetData, approvedIds);
     downloadCsv(csv, `timesheets-${periodSlug()}-${todayStr()}.csv`);
   }
 
   function exportSageCSV() {
-    const today = todayStr();
-    const csv = sageCsv(timesheetData, effectiveApprovedIds, today);
+    const csv = sageCsv(timesheetData, approvedIds, PERIODS[period].dates().to);
     downloadCsv(csv, `sage-payroll-${periodSlug()}-${today}.csv`);
   }
 
@@ -286,49 +296,33 @@ export default function TimesheetsPage() {
     setApprovedIds(new Set(timesheetData.map((d) => d.staff.id)));
   }
   function handleSaveManualEntry() {
-    if (!clockForm.staffId) { setClockError("Please select a staff member."); return; }
-    if (!clockForm.clockIn) { setClockError("Clock-in time is required."); return; }
-    setClockError("");
-    setClockSaved(true);
-    setClockForm(EMPTY_CLOCK_FORM);
-    setTimeout(() => setClockSaved(false), 4000);
+    if (!clockForm.staffId) { toast.error("Please choose the member of staff."); return; }
+    if (!clockForm.shiftId) { toast.error("Please choose which shift this is for."); return; }
+    if (!clockForm.clockIn) { toast.error("Please give the time they clocked in."); return; }
+    if (!clockForm.reason.trim()) { toast.error("Please say why this is being entered by hand."); return; }
+    saveClock.mutate();
   }
 
-  async function handleConvertToToil(d: TimesheetEntry) {
-    setToilError(null);
+  function handleConvertToToil(d: TimesheetEntry) {
     const days = Math.floor(d.overtimeMinutes / 480);
-    if (days < 1) { setToilError("Not enough overtime for TOIL day."); return; }
-    try {
-      await createLeave.mutateAsync({
-        staff_id: d.staff.id,
-        leave_type: "toil",
-        start_date: todayStr(),
-        end_date: new Date(Date.now() + (days - 1) * 86400000).toISOString().slice(0, 10),
-        total_days: days,
-        reason: `Converted from ${d.overtimeMinutes} overtime minutes`,
-        status: "approved",
-        approved_by: "system",
-        approved_at: new Date().toISOString(),
-        home_id: d.staff.home_id || "",
-        return_to_work_required: false,
-        return_to_work_completed: false,
-        return_to_work_date: null,
-        return_to_work_by: null,
-        return_to_work_notes: null,
-      });
-      setToilConverted(prev => new Set([...prev, d.staff.id]));
-    } catch {
-      setToilError("Failed to convert to TOIL. Please try again.");
-    }
+    if (days < 1) { toast.error("They need at least 8 hours of overtime for a day of TOIL."); return; }
+    createLeave.mutate({
+      staff_id: d.staff.id,
+      leave_type: "toil",
+      start_date: todayStr(),
+      end_date: daysFromNow(days - 1),
+      reason: `Converted from ${d.overtimeMinutes} overtime minutes`,
+      status: "approved",
+    }, { onSuccess: () => setToilConverted((prev) => new Set([...prev, d.staff.id])) });
   }
 
   const totals = useMemo(() => {
     const totalHours = timesheetData.reduce((a, d) => a + d.totalScheduledMins, 0);
     const totalOT = timesheetData.reduce((a, d) => a + d.overtimeMinutes, 0);
     const totalOTPay = timesheetData.reduce((a, d) => a + d.overtimePay, 0);
-    const pendingApproval = timesheetData.filter((d) => !effectiveApprovedIds.has(d.staff.id)).length;
+    const pendingApproval = timesheetData.filter((d) => !approvedIds.has(d.staff.id)).length;
     return { totalHours, totalOT, totalOTPay, pendingApproval };
-  }, [timesheetData, effectiveApprovedIds]);
+  }, [timesheetData, approvedIds]);
 
   // Filtered timesheet data
   const filteredTimesheetData = useMemo(() => {
@@ -411,10 +405,10 @@ export default function TimesheetsPage() {
           {/* Stats */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              { label: "Total Hours Worked", value: hoursLabel(totals.totalHours), icon: Clock, color: "text-blue-600", bg: "bg-blue-50", sub: "Last 2 weeks" },
+              { label: "Total Hours Worked", value: hoursLabel(totals.totalHours), icon: Clock, color: "text-blue-600", bg: "bg-blue-50", sub: PERIODS[period].label },
               { label: "Overtime Hours", value: hoursLabel(totals.totalOT), icon: Timer, color: "text-orange-600", bg: "bg-orange-50", sub: `£${totals.totalOTPay.toFixed(0)} payable` },
               { label: "Pending Approval", value: totals.pendingApproval, icon: AlertTriangle, color: "text-amber-600", bg: "bg-amber-50", sub: "Timesheets" },
-              { label: "Clocked In Now", value: CLOCK_LOG.filter((c) => c.status === "clocked_in").length, icon: Play, color: "text-emerald-600", bg: "bg-emerald-50", sub: "Live" },
+              { label: "Clocked In Now", value: clockedInNow.length, icon: Play, color: "text-emerald-600", bg: "bg-emerald-50", sub: "Live" },
             ].map(({ label, value, icon: Icon, color, bg, sub }) => (
               <div key={label} className="rounded-2xl border border-[var(--cs-border)] bg-white p-5">
                 <div className="flex items-start justify-between gap-3">
@@ -507,20 +501,23 @@ export default function TimesheetsPage() {
                       <FileText className="h-4 w-4 text-blue-500" />Staff Timesheets
                     </CardTitle>
                     <div className="flex gap-1">
-                      {(["this_week", "last_week", "this_month"] as WeekFilter[]).map((w) => (
+                      {(Object.keys(PERIODS) as Period[]).map((p) => (
                         <button
-                          key={w}
-                          onClick={() => setWeekFilter(w)}
-                          className={cn("px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-all",
-                            weekFilter === w ? "bg-slate-900 text-white" : "bg-slate-100 text-[var(--cs-text-secondary)] hover:bg-slate-200")}
+                          key={p}
+                          onClick={() => { setPeriod(p); setApprovedIds(new Set()); }}
+                          className={cn("px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
+                            period === p ? "bg-slate-900 text-white" : "bg-slate-100 text-[var(--cs-text-secondary)] hover:bg-slate-200")}
                         >
-                          {w.replace(/_/g, " ")}
+                          {PERIODS[p].label}
                         </button>
                       ))}
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent>
+                  <p className="mb-3 text-xs text-[var(--cs-text-muted)]">
+                    Approving marks the files you export from this page now. Cara doesn&apos;t keep a record of it, so export before you leave.
+                  </p>
                   {filteredTimesheetData.length === 0 && isTimesheetFiltered ? (
                     <div className="py-8 text-center text-[var(--cs-text-muted)]">
                       <Search className="h-8 w-8 mx-auto mb-2 text-slate-200" />
@@ -533,7 +530,7 @@ export default function TimesheetsPage() {
                         <TimesheetRow
                           key={d.staff.id}
                           data={d}
-                          approved={effectiveApprovedIds.has(d.staff.id)}
+                          approved={approvedIds.has(d.staff.id)}
                           onApprove={() => handleApprove(d.staff.id)}
                           onView={() => router.push(`/timesheets/${d.staff.id}`)}
                         />
@@ -556,64 +553,62 @@ export default function TimesheetsPage() {
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-3">
-                    {CLOCK_LOG.map((entry) => (
-                      <div key={entry.staffId} className={cn(
-                        "flex items-center gap-3 rounded-xl px-3 py-3 border",
-                        entry.status === "clocked_in" ? "bg-emerald-50 border-emerald-200"
-                          : entry.status === "completed" ? "bg-slate-50 border-[var(--cs-border)]"
-                          : "bg-white border-[var(--cs-border)]"
-                      )}>
-                        <Avatar name={getStaffName(entry.staffId)} size="sm" />
-                        <div className="flex-1 min-w-0">
-                          <div className="text-sm font-medium text-[var(--cs-navy)]">{getStaffName(entry.staffId)}</div>
-                          <div className="text-xs text-[var(--cs-text-muted)]">Shift {entry.shiftStart} – {entry.shiftEnd}</div>
-                        </div>
-                        <div className="text-right">
-                          {entry.clockIn && (
-                            <div className="flex items-center gap-1 text-xs text-emerald-700 font-medium">
-                              <Play className="h-3 w-3" />{entry.clockIn}
-                            </div>
-                          )}
-                          {entry.clockOut && (
-                            <div className="flex items-center gap-1 text-xs text-[var(--cs-text-muted)]">
-                              <Square className="h-3 w-3" />{entry.clockOut}
-                            </div>
-                          )}
-                          {entry.break && (
-                            <div className="flex items-center gap-1 text-[10px] text-[var(--cs-text-muted)]">
-                              <Coffee className="h-2.5 w-2.5" />{entry.break}
-                            </div>
-                          )}
-                        </div>
-                        <Badge className={cn("text-[9px] rounded-full shrink-0",
-                          entry.status === "clocked_in" ? "bg-emerald-100 text-emerald-700"
-                            : entry.status === "completed" ? "bg-slate-100 text-[var(--cs-text-secondary)]"
-                            : "bg-blue-100 text-blue-700"
+                    {todaysShifts.length === 0 && (
+                      <p className="py-4 text-center text-sm text-[var(--cs-text-muted)]">
+                        {rotaThisWeek.isError ? "Today's shifts couldn't be loaded." : "Nobody is on the rota today."}
+                      </p>
+                    )}
+                    {todaysShifts.map((s) => {
+                      const state = s.clock_out_at ? "completed" : s.clock_in_at ? "clocked_in" : "scheduled";
+                      return (
+                        <div key={s.id} className={cn(
+                          "flex items-center gap-3 rounded-xl px-3 py-3 border",
+                          state === "clocked_in" ? "bg-emerald-50 border-emerald-200"
+                            : state === "completed" ? "bg-slate-50 border-[var(--cs-border)]"
+                            : "bg-white border-[var(--cs-border)]"
                         )}>
-                          {entry.status === "clocked_in" ? "On shift" : entry.status === "completed" ? "Completed" : "Scheduled"}
-                        </Badge>
-                      </div>
-                    ))}
+                          <Avatar name={getStaffName(s.staff_id)} size="sm" />
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-medium text-[var(--cs-navy)]">{getStaffName(s.staff_id)}</div>
+                            <div className="text-xs text-[var(--cs-text-muted)]">Shift {s.start_time} – {s.end_time}{s.date !== today && ` (${formatDate(s.date)})`}</div>
+                          </div>
+                          <div className="text-right">
+                            {s.clock_in_at && (
+                              <div className="flex items-center gap-1 text-xs text-emerald-700 font-medium">
+                                <Play className="h-3 w-3" />{clockTime(s.clock_in_at)}
+                              </div>
+                            )}
+                            {s.clock_out_at && (
+                              <div className="flex items-center gap-1 text-xs text-[var(--cs-text-muted)]">
+                                <Square className="h-3 w-3" />{clockTime(s.clock_out_at)}
+                              </div>
+                            )}
+                          </div>
+                          <Badge className={cn("text-[9px] rounded-full shrink-0",
+                            state === "clocked_in" ? "bg-emerald-100 text-emerald-700"
+                              : state === "completed" ? "bg-slate-100 text-[var(--cs-text-secondary)]"
+                              : "bg-blue-100 text-blue-700"
+                          )}>
+                            {state === "clocked_in" ? "On shift" : state === "completed" ? "Completed" : "Not clocked in"}
+                          </Badge>
+                        </div>
+                      );
+                    })}
                   </div>
                 </CardContent>
               </Card>
 
-              <Card>
+              {can(PERMISSIONS.APPROVE_TIMESHEETS) && <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base">Manual Clock Entry</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-4">
-                    {clockSaved && (
-                      <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-sm text-emerald-800 font-medium flex items-center gap-2">
-                        <CheckCircle2 className="h-4 w-4" />Manual entry saved successfully.
-                      </div>
-                    )}
                     <div>
                       <label htmlFor="8f5c-staff-member" className="text-xs font-semibold text-[var(--cs-text-secondary)] block mb-1">Staff member</label>
                       <select id="8f5c-staff-member"
                         value={clockForm.staffId}
-                        onChange={(e) => setClockForm((f) => ({ ...f, staffId: e.target.value }))}
+                        onChange={(e) => setClockForm({ ...EMPTY_CLOCK_FORM, staffId: e.target.value })}
                         className="w-full rounded-xl border border-[var(--cs-border)] p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                       >
                         <option value="">Select staff...</option>
@@ -622,6 +617,29 @@ export default function TimesheetsPage() {
                         ))}
                       </select>
                     </div>
+                    {clockForm.staffId && (
+                      <div>
+                        <label htmlFor="8f5c-shift" className="text-xs font-semibold text-[var(--cs-text-secondary)] block mb-1">Which shift?</label>
+                        <select id="8f5c-shift"
+                          value={clockForm.shiftId}
+                          onChange={(e) => {
+                            const s = theirShifts.find((x) => x.id === e.target.value);
+                            setClockForm((f) => ({
+                              ...f, shiftId: e.target.value,
+                              clockIn: clockTime(s?.clock_in_at ?? null), clockOut: clockTime(s?.clock_out_at ?? null), breakMins: s ? String(s.break_minutes) : "",
+                            }));
+                          }}
+                          className="w-full rounded-xl border border-[var(--cs-border)] p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="">{theirShifts.length > 0 ? "Choose the shift..." : "No recent shifts on the rota"}</option>
+                          {theirShifts.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {formatDate(s.date)}, {s.start_time} to {s.end_time}{s.clock_in_at ? "" : " (not clocked in)"}{s.clock_in_at && !s.clock_out_at ? " (not clocked out)" : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label htmlFor="8f5c-clock-in-time" className="text-xs font-semibold text-[var(--cs-text-secondary)] block mb-1">Clock in time</label>
@@ -660,13 +678,12 @@ export default function TimesheetsPage() {
                         placeholder="e.g. System was unavailable during shift"
                       />
                     </div>
-                    {clockError && <p className="text-xs text-red-600 font-medium">{clockError}</p>}
-                    <Button className="w-full" onClick={handleSaveManualEntry}>
-                      <Edit3 className="h-4 w-4 mr-2" />Save Manual Entry
+                    <Button className="w-full" onClick={handleSaveManualEntry} disabled={saveClock.isPending}>
+                      <Edit3 className="h-4 w-4 mr-2" />{saveClock.isPending ? "Saving…" : "Save Manual Entry"}
                     </Button>
                   </div>
                 </CardContent>
-              </Card>
+              </Card>}
             </div>
           )}
 
@@ -699,7 +716,7 @@ export default function TimesheetsPage() {
                         <div className="text-base font-bold text-emerald-700">£{d.overtimePay.toFixed(2)}</div>
                         <div className="text-[10px] text-[var(--cs-text-muted)]">Payable</div>
                       </div>
-                      <Button
+                      {can(PERMISSIONS.APPROVE_LEAVE) && <Button
                         size="sm"
                         variant="outline"
                         className={cn("h-7 text-xs", toilConverted.has(d.staff.id) && "border-emerald-300 text-emerald-700 bg-emerald-50")}
@@ -711,10 +728,7 @@ export default function TimesheetsPage() {
                           : createLeave.isPending
                             ? (<><Loader2 className="h-4 w-4 animate-spin" />Converting…</>)
                             : "Convert to TOIL"}
-                      </Button>
-                      {toilError && (
-                        <div className="text-xs text-red-600 font-medium mt-1">{toilError}</div>
-                      )}
+                      </Button>}
                     </div>
                   ))}
                   {timesheetData.filter((d) => d.overtimeMinutes === 0).length > 0 && (
@@ -767,8 +781,8 @@ export default function TimesheetsPage() {
                           <div className="text-sm text-[var(--cs-text-secondary)]">{hoursLabel(d.totalScheduledMins)} worked</div>
                           <div className="text-sm font-semibold text-orange-600">+{hoursLabel(d.overtimeMinutes)} OT</div>
                           <div className="text-sm font-bold text-[var(--cs-navy)]">£{d.overtimePay.toFixed(2)} extra</div>
-                          <Badge className={cn("text-[9px] rounded-full", effectiveApprovedIds.has(d.staff.id) ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
-                            {effectiveApprovedIds.has(d.staff.id) ? "Approved" : "Pending"}
+                          <Badge className={cn("text-[9px] rounded-full", approvedIds.has(d.staff.id) ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700")}>
+                            {approvedIds.has(d.staff.id) ? "Approved" : "Pending"}
                           </Badge>
                         </div>
                       ))}

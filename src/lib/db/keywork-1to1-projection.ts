@@ -45,7 +45,7 @@ export function rowTo1to1(r: Row): KeyworkerSessionRecord {
     child_id: r.child_id ?? "",
     staff_id: r.key_worker_id ?? "",
     session_date: r.completed_date ?? r.planned_date ?? r.created_at.slice(0, 10),
-    duration_minutes: r.duration_minutes ?? 0,
+    duration_minutes: r.duration_minutes,
     // Null for a session recorded through /key-working, which never asks how
     // the session happened.
     format: sessionFormat(r.session_format),

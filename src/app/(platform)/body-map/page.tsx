@@ -60,6 +60,7 @@ import { BodyMapDiagram, REGION_LABELS } from "@/components/body-map/body-map-di
 import { ChildAccountField } from "@/components/safeguarding/child-account-field";
 import { ConsistencyToggle } from "@/components/safeguarding/consistency-toggle";
 import { ChipMultiSelect } from "@/components/safeguarding/chip-multi-select";
+import { ChildSelect } from "@/components/young-people/child-select";
 // ── Config ────────────────────────────────────────────────────────────────────
 
 const MARK_TYPE_CONFIG: Record<MarkType, { label: string; colour: string }> = {
@@ -318,10 +319,13 @@ export default function BodyMapPage() {
       photos_attached: nActions.includes("photograph_taken"),
       reviewed_by: null,
       reviewed_at: null,
+    }, {
+      onSuccess: () => {
+        toast.success(marks.length > 1 ? `Body map saved — ${marks.length} marks` : "Body map record saved");
+        setShowNew(false);
+        resetForm();
+      },
     });
-    toast.success(marks.length > 1 ? `Body map saved — ${marks.length} marks` : "Body map record saved");
-    setShowNew(false);
-    resetForm();
   };
 
   /* ── mark as reviewed ───────────────────────────────────────────────────── */
@@ -727,12 +731,7 @@ export default function BodyMapPage() {
             {/* child */}
             <div>
               <label htmlFor="e1de-child" className="text-sm font-medium mb-1 block">Child *</label>
-              <Select value={nChild} onValueChange={setNChild}>
-                <SelectTrigger id="e1de-child"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>
-                  {childIds.map(c => <SelectItem key={c} value={c}>{getYPName(c)}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <ChildSelect id="e1de-child" value={nChild} onChange={setNChild} />
             </div>
 
             {/* body map — click the outline to add each mark */}
@@ -867,9 +866,9 @@ export default function BodyMapPage() {
             <Button variant="outline" onClick={() => { setShowNew(false); resetForm(); }}>Cancel</Button>
             <Button
               onClick={handleCreate}
-              disabled={!nChild || !marksValid}
+              disabled={!nChild || !marksValid || createEntry.isPending}
             >
-              Save Record
+              {createEntry.isPending ? "Saving…" : "Save Record"}
             </Button>
           </DialogFooter>
         </DialogContent>

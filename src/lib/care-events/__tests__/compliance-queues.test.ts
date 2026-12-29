@@ -145,12 +145,43 @@ describe("buildOversightQueue", () => {
   });
 });
 
+describe("queue status filter", () => {
+  const events = [
+    ce({ id: "waiting" }),
+    ce({ id: "returned", status: "returned" }),
+    ce({ id: "signed", status: "verified", reg40_decision: "notify_ofsted" }),
+  ];
+
+  it("shows everything still to be decided for 'active', and counts it whatever the filter", () => {
+    const oversight = buildOversightQueue(events, "2026-05-01", { status: "active" });
+    expect(oversight.data.map((t) => t.id)).toEqual(["waiting", "returned"]);
+    const done = buildOversightQueue(events, "2026-05-01", { status: "completed" });
+    expect(done.data.map((t) => t.id)).toEqual(["signed"]);
+    expect(done.meta.active).toBe(2);
+    expect(buildReg40Queue(events, "2026-05-01", { status: "active" }).data.map((t) => t.id)).toEqual(["waiting", "returned"]);
+  });
+});
+
 describe("buildReg40Queue", () => {
   it("maps events to triage tasks with content excerpt and pending count", () => {
     const events = [ce({ id: "ce1", event_date: "2026-01-01" })];
-    const { data, meta } = buildReg40Queue(events, 1, "2026-05-01");
-    expect(meta).toEqual({ total: 1, active: 1, overdue: 1, care_events_pending_triage: 1 });
+    const { data, meta } = buildReg40Queue(events, "2026-05-01");
+    expect(meta).toEqual({ total: 1, active: 1, overdue: 1 });
     expect(data[0].care_event?.content_excerpt).toContain("Some content");
+  });
+
+  it("keeps an entry waiting until somebody decides about Ofsted, even once it is signed off", () => {
+    const signedOff = ce({ id: "ce1", status: "verified", manager_review_completed: true });
+    expect(buildReg40Queue([signedOff], "2026-05-01").data[0].status).toBe("pending");
+
+    const decided = ce({
+      id: "ce1", reg40_decision: "no_notification_required", reg40_decision_note: "Neutral reason",
+      reg40_decided_by: "staff1", reg40_decided_at: "2026-05-02T09:00:00Z",
+    });
+    expect(buildReg40Queue([decided], "2026-05-01").data[0]).toMatchObject({
+      status: "completed", decision: "no_notification_required", evidence_note: "Neutral reason",
+      completed_by: "staff1", completed_at: "2026-05-02T09:00:00Z",
+    });
   });
 });
 
@@ -168,13 +199,13 @@ describe("buildReg40NotifiableDraft", () => {
     const draft = buildReg40NotifiableDraft(ce({ child_id: "child9", title: "Serious event" }), {
       reportedBy: "staff_darren",
       note: "Manager note",
-      today: "2026-05-19",
     });
     expect(draft.ofsted_status).toBe("pending"); // queued for a human, never auto-sent
     expect(draft.ofsted?.notified_date).toBeNull();
     expect(draft.child_id).toBe("child9");
     expect(draft.reported_by).toBe("staff_darren");
     expect(draft.summary).toBe("Serious event");
-    expect(draft.date).toBe("2026-05-19");
+    expect(draft.date).toBe("2026-05-01"); // when it happened: how quickly Ofsted was told runs from it
+    expect(draft.detail).toContain("Manager note");
   });
 });

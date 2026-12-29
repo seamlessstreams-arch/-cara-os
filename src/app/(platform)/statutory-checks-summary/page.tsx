@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -197,7 +198,7 @@ export default function StatutoryChecksSummaryPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
             { label: "Total Checks Tracked", value: totalChecks, icon: ShieldCheck, colour: "text-indigo-600" },
-            { label: "Compliant", value: `${compliantPct}%`, icon: CheckCircle2, colour: "text-green-600" },
+            { label: "Compliant", value: `${formatRate(compliantPct)}`, icon: CheckCircle2, colour: "text-green-600" },
             { label: "Due Within 30 Days", value: dueSoonCount, icon: Clock, colour: "text-amber-600" },
             { label: "Overdue", value: overdueCount, icon: AlertTriangle, colour: overdueCount > 0 ? "text-red-600" : "text-[var(--cs-text-muted)]" },
           ].map(s => (

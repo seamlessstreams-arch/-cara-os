@@ -9,10 +9,9 @@
 //   - Regulation 40 triage queue   (use-oversight-queues:   useReg40Triage)
 //
 // All functions are pure (date logic takes an injected `today`) so they unit-test
-// deterministically. PATCH/decision side-effects live in the route handlers and
-// only mutate the in-memory store — they NEVER auto-send any external
-// notification (Ofsted etc.); they record the manager's decision for a human to
-// action, consistent with the platform's gated-routing rule.
+// deterministically. Decisions are saved by the route handlers, which NEVER send
+// any external notification (Ofsted etc.): they record the manager's decision for
+// a human to action, consistent with the platform's gated-routing rule.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import type {
@@ -20,8 +19,10 @@ import type {
   Reg45EvidenceItem,
   AnnexAEvidenceItem,
   ManagerDecision,
+  Reg40Decision,
 } from "@/types/care-events";
 import type { NotifiableEvent, NotifiableEventType } from "@/types/extended";
+import type { NewRecord } from "@/types/new-record";
 import { rate } from "@/lib/metrics/rate";
 
 const APPROVED_DECISIONS: ManagerDecision[] = ["approved", "accepted"];
@@ -171,18 +172,25 @@ export interface QueueTask {
   due_date: string | null;
   completed_at: string | null;
   completed_by: string | null;
+  /** Regulation 40 queue only. */
+  decision?: Reg40Decision | null;
   evidence_note: string | null;
   home_id: string;
   care_event: CareEventRef | null;
 }
 
-function isCompleted(ce: CareEvent): boolean {
-  return ce.manager_review_completed || ce.status === "verified" || ce.status === "locked";
+/** A manager has signed the entry off. */
+export function isReviewed(ce: CareEvent): boolean {
+  return ce.status === "verified" || ce.status === "locked";
 }
+
+/** "active" is everything still to be decided; anything else is a task's own status. */
+const hasStatus = (task: QueueTask, status: string) =>
+  status === "active" ? task.status !== "completed" : task.status === status;
 
 export function careEventToOversightTask(ce: CareEvent): QueueTask {
   const urgent = ce.is_safeguarding || ce.is_significant;
-  const completed = isCompleted(ce);
+  const completed = isReviewed(ce);
   return {
     id: ce.id,
     title: ce.title || "Care event — manager review",
@@ -192,8 +200,8 @@ export function careEventToOversightTask(ce: CareEvent): QueueTask {
     status: completed ? "completed" : ce.status === "returned" ? "returned" : "pending",
     due_date: ce.event_date,
     completed_at: completed ? ce.manager_review_at ?? null : null,
-    completed_by: ce.manager_id ?? null,
-    evidence_note: ce.manager_review_note ?? null,
+    completed_by: completed ? ce.manager_id ?? null : null,
+    evidence_note: ce.manager_review_note ?? ce.manager_notes ?? null,
     home_id: ce.home_id,
     care_event: careEventRef(ce),
   };
@@ -201,7 +209,8 @@ export function careEventToOversightTask(ce: CareEvent): QueueTask {
 
 export function careEventToReg40Task(ce: CareEvent): QueueTask {
   const urgent = ce.is_safeguarding;
-  const completed = isCompleted(ce) || !ce.requires_reg40_triage;
+  // Signing the entry off is not an answer to "does Ofsted need to be told?".
+  const completed = Boolean(ce.reg40_decision);
   return {
     id: ce.id,
     title: ce.title || "Care event — Reg 40 triage",
@@ -210,9 +219,10 @@ export function careEventToReg40Task(ce: CareEvent): QueueTask {
     priority: urgent ? "urgent" : "high",
     status: completed ? "completed" : "pending",
     due_date: ce.event_date,
-    completed_at: completed ? ce.manager_review_at ?? null : null,
-    completed_by: ce.manager_id ?? null,
-    evidence_note: ce.manager_review_note ?? null,
+    completed_at: ce.reg40_decided_at ?? null,
+    completed_by: ce.reg40_decided_by ?? null,
+    decision: ce.reg40_decision ?? null,
+    evidence_note: ce.reg40_decision_note ?? null,
     home_id: ce.home_id,
     care_event: careEventRef(ce, { excerpt: true }),
   };
@@ -226,7 +236,7 @@ export interface OversightFilters {
 
 export function buildOversightQueue(events: CareEvent[], today: string, filters: OversightFilters = {}) {
   let tasks = events.map(careEventToOversightTask);
-  if (filters.status) tasks = tasks.filter((t) => t.status === filters.status);
+  const { status } = filters;
   if (filters.priority) tasks = tasks.filter((t) => t.priority === filters.priority);
   if (filters.child_id) tasks = tasks.filter((t) => t.care_event?.child_id === filters.child_id);
 
@@ -234,7 +244,12 @@ export function buildOversightQueue(events: CareEvent[], today: string, filters:
   const urgent = tasks.filter((t) => t.priority === "urgent" && t.status !== "completed").length;
   const overdue = tasks.filter((t) => t.due_date && t.due_date < today && t.status !== "completed").length;
 
-  return { data: tasks, meta: { total: tasks.length, active, urgent, overdue } };
+  // Counted before the status filter: a list of finished work must not say that
+  // nothing is waiting.
+  return {
+    data: status ? tasks.filter((t) => hasStatus(t, status)) : tasks,
+    meta: { total: tasks.length, active, urgent, overdue },
+  };
 }
 
 export interface Reg40Filters {
@@ -242,22 +257,17 @@ export interface Reg40Filters {
   child_id?: string | null;
 }
 
-export function buildReg40Queue(
-  events: CareEvent[],
-  pendingTriageCount: number,
-  today: string,
-  filters: Reg40Filters = {},
-) {
+export function buildReg40Queue(events: CareEvent[], today: string, filters: Reg40Filters = {}) {
   let tasks = events.map(careEventToReg40Task);
-  if (filters.status) tasks = tasks.filter((t) => t.status === filters.status);
+  const { status } = filters;
   if (filters.child_id) tasks = tasks.filter((t) => t.care_event?.child_id === filters.child_id);
 
   const active = tasks.filter((t) => t.status !== "completed").length;
   const overdue = tasks.filter((t) => t.due_date && t.due_date < today && t.status !== "completed").length;
 
   return {
-    data: tasks,
-    meta: { total: tasks.length, active, overdue, care_events_pending_triage: pendingTriageCount },
+    data: status ? tasks.filter((t) => hasStatus(t, status)) : tasks,
+    meta: { total: tasks.length, active, overdue }, // before the status filter, as above
   };
 }
 
@@ -278,18 +288,21 @@ export function reg40NotifiableEventType(ce: CareEvent): NotifiableEventType {
 // Builds a *pending* notifiable event from a triaged care event. It is queued in
 // `ofsted_status: "pending"` with no notification recorded — a human still has to
 // review and submit it. This never sends anything to Ofsted.
+//
+// Its date is the day it happened, not the day it was triaged: how quickly Ofsted
+// was told is measured from it.
 export function buildReg40NotifiableDraft(
   ce: CareEvent,
-  opts: { reportedBy: string; note?: string | null; today: string },
-): Partial<NotifiableEvent> {
+  opts: { reportedBy: string; note?: string | null },
+): NewRecord<NotifiableEvent> {
   const emptyNotification = { body: "", notified_date: null, method: "", reference: null };
   return {
-    date: opts.today,
+    date: ce.event_date,
     event_type: reg40NotifiableEventType(ce),
     child_id: ce.child_id,
     summary: ce.title || "Reg 40 notifiable event",
-    detail: excerpt(ce.content, 1000),
-    immediate_action: opts.note ?? "",
+    detail: opts.note ? `${ce.content}\n\nWhy Ofsted needs to be told: ${opts.note}` : ce.content,
+    immediate_action: "", // the manager is asked why, not what was done
     reported_by: opts.reportedBy,
     ofsted_status: "pending", // queued for a human to notify — NOT sent
     ofsted: { ...emptyNotification },

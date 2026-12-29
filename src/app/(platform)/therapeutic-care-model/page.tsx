@@ -145,7 +145,7 @@ export default function TherapeuticCareModelPage() {
     const advanced = staffData.filter((s) => s.competencyLevel === "advanced").length;
     const avgScore = staffData.reduce((sum, s) => sum + COMPETENCY_SCORE[s.competencyLevel], 0) / staffData.length;
     const totalTrainingHours = staffData.reduce((sum, s) => sum + s.trainingCompleted.length * 6, 0);
-    return { advanced, avgScore: avgScore.toFixed(1), totalTrainingHours };
+    return { advanced, avgScore: staffData.length > 0 ? `${avgScore.toFixed(1)}/3.0` : "—", totalTrainingHours };
   }, [staffData]);
 
   /* ── export data ─────────────────────────────────────────────────── */
@@ -180,7 +180,7 @@ export default function TherapeuticCareModelPage() {
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">
         {[
           { label: "Staff at Advanced Level", value: stats.advanced, icon: GraduationCap, colour: "text-green-600" },
-          { label: "Avg Competency Score", value: `${stats.avgScore}/3.0`, icon: TrendingUp, colour: "text-blue-600" },
+          { label: "Avg Competency Score", value: stats.avgScore, icon: TrendingUp, colour: "text-blue-600" },
           { label: "Training Hours (Team Total This Year)", value: stats.totalTrainingHours, icon: BookOpen, colour: "text-purple-600" },
         ].map((s) => (
           <div key={s.label} className="rounded-lg border bg-white p-4 flex items-center gap-3">

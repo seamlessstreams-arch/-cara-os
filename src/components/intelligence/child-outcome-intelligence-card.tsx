@@ -138,7 +138,7 @@ export function ChildOutcomeIntelligenceCard({ childId }: { childId: string }) {
               {ratingStyle.label}
             </span>
             {d.progress_rating !== "no_targets" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.progress_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.progress_score)}</span>
             )}
           </CardTitle>
         </div>

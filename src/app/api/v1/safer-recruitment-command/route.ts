@@ -5,15 +5,19 @@
 // staff-file index. Read-only; every suitability decision stays human.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { requirePermissionAsync } from "@/lib/auth-guard";
 import { computeSaferRecruitmentCommand } from "@/lib/engines/safer-recruitment-command-engine";
-import { assembleCommandCandidates } from "@/lib/safer-recruitment/command-data";
+import { loading } from "@/lib/http/storage-error";
+import { PERMISSIONS } from "@/lib/permissions";
+import { loadCandidateFiles } from "@/lib/safer-recruitment/command-data";
 import { todayStr } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const today = todayStr();
-  const result = computeSaferRecruitmentCommand({ today, candidates: assembleCommandCandidates() });
+export const GET = loading("Safer recruitment", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.VIEW_RECRUITMENT);
+  if (auth instanceof NextResponse) return auth;
+  const result = computeSaferRecruitmentCommand({ today: todayStr(), candidates: await loadCandidateFiles() });
   return NextResponse.json({ data: result });
-}
+});

@@ -1,10 +1,14 @@
 import { readJsonBody } from "@/lib/http/read-json";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { requireFields } from "@/lib/http/require-fields";
+import { homeFor } from "@/lib/supabase/tenant";
+import { loading, saving } from "@/lib/http/storage-error";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { PERMISSIONS } from "@/lib/permissions";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { readObservation } from "@/lib/recording/workforce";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db";
 
-export async function GET(req: NextRequest) {
+export const GET = loading("Practice observations", async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const staffId = searchParams.get("staff_id");
 
@@ -13,25 +17,20 @@ export async function GET(req: NextRequest) {
     : await dal.practiceObservations.findAll();
 
   return NextResponse.json({
-    data: results.sort((a, b) => b.observation_date.localeCompare(a.observation_date)),
+    data: results.sort((a, b) => (b.observation_date ?? "").localeCompare(a.observation_date ?? "")),
     meta: { total: results.length },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  const body = __parsed.data;
-  const __missing = requireFields(body, ["staff_id"]);
-  if (__missing) return __missing;
-  const obs = await dal.practiceObservations.create({
-    ...body,
-    home_id: body.home_id ?? tenantHomeId(),
-    domains_observed: body.domains_observed ?? [],
-    strengths_noted: body.strengths_noted ?? [],
-    areas_for_development: body.areas_for_development ?? [],
-    score_adjustments: body.score_adjustments ?? [],
-    signed_off_by_staff: false,
+export const POST = saving("This observation", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_SUPERVISION);
+  if (auth instanceof NextResponse) return auth;
+  const sent = await readJsonBody(req);
+  if (!sent.ok) return sent.response;
+  const observation = await dal.practiceObservations.create({
+    ...(await readObservation(sent.data, auth.userId)),
+    home_id: homeFor(sent.data.home_id),
   });
-  return NextResponse.json({ data: obs }, { status: 201 });
-}
+  auditFromRequest(req, { entityType: "practice_observation", entityId: observation.id, action: "create", performedBy: auth.userId });
+  return NextResponse.json({ data: observation }, { status: 201 });
+});

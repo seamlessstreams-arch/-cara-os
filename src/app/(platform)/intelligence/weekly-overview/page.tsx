@@ -41,9 +41,12 @@ function useHomeName(fallback = "This home"): string {
 }
 import React, { useMemo, useState, useEffect } from "react";
 import { useChildren } from "@/components/young-people/child-select";
+import { useEachChild } from "@/components/intelligence/each-child";
+import { askCaraForScores, CaraUnavailable, childSnapshotFrom } from "@/lib/intelligence/cara-scores";
 import { useHomeId } from "@/lib/auth/use-home-id";
 import { currentUserId } from "@/lib/auth/current-user";
 import { useQuery } from "@tanstack/react-query";
+import { childDisplayName } from "@/lib/people/child-display-name";
 import { api } from "@/hooks/use-api";
 import Link from "next/link";
 import { PageShell } from "@/components/layout/page-shell";
@@ -264,12 +267,8 @@ function HeaderStatCards() {
   const climate = useHomeClimate();
   const alerts  = usePatternAlerts({ status: "active" });
   const overdue = useActionOutcomes({ status: "overdue" });
-  const kids = useChildren().children;
-  const vCasey = useVoiceRecords(kids[0]?.id ?? "");
-  const vAlex  = useVoiceRecords(kids[1]?.id ?? "");
-  const vJordan    = useVoiceRecords(kids[2]?.id ?? "");
-  const { data: ypData } = useYoungPeople("current");
-  const ypTotal = (ypData?.data ?? []).length || 3;
+  const voice = useEachChild<VoiceRecord>("voice");
+  const ypTotal = voice.byChild.length;
 
   const climateScore = climate.data?.data?.latest?.overall_climate_score ?? null;
   const climateDelta = climate.data?.data?.latest?.climate_delta ?? null;
@@ -282,16 +281,10 @@ function HeaderStatCards() {
 
   // Voice coverage: how many children had a voice record in last 7 days
   const sevenDaysAgo = daysFromNow(-7);
-  const voiceCoverage = useMemo(() => {
-    const childVoice: boolean[] = [
-      (vCasey.data?.data ?? []).some((r) => londonDateStr(new Date(r.created_at)) >= sevenDaysAgo),
-      (vAlex.data?.data ?? []).some((r) => londonDateStr(new Date(r.created_at)) >= sevenDaysAgo),
-      (vJordan.data?.data ?? []).some((r) => londonDateStr(new Date(r.created_at)) >= sevenDaysAgo),
-    ];
-    return childVoice.filter(Boolean).length;
-  }, [vCasey.data, vAlex.data, vJordan.data, sevenDaysAgo]);
-
-  const voiceLoading = vCasey.isLoading || vAlex.isLoading || vJordan.isLoading;
+  const voiceCoverage = useMemo(() => (
+    voice.byChild.filter(({ records }) =>
+      records.some((r) => londonDateStr(new Date(r.created_at)) >= sevenDaysAgo)).length
+  ), [voice.byChild, sevenDaysAgo]);
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -384,8 +377,12 @@ function HeaderStatCards() {
           <span className="text-[11px] font-semibold text-[var(--cs-text-muted)] uppercase tracking-wider">Voice Coverage</span>
           <MessageSquareQuote className="h-4 w-4 text-[var(--cs-cara-gold)]" />
         </div>
-        {voiceLoading ? (
+        {voice.isLoading ? (
           <Skeleton className="h-8 w-12" />
+        ) : voice.isError ? (
+          <div className="text-sm text-red-600">Couldn&apos;t load this</div>
+        ) : ypTotal === 0 ? (
+          <div className="text-sm text-[var(--cs-text-muted)]">No children on record</div>
         ) : (
           <>
             <div className={cn("text-3xl font-bold tabular-nums", voiceCoverage === ypTotal ? "text-emerald-600" : voiceCoverage > 0 ? "text-amber-600" : "text-red-600")}>
@@ -492,7 +489,7 @@ function ChildOverviewCard({ child }: { child: { id: string; name: string } }) {
 
 function ChildrenOverviewSection() {
   const { data: ypData, isLoading } = useYoungPeople("current");
-  const children = (ypData?.data ?? []).map((yp) => ({ id: yp.id, name: yp.preferred_name ?? yp.id }));
+  const children = (ypData?.data ?? []).map((yp) => ({ id: yp.id, name: childDisplayName(yp) }));
 
   return (
     <section className="space-y-3">
@@ -646,7 +643,7 @@ function ActionsTrackerSection() {
   const { data, isLoading } = useActionOutcomes();
   const { data: ypData } = useYoungPeople("current");
   const CHILD_NAME_MAP = useMemo(
-    () => Object.fromEntries((ypData?.data ?? []).map((yp) => [yp.id, yp.preferred_name ?? yp.id])),
+    () => Object.fromEntries((ypData?.data ?? []).map((yp) => [yp.id, childDisplayName(yp)])),
     [ypData]
   );
 
@@ -895,153 +892,105 @@ function BulkComputeSection() {
   const [error, setError]   = useState<string | null>(null);
 
   const createSnapshot = useCreateChildExperienceSnapshot();
-  const kids = useChildren().children;
-
-  const vCasey  = useVoiceRecords(kids[0]?.id ?? "");
-  const vAlex   = useVoiceRecords(kids[1]?.id ?? "");
-  const vJordan = useVoiceRecords(kids[2]?.id ?? "");
-
-  const snapCasey  = useChildExperienceLatest(kids[0]?.id ?? "");
-  const snapAlex   = useChildExperienceLatest(kids[1]?.id ?? "");
-  const snapJordan = useChildExperienceLatest(kids[2]?.id ?? "");
-
-  const intCasey  = useInterventions(kids[0]?.id ?? "");
-  const intAlex   = useInterventions(kids[1]?.id ?? "");
-  const intJordan = useInterventions(kids[2]?.id ?? "");
-
-  const pbCasey  = usePracticeBank(kids[0]?.id ?? "");
-  const pbAlex   = usePracticeBank(kids[1]?.id ?? "");
-  const pbJordan = usePracticeBank(kids[2]?.id ?? "");
+  const { children: kids, isLoading: kidsLoading } = useChildren();
 
   async function handleBulkCompute() {
     setState("running");
     setProgress([]);
     setError(null);
 
-    const CHILD_DATA = [
-      {
-        id: kids[0]?.id ?? "", name: kids[0]?.preferred_name ?? kids[0]?.first_name ?? "",
-        voices: vCasey.data?.data ?? [],
-        snap: snapCasey.data?.data ?? null,
-        interventions: intCasey.data?.data ?? [],
-        practices: pbCasey.data?.data ?? [],
-      },
-      {
-        id: kids[1]?.id ?? "", name: kids[1]?.preferred_name ?? kids[1]?.first_name ?? "",
-        voices: vAlex.data?.data ?? [],
-        snap: snapAlex.data?.data ?? null,
-        interventions: intAlex.data?.data ?? [],
-        practices: pbAlex.data?.data ?? [],
-      },
-      {
-        id: kids[2]?.id ?? "", name: kids[2]?.preferred_name ?? kids[2]?.first_name ?? "",
-        voices: vJordan.data?.data ?? [],
-        snap: snapJordan.data?.data ?? null,
-        interventions: intJordan.data?.data ?? [],
-        practices: pbJordan.data?.data ?? [],
-      },
-    ];
-
     const now        = new Date();
     const periodEnd  = now.toISOString();
     const periodStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
-    try {
-      for (const child of CHILD_DATA) {
-        setProgress((prev) => [...prev, `Computing ${child.name}…`]);
+    // Every child who lives here, one at a time. One child who can't be scored
+    // doesn't stop the others; the AI service being off does.
+    const notScored: string[] = [];
+    for (const kid of kids) {
+      const name = childDisplayName(kid);
+      setProgress((prev) => [...prev, `Computing ${name}…`]);
+      const finish = (line: string) => setProgress((prev) => [...prev.slice(0, -1), line]);
+
+      try {
+        const child = `child_id=${encodeURIComponent(kid.id)}`;
+        const [voices, snap, interventions, practices] = await Promise.all([
+          api.get<ListResponse<VoiceRecord>>(`/intelligence/voice?${child}`).then((r) => r.data),
+          api.get<SingleResponse<ChildExperienceSnapshot | null>>(`/intelligence/child-experience?${child}&latest=true`).then((r) => r.data),
+          api.get<ListResponse<Intervention>>(`/intelligence/interventions?${child}`).then((r) => r.data),
+          api.get<ListResponse<PracticeBankEntry>>(`/intelligence/practice-bank?${child}`).then((r) => r.data),
+        ]);
+
+        if (voices.length + interventions.length + practices.length === 0) {
+          notScored.push(name);
+          finish(`${name}: nothing recorded yet for Cara to score`);
+          continue;
+        }
 
         const lines: string[] = [
-          `## Child: ${child.name} (${child.id})`,
+          `## Child: ${name} (${kid.id})`,
           `Computation date: ${now.toISOString()}`,
           "",
         ];
 
-        if (child.snap) {
-          lines.push(`## Previous score: ${child.snap.overall_score}`);
-          if (child.snap.narrative) lines.push(`Narrative: ${child.snap.narrative}`);
+        if (snap) {
+          lines.push(`## Previous score: ${snap.overall_score}`);
+          if (snap.narrative) lines.push(`Narrative: ${snap.narrative}`);
           lines.push("");
         }
 
-        if (child.interventions.length > 0) {
+        if (interventions.length > 0) {
           lines.push("## Interventions");
-          child.interventions.forEach((i) => {
+          interventions.forEach((i) => {
             lines.push(`- ${i.title} (${i.status}, outcome: ${i.outcome})`);
           });
           lines.push("");
         }
 
-        if (child.voices.length > 0) {
+        if (voices.length > 0) {
           lines.push("## Recent Voice Records");
-          child.voices.slice(0, 5).forEach((v) => {
+          voices.slice(0, 5).forEach((v) => {
             const q = v.direct_quote ?? v.paraphrase ?? "";
             if (q) lines.push(`- [${v.capture_method}] ${v.theme}: "${q}"`);
-            lines.push(`  Heeded: ${v.voice_heeded ? "Yes" : "No"}`);
+            lines.push(`  Heeded: ${v.voice_heeded === null ? "Not recorded" : v.voice_heeded ? "Yes" : "No"}`);
           });
           lines.push("");
         }
 
-        if (child.practices.length > 0) {
+        if (practices.length > 0) {
           lines.push("## Practice Bank");
-          child.practices.slice(0, 5).forEach((p) => {
+          practices.slice(0, 5).forEach((p) => {
             lines.push(`- [${p.category}] ${p.title}`);
           });
           lines.push("");
         }
 
-        const res = await fetch("/api/v1/cara", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "compute_experience_snapshot",
-            stream: false,
-            source_content: lines.join("\n"),
-            prompt: `Compute experience snapshot for ${child.name}.`,
-          }),
-        });
-
-        if (!res.ok) {
-          const errJson = await res.json().catch(() => ({}));
-          throw new Error(`${child.name}: ${(errJson as { error?: string }).error ?? res.status}`);
-        }
-
-        const json = await res.json();
-        const parsed = json?.data?.parsed;
-        if (!parsed || typeof parsed !== "object") {
-          throw new Error(`${child.name}: Cara did not return valid JSON`);
-        }
+        const scored = childSnapshotFrom(await askCaraForScores(
+          "compute_experience_snapshot",
+          lines.join("\n"),
+          `Compute experience snapshot for ${name}.`,
+        ));
 
         await createSnapshot.mutateAsync({
-          child_id:            child.id,
-          home_id:             homeId,
-          period_start:        periodStart,
-          period_end:          periodEnd,
-          safety_score:        Number(parsed.safety_score        ?? 50),
-          belonging_score:     Number(parsed.belonging_score     ?? 50),
-          regulation_score:    Number(parsed.regulation_score    ?? 50),
-          engagement_score:    Number(parsed.engagement_score    ?? 50),
-          relationships_score: Number(parsed.relationships_score ?? 50),
-          participation_score: Number(parsed.participation_score ?? 50),
-          health_score:        Number(parsed.health_score        ?? 50),
-          education_score:     Number(parsed.education_score     ?? 50),
-          stability_score:     Number(parsed.stability_score     ?? 50),
-          achievement_score:   Number(parsed.achievement_score   ?? 50),
-          overall_score:       Number(parsed.overall_score       ?? 50),
-          narrative:           parsed.narrative ?? "Cara analysis complete.",
-          trend:               parsed.trend ?? "stable",
-          strengths:           Array.isArray(parsed.strengths) ? parsed.strengths : [],
-          concerns:            Array.isArray(parsed.concerns)  ? parsed.concerns  : [],
-          computed_by:         "cara",
+          child_id:     kid.id,
+          home_id:      homeId,
+          period_start: periodStart,
+          period_end:   periodEnd,
+          score_delta:  snap ? scored.overall_score - snap.overall_score : null,
+          ...scored,
         });
 
-        setProgress((prev) => [...prev.slice(0, -1), `✓ ${child.name} — score: ${parsed.overall_score ?? "?"}`]);
+        finish(`✓ ${name} — score: ${scored.overall_score}`);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "Something went wrong. Please try again.";
+        notScored.push(name);
+        finish(`${name}: not scored`);
+        setError(err instanceof CaraUnavailable ? reason : `${name}: ${reason}`);
+        if (err instanceof CaraUnavailable) break;
       }
-
-      setState("done");
-      setTimeout(() => setState("idle"), 5000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error");
-      setState("error");
     }
+
+    setState(notScored.length > 0 ? "error" : "done");
+    if (notScored.length === 0) setTimeout(() => setState("idle"), 5000);
   }
 
   return (
@@ -1055,7 +1004,7 @@ function BulkComputeSection() {
           <Button
             size="sm"
             onClick={handleBulkCompute}
-            disabled={state === "running"}
+            disabled={state === "running" || kidsLoading || kids.length === 0}
             className={cn(
               "gap-1.5 text-xs",
               state === "done"  ? "bg-emerald-600 hover:bg-emerald-700 text-white" :
@@ -1077,8 +1026,8 @@ function BulkComputeSection() {
       <CardContent className="space-y-3">
         {state === "idle" && progress.length === 0 && (
           <p className="text-xs text-[var(--cs-text-muted)] leading-relaxed">
-            Ask Cara to compute fresh wellbeing snapshots for all three children simultaneously,
-            using their latest voice records, interventions, and practice bank data as context.
+            Ask Cara to compute a fresh wellbeing snapshot for every child who lives here,
+            using their latest voice records, interventions and practice bank entries.
           </p>
         )}
         {progress.length > 0 && (
@@ -1087,9 +1036,11 @@ function BulkComputeSection() {
               <div key={i} className="flex items-center gap-2 text-xs text-[var(--cs-cara-gold)]">
                 {state === "running" && i === progress.length - 1
                   ? <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-                  : <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />
+                  : line.startsWith("✓")
+                  ? <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />
+                  : <AlertTriangle className="h-3 w-3 text-amber-500 shrink-0" />
                 }
-                {line}
+                {line.replace(/^✓ /, "")}
               </div>
             ))}
           </div>
@@ -1113,7 +1064,7 @@ function BulkComputeSection() {
 function ChildWeeklyReportSection() {
   const { data: ypData } = useYoungPeople("current");
   const children = useMemo(
-    () => (ypData?.data ?? []).map((yp) => ({ id: yp.id, name: yp.preferred_name ?? yp.id })),
+    () => (ypData?.data ?? []).map((yp) => ({ id: yp.id, name: childDisplayName(yp) })),
     [ypData],
   );
   const [selected, setSelected] = useState<string | null>(null);

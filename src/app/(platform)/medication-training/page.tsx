@@ -23,7 +23,7 @@ import {
   Plus, Search, Filter, ArrowUpDown, ChevronDown, ChevronUp,
   AlertTriangle, CheckCircle2, Clock, GraduationCap, Loader2,
 } from "lucide-react";
-import { cn, todayStr } from "@/lib/utils";
+import { cn, daysFromNow, todayStr } from "@/lib/utils";
 import { getStaffName, STAFF } from "@/lib/seed-data";
 import { toast } from "sonner";
 import type { MedTrainingRecord, MedCompetencyType, MedCompetencyStatus } from "@/types/extended";
@@ -33,6 +33,8 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
+import { Tick } from "@/components/forms/questions";
 /* ── Data hooks (inlined from the former use-med-training-records hook) ─ */
 
 const MED_TRAINING_RECORDS_KEY = "med-training-records";
@@ -48,7 +50,7 @@ function useMedTrainingRecords() {
 function useCreateMedTrainingRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<MedTrainingRecord>) =>
+    mutationFn: (data: NewRecord<MedTrainingRecord>) =>
       api.post(MED_TRAINING_RECORDS_API, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: [MED_TRAINING_RECORDS_KEY] }),
   });
@@ -57,8 +59,22 @@ function useCreateMedTrainingRecord() {
 const STATUS_CLR: Record<MedCompetencyStatus, string> = { competent: "bg-green-100 text-green-800", not_yet_competent: "bg-red-100 text-red-800", expired: "bg-amber-100 text-amber-800", in_training: "bg-blue-100 text-blue-800", supervised_only: "bg-purple-100 text-purple-800" };
 const BORDER_ST: Record<MedCompetencyStatus, string> = { competent: "border-l-green-400", not_yet_competent: "border-l-red-500", expired: "border-l-amber-400", in_training: "border-l-blue-400", supervised_only: "border-l-purple-400" };
 
-const d = (n: number) => { const dt = new Date(); dt.setDate(dt.getDate() + n); return dt.toISOString().slice(0, 10); };
+const d = daysFromNow;
 
+/** What an assessment can find; "expired" is what happens to it later. */
+const OUTCOMES = ["competent", "not_yet_competent", "in_training", "supervised_only"] as const;
+
+const blankAssessment = () => ({
+  staff_id: "",
+  competency_type: "administration" as MedCompetencyType,
+  status: "" as (typeof OUTCOMES)[number] | "",
+  assessment_date: todayStr(),
+  practical: false,
+  written: false,
+  observations: "",
+  score: "",
+  notes: "",
+});
 
 export default function MedicationTrainingPage() {
   const STAFF_IDS = useStaff().staff.map((s) => s.id);
@@ -73,18 +89,39 @@ export default function MedicationTrainingPage() {
   const [showNew, setShowNew] = useState(false);
 
   const createRecord = useCreateMedTrainingRecord();
-  const [mtForm, setMtForm] = useState({ staff_id: "", competency_type: "administration" as MedCompetencyType, assessment_date: todayStr(), score: "", notes: "" });
-  const setMT = (k: string, v: unknown) => setMtForm((p) => ({ ...p, [k]: v }));
+  const [mtForm, setMtForm] = useState(blankAssessment);
+  const setMT = (part: Partial<ReturnType<typeof blankAssessment>>) => setMtForm((p) => ({ ...p, ...part }));
 
-  const handleSaveAssessment = async (e: React.FormEvent) => {
+  const handleSaveAssessment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!mtForm.staff_id) { toast.error("Please select a staff member."); return; }
-    const expiry = new Date(mtForm.assessment_date);
-    expiry.setFullYear(expiry.getFullYear() + 1);
-    await createRecord.mutateAsync({ staff_id: mtForm.staff_id, competency_type: mtForm.competency_type, status: "competent", assessment_date: mtForm.assessment_date, assessed_by: currentUserId(), expiry_date: expiry.toISOString().slice(0, 10), score: mtForm.score ? parseInt(mtForm.score) : null, pass_threshold: 80, practical_assessment: false, written_assessment: true, observations: 0, notes: mtForm.notes.trim(), action_plan: "", next_assessment_date: expiry.toISOString().slice(0, 10), created_at: new Date().toISOString() });
-    toast.success("Competency assessment recorded.");
-    setMtForm({ staff_id: "", competency_type: "administration", assessment_date: todayStr(), score: "", notes: "" });
-    setShowNew(false);
+    if (!mtForm.status) { toast.error("Please choose the outcome."); return; }
+    // A year's competence, less a day for 29 February.
+    const [year, monthAndDay] = [Number(mtForm.assessment_date.slice(0, 4)) + 1, mtForm.assessment_date.slice(4)];
+    const renewal = mtForm.status !== "competent" ? "" : monthAndDay === "-02-29" ? `${year}-02-28` : `${year}${monthAndDay}`;
+    createRecord.mutate({
+      staff_id: mtForm.staff_id,
+      competency_type: mtForm.competency_type,
+      status: mtForm.status,
+      assessment_date: mtForm.assessment_date,
+      assessed_by: currentUserId(),
+      expiry_date: renewal,
+      next_assessment_date: renewal,
+      score: mtForm.score ? parseInt(mtForm.score) : null,
+      practical_assessment: mtForm.practical,
+      written_assessment: mtForm.written,
+      observations: mtForm.observations ? parseInt(mtForm.observations) : null,
+      notes: mtForm.notes.trim(),
+      // This form doesn't ask for these.
+      pass_threshold: null,
+      action_plan: "",
+    }, {
+      onSuccess: () => {
+        toast.success("Competency assessment recorded.");
+        setMtForm(blankAssessment());
+        setShowNew(false);
+      },
+    });
   };
 
   const toggle = (id: string) => setExpanded((p) => ({ ...p, [id]: !p[id] }));
@@ -103,7 +140,7 @@ export default function MedicationTrainingPage() {
       switch (sortBy) {
         case "date-desc": return b.assessment_date.localeCompare(a.assessment_date);
         case "date-asc": return a.assessment_date.localeCompare(b.assessment_date);
-        case "expiry": return a.expiry_date.localeCompare(b.expiry_date);
+        case "expiry": return (a.expiry_date || "9999").localeCompare(b.expiry_date || "9999");
         default: return 0;
       }
     });
@@ -124,8 +161,8 @@ export default function MedicationTrainingPage() {
     { header: "Score", accessor: (r) => r.score !== null ? `${r.score}%` : "N/A" },
     { header: "Practical", accessor: (r) => r.practical_assessment ? "Yes" : "No" },
     { header: "Written", accessor: (r) => r.written_assessment ? "Yes" : "No" },
-    { header: "Observations", accessor: (r) => String(r.observations) },
-    { header: "Assessed By", accessor: (r) => r.assessed_by },
+    { header: "Observations", accessor: (r) => r.observations === null ? "Not recorded" : String(r.observations) },
+    { header: "Assessed By", accessor: (r) => getStaffName(r.assessed_by) },
   ];
 
   if (isLoading) return <PageShell title="Medication Training & Competency" subtitle="Loading…"><div className="flex items-center justify-center py-12"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div></PageShell>;
@@ -195,8 +232,8 @@ export default function MedicationTrainingPage() {
                 <CardHeader className="pb-2 cursor-pointer" onClick={() => toggle(r.id)}>
                   <div className="flex items-start justify-between">
                     <div className="space-y-1">
-                      <CardTitle className="text-base flex items-center gap-2">{getStaffName(r.staff_id)} — {MED_COMPETENCY_TYPE_LABEL[r.competency_type]}<Badge variant="outline" className={STATUS_CLR[r.status]}>{MED_COMPETENCY_STATUS_LABEL[r.status]}</Badge>{r.score !== null && <Badge variant="outline" className={r.score >= r.pass_threshold ? "bg-green-50" : "bg-red-50"}>{r.score}%</Badge>}</CardTitle>
-                      <p className="text-sm text-muted-foreground">Assessed: {r.assessment_date} · Expires: {r.expiry_date} · By: {r.assessed_by}</p>
+                      <CardTitle className="text-base flex items-center gap-2">{getStaffName(r.staff_id)} — {MED_COMPETENCY_TYPE_LABEL[r.competency_type]}<Badge variant="outline" className={STATUS_CLR[r.status]}>{MED_COMPETENCY_STATUS_LABEL[r.status]}</Badge>{r.score !== null && <Badge variant="outline" className={r.pass_threshold === null ? "" : r.score >= r.pass_threshold ? "bg-green-50" : "bg-red-50"}>{r.score}%</Badge>}</CardTitle>
+                      <p className="text-sm text-muted-foreground">Assessed: {r.assessment_date} {r.expiry_date && ` · Expires: ${r.expiry_date}`} · By: {getStaffName(r.assessed_by)}</p>
                     </div>
                     {open ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
                   </div>
@@ -204,13 +241,13 @@ export default function MedicationTrainingPage() {
                 {open && (
                   <CardContent className="pt-0 space-y-3 text-sm">
                     <div className="grid grid-cols-3 gap-3">
-                      <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Practical</p><p className="text-xs">{r.practical_assessment ? "✓ Passed" : "—"}</p></div>
-                      <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Written</p><p className="text-xs">{r.written_assessment ? `✓ ${r.score !== null ? r.score + "%" : "Passed"}` : "—"}</p></div>
-                      <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Observations</p><p className="text-xs">{r.observations} completed</p></div>
+                      <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Practical</p><p className="text-xs">{r.practical_assessment ? "✓ Done" : "—"}</p></div>
+                      <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Written</p><p className="text-xs">{r.written_assessment ? `✓ ${r.score !== null ? r.score + "%" : "Done"}` : "—"}</p></div>
+                      <div className="bg-muted/40 rounded p-2 text-center"><p className="font-medium text-xs">Observations</p><p className="text-xs">{r.observations === null ? "Not recorded" : `${r.observations} completed`}</p></div>
                     </div>
-                    <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground">{r.notes}</p></div>
+                    {r.notes && <div><p className="font-medium mb-1">Notes</p><p className="text-muted-foreground">{r.notes}</p></div>}
                     {r.action_plan && <div className="bg-amber-50 rounded-lg p-3"><p className="font-medium text-amber-800 mb-1">Action Plan</p><p className="text-amber-700 text-xs">{r.action_plan}</p></div>}
-                    <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground"><span>Next assessment: {r.next_assessment_date}</span></div>
+                    <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground"><span>Next assessment: {r.next_assessment_date || "Not set"}</span></div>
                   </CardContent>
                 )}
               </Card>
@@ -228,11 +265,17 @@ export default function MedicationTrainingPage() {
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Record Competency Assessment</DialogTitle></DialogHeader>
           <form onSubmit={handleSaveAssessment} className="grid grid-cols-2 gap-4 py-2">
-            <div><Label htmlFor="2614-staff-member">Staff Member *</Label><Select value={mtForm.staff_id} onValueChange={(v) => setMT("staff_id", v)}><SelectTrigger id="2614-staff-member" className="mt-1"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => (<SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>))}</SelectContent></Select></div>
-            <div><Label htmlFor="2614-competency-type">Competency Type</Label><Select value={mtForm.competency_type} onValueChange={(v) => setMT("competency_type", v)}><SelectTrigger id="2614-competency-type" className="mt-1"><SelectValue /></SelectTrigger><SelectContent>{(Object.keys(MED_COMPETENCY_TYPE_LABEL) as MedCompetencyType[]).map((k) => (<SelectItem key={k} value={k}>{MED_COMPETENCY_TYPE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
-            <div><Label htmlFor="2614-assessment-date">Assessment Date</Label><Input id="2614-assessment-date" type="date" max={todayStr()} className="mt-1" value={mtForm.assessment_date} onChange={(e) => setMT("assessment_date", e.target.value)} /></div>
-            <div><Label htmlFor="2614-score">Score (%)</Label><Input id="2614-score" type="number" className="mt-1" placeholder="e.g. 88" value={mtForm.score} onChange={(e) => setMT("score", e.target.value)} /></div>
-            <div className="col-span-2"><Label htmlFor="2614-notes">Notes</Label><Textarea id="2614-notes" className="mt-1" rows={3} placeholder="Assessment details…" value={mtForm.notes} onChange={(e) => setMT("notes", e.target.value)} /></div>
+            <div><Label htmlFor="2614-staff-member">Staff Member *</Label><Select value={mtForm.staff_id} onValueChange={(v) => setMT({ staff_id: v })}><SelectTrigger id="2614-staff-member" className="mt-1"><SelectValue placeholder="Select…" /></SelectTrigger><SelectContent>{STAFF.filter((s) => s.employment_status === "active").map((s) => (<SelectItem key={s.id} value={s.id}>{s.full_name}</SelectItem>))}</SelectContent></Select></div>
+            <div><Label htmlFor="2614-competency-type">Competency Type</Label><Select value={mtForm.competency_type} onValueChange={(v) => setMT({ competency_type: v as MedCompetencyType })}><SelectTrigger id="2614-competency-type" className="mt-1"><SelectValue /></SelectTrigger><SelectContent>{(Object.keys(MED_COMPETENCY_TYPE_LABEL) as MedCompetencyType[]).map((k) => (<SelectItem key={k} value={k}>{MED_COMPETENCY_TYPE_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+            <div><Label htmlFor="2614-assessment-date">Assessment Date</Label><Input id="2614-assessment-date" type="date" max={todayStr()} className="mt-1" value={mtForm.assessment_date} onChange={(e) => setMT({ assessment_date: e.target.value })} /></div>
+            <div><Label htmlFor="2614-outcome">Outcome *</Label><Select value={mtForm.status} onValueChange={(v) => setMT({ status: v as (typeof OUTCOMES)[number] })}><SelectTrigger id="2614-outcome" className="mt-1"><SelectValue placeholder="Choose…" /></SelectTrigger><SelectContent>{OUTCOMES.map((k) => (<SelectItem key={k} value={k}>{MED_COMPETENCY_STATUS_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+            <div className="col-span-2 space-y-1">
+              <Tick checked={mtForm.practical} onChange={(practical) => setMT({ practical })}>Practical assessment done</Tick>
+              <Tick checked={mtForm.written} onChange={(written) => setMT({ written })}>Written assessment done</Tick>
+            </div>
+            <div><Label htmlFor="2614-observations">Observed rounds</Label><Input id="2614-observations" type="number" min={0} className="mt-1" value={mtForm.observations} onChange={(e) => setMT({ observations: e.target.value })} /></div>
+            <div><Label htmlFor="2614-score">Score (%)</Label><Input id="2614-score" type="number" className="mt-1" placeholder="e.g. 88" value={mtForm.score} onChange={(e) => setMT({ score: e.target.value })} /></div>
+            <div className="col-span-2"><Label htmlFor="2614-notes">Notes</Label><Textarea id="2614-notes" className="mt-1" rows={3} placeholder="Assessment details…" value={mtForm.notes} onChange={(e) => setMT({ notes: e.target.value })} /></div>
             <DialogFooter className="col-span-2"><Button type="button" variant="outline" onClick={() => setShowNew(false)}>Cancel</Button><Button type="submit" disabled={createRecord.isPending}>{createRecord.isPending ? "Saving…" : "Save Assessment"}</Button></DialogFooter>
           </form>
         </DialogContent>

@@ -396,7 +396,7 @@ export default function StaffCompetencyPage() {
                           <span className={cn(
                             "text-xs font-bold tabular-nums",
                             (pct ?? 0) === 100 ? "text-[--cs-success]" : (pct ?? 0) >= 70 ? "text-[--cs-warning]" : "text-[--cs-risk]",
-                          )}>{pct}%</span>
+                          )}>{formatRate(pct)}</span>
                         </td>
                       </tr>
                     );
@@ -433,7 +433,7 @@ export default function StaffCompetencyPage() {
                       {hasNotAssessed && <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-600">Gaps</span>}
                       {pct === 100 && <span className="text-[11px] font-semibold uppercase tracking-wide text-[--cs-success]">Fully Competent</span>}
                     </div>
-                    <p className="text-xs text-muted-foreground">{comp}/{total} competencies ({pct}%) · Assessed by {getStaffName(currentUserId())}</p>
+                    <p className="text-xs text-muted-foreground">{comp}/{total} competencies ({formatRate(pct)}) · Assessed by {getStaffName(currentUserId())}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">

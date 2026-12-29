@@ -1,7 +1,6 @@
 "use client";
 
 import { formatRate } from "@/lib/metrics/rate";
-import { currentUserId } from "@/lib/auth/current-user";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,7 +20,7 @@ import { PageShell }    from "@/components/layout/page-shell";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
 import { cn, todayStr }           from "@/lib/utils";
-import { getYPName, getStaffName } from "@/lib/seed-data";
+import { getYPById, getYPName, getStaffName } from "@/lib/seed-data";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
@@ -41,6 +40,8 @@ import { THERAPEUTIC_INPUT_THERAPY_TYPE_LABEL } from "@/types/extended";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
 import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
+import type { NewRecord } from "@/types/new-record";
+import { api } from "@/hooks/use-api";
 
 function useTherapeuticInputRecords(childId?: string) {
   return useQuery<TherapeuticInputRecord[]>({
@@ -59,15 +60,7 @@ function useTherapeuticInputRecords(childId?: string) {
 function useCreateTherapeuticInputRecord() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: Omit<TherapeuticInputRecord, "id">) => {
-      const res = await fetch("/api/v1/therapeutic-input-records", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
-      if (!res.ok) throw new Error("Failed to create therapeutic input record");
-      return res.json();
-    },
+    mutationFn: (data: NewRecord<TherapeuticInputRecord>) => api.post("/therapeutic-input-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["therapeutic-input-records"] }),
   });
 }
@@ -92,6 +85,16 @@ const ENG_META: Record<TherapeuticInputEngagement, { label: string; colour: stri
   disengaged: { label: "Disengaged",colour: "bg-red-100 text-red-700" },
 };
 
+const BLANK_REFERRAL = {
+  child_id: "",
+  therapy_type: "camhs" as TherapeuticInputTherapyType,
+  provider: "",
+  therapist: "",
+  referral_reason: "",
+  goals: "",
+  consent: "",
+};
+
 /* ── component ─────────────────────────────────────────────────────────── */
 
 export default function TherapeuticInputPage() {
@@ -104,17 +107,39 @@ export default function TherapeuticInputPage() {
   const [showDialog, setShowDialog] = useState(false);
 
   const createReferral = useCreateTherapeuticInputRecord();
-  const [tiForm, setTiForm] = useState({ child_id: "", therapy_type: "camhs" as TherapeuticInputTherapyType, provider: "", therapist: "", referral_reason: "", goals: "" });
+  const [tiForm, setTiForm] = useState(BLANK_REFERRAL);
   const setTI = (k: keyof typeof tiForm, v: string) => setTiForm((p) => ({ ...p, [k]: v }));
 
-  const handleSubmitReferral = async (e: React.FormEvent) => {
+  const handleSubmitReferral = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tiForm.child_id) { toast.error("Please select a young person."); return; }
     if (!tiForm.referral_reason.trim()) { toast.error("Referral reason is required."); return; }
-    await createReferral.mutateAsync({ child_id: tiForm.child_id, therapy_type: tiForm.therapy_type, provider: tiForm.provider.trim(), therapist: tiForm.therapist.trim(), referral_date: todayStr(), start_date: null, frequency: "", status: "pending", referral_reason: tiForm.referral_reason.trim(), goals: tiForm.goals ? tiForm.goals.split("\n").map((s) => s.trim()).filter(Boolean) : [], recent_sessions: [], waiting_weeks: null, home_key_worker: currentUserId(), consent: "obtained", next_appointment: null, review_date: null, progress_notes: "" });
-    toast.success("Therapy referral submitted.");
-    setTiForm({ child_id: "", therapy_type: "camhs", provider: "", therapist: "", referral_reason: "", goals: "" });
-    setShowDialog(false);
+    createReferral.mutate({
+      child_id: tiForm.child_id,
+      therapy_type: tiForm.therapy_type,
+      provider: tiForm.provider.trim(),
+      therapist: tiForm.therapist.trim(),
+      referral_date: todayStr(),
+      status: "pending",
+      referral_reason: tiForm.referral_reason.trim(),
+      goals: tiForm.goals.split("\n").map((s) => s.trim()).filter(Boolean),
+      home_key_worker: getYPById(tiForm.child_id)?.key_worker_id ?? "",
+      consent: tiForm.consent.trim(),
+      // This form doesn't ask for these.
+      start_date: null,
+      frequency: "",
+      recent_sessions: [],
+      waiting_weeks: null,
+      next_appointment: null,
+      review_date: null,
+      progress_notes: "",
+    }, {
+      onSuccess: () => {
+        toast.success("Therapy referral submitted.");
+        setTiForm(BLANK_REFERRAL);
+        setShowDialog(false);
+      },
+    });
   };
 
   const stats = useMemo(() => ({
@@ -273,7 +298,7 @@ export default function TherapeuticInputPage() {
                     <span className="text-sm text-muted-foreground">— {getYPName(rec.child_id)}</span>
                     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_META[rec.status].colour)}>{STATUS_META[rec.status].label}</span>
                   </div>
-                  <p className="text-xs text-muted-foreground">{rec.therapist} · {rec.provider} · {rec.frequency}</p>
+                  <p className="text-xs text-muted-foreground">{[rec.therapist, rec.provider, rec.frequency].filter(Boolean).join(" · ") || "Therapist not recorded"}</p>
                 </div>
               </div>
               {expanded === rec.id ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
@@ -284,7 +309,7 @@ export default function TherapeuticInputPage() {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                   <div><span className="text-muted-foreground">Referred:</span> {rec.referral_date}</div>
                   <div><span className="text-muted-foreground">Started:</span> {rec.start_date || "Awaiting"}</div>
-                  <div><span className="text-muted-foreground">Key Worker:</span> {getStaffName(rec.home_key_worker)}</div>
+                  <div><span className="text-muted-foreground">Key Worker:</span> {rec.home_key_worker ? getStaffName(rec.home_key_worker) : "Not recorded"}</div>
                   <div><span className="text-muted-foreground">Next:</span> {rec.next_appointment || "TBC"}</div>
                 </div>
 
@@ -299,12 +324,12 @@ export default function TherapeuticInputPage() {
                   <p className="text-sm text-muted-foreground">{rec.referral_reason}</p>
                 </div>
 
-                <div>
+                {rec.goals.length > 0 && <div>
                   <h4 className="text-sm font-semibold mb-1">Therapeutic Goals</h4>
                   <ol className="list-decimal list-inside space-y-1 text-sm text-muted-foreground">{rec.goals.map((g, i) => <li key={i}>{g}</li>)}</ol>
-                </div>
+                </div>}
 
-                <div className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Consent:</span> {rec.consent}</div>
+                <div className="text-xs text-muted-foreground"><span className="font-medium text-foreground">Consent:</span> {rec.consent || "Not recorded"}</div>
 
                 {rec.recent_sessions.length > 0 && (
                   <div>
@@ -332,10 +357,10 @@ export default function TherapeuticInputPage() {
                   </div>
                 )}
 
-                <div className="rounded-lg bg-green-50 p-3">
+                {rec.progress_notes && <div className="rounded-lg bg-green-50 p-3">
                   <h4 className="text-sm font-semibold text-green-800 mb-1">Progress Notes</h4>
                   <p className="text-sm text-green-900">{rec.progress_notes}</p>
-                </div>
+                </div>}
 
                 <SmartLinkPanel sourceType="therapeutic-input-record" sourceId={rec.id} childId={rec.child_id} compact />
               </div>
@@ -358,6 +383,7 @@ export default function TherapeuticInputPage() {
             <input placeholder="Therapist name" className="rounded border px-3 py-2 text-sm" value={tiForm.therapist} onChange={(e) => setTI("therapist", e.target.value)} />
             <textarea placeholder="Referral reason *" rows={3} className="rounded border px-3 py-2 text-sm" value={tiForm.referral_reason} onChange={(e) => setTI("referral_reason", e.target.value)} />
             <textarea placeholder="Goals (one per line)" rows={2} className="rounded border px-3 py-2 text-sm" value={tiForm.goals} onChange={(e) => setTI("goals", e.target.value)} />
+            <input aria-label="Consent" placeholder="Consent: who gave it, and when" className="rounded border px-3 py-2 text-sm" value={tiForm.consent} onChange={(e) => setTI("consent", e.target.value)} />
             <DialogFooter>
               <button type="button" onClick={() => setShowDialog(false)} className="rounded-md border px-4 py-2 text-sm">Cancel</button>
               <button type="submit" disabled={createReferral.isPending} className="rounded-md bg-brand px-4 py-2 text-sm text-white hover:bg-brand/90">{createReferral.isPending ? "Submitting…" : "Submit Referral"}</button>

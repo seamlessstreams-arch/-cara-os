@@ -31,6 +31,8 @@ import type { SectionTemplate } from "@/lib/cara/reports/report-templates";
 import { generateCaraJSON, generateCaraContent } from "@/lib/cara/ai/provider";
 import { challengeOutputSchema } from "@/lib/cara/ai/schemas";
 import { isDemoReportId } from "@/lib/cara/reports/demo-report-id";
+import { keptDemoReport } from "@/lib/cara/reports/demo-reports";
+import { getReport } from "@/lib/cara/reports/report-generator";
 
 import { seedDay } from "@/lib/seed-date";
 // ── Severity ordering for sort ────────────────────────────────────────────
@@ -669,6 +671,32 @@ Return ONLY valid JSON.`;
 // GENERATE SUGGESTED ACTIONS
 // ══════════════════════════════════════════════════════════════════════════════
 
+/** The follow-up actions for a report. On a live home they are worked out once and
+ *  kept, so what a manager decided about each one is still there next time. */
+export async function suggestedActions(reportId: string): Promise<ChildReportAction[]> {
+  const sb = createServerClient();
+  if (!sb) {
+    const full = keptDemoReport(reportId);
+    if (!full) return generateSuggestedActions(reportId);
+    return (full.actions ??= await generateSuggestedActions(reportId));
+  }
+
+  const read = () => sb.from("child_report_actions").select("*").eq("report_id", reportId).order("id");
+  const before = await read();
+  if (before.error) throw before.error;
+  if (before.data.length > 0) return before.data as ChildReportAction[];
+
+  const actions = await generateSuggestedActions(reportId);
+  if (actions.length === 0) return [];
+  // Their ids come from the report, so two people opening it at once keep one set.
+  const { error } = await sb.from("child_report_actions")
+    .upsert(actions.map(({ created_at: _created, ...action }) => action), { onConflict: "id", ignoreDuplicates: true });
+  if (error) throw error;
+  const after = await read();
+  if (after.error) throw after.error;
+  return after.data as ChildReportAction[];
+}
+
 export async function generateSuggestedActions(
   reportId: string,
 ): Promise<ChildReportAction[]> {
@@ -685,7 +713,7 @@ export async function generateSuggestedActions(
   const hasIncidents = evidence.some((e) => e.source_table === "incidents");
   if (hasIncidents) {
     actions.push({
-      id: `demo-action-${Date.now()}-1`,
+      id: `${reportId}-action-1`,
       report_id: reportId,
       section_key: "risk_assessment",
       action_title: "Review and update risk assessment",
@@ -709,7 +737,7 @@ export async function generateSuggestedActions(
   );
   if (missingSections.length > 0) {
     actions.push({
-      id: `demo-action-${Date.now()}-2`,
+      id: `${reportId}-action-2`,
       report_id: reportId,
       section_key: "childs_voice",
       action_title: "Schedule keywork session to capture child's views",
@@ -730,7 +758,7 @@ export async function generateSuggestedActions(
   // Low overall confidence — suggest evidence review
   if ((report.overall_confidence_score ?? 0) < 50) {
     actions.push({
-      id: `demo-action-${Date.now()}-3`,
+      id: `${reportId}-action-3`,
       report_id: reportId,
       section_key: null,
       action_title: "Review recording practice for the period",
@@ -751,7 +779,7 @@ export async function generateSuggestedActions(
   // Evidence gaps — suggest team briefing
   if (report.evidence_gap_count > 3) {
     actions.push({
-      id: `demo-action-${Date.now()}-4`,
+      id: `${reportId}-action-4`,
       report_id: reportId,
       section_key: null,
       action_title: "Brief team on recording expectations",
@@ -772,7 +800,7 @@ export async function generateSuggestedActions(
   // High risk — suggest social worker update
   if (report.risk_tier === "high") {
     actions.push({
-      id: `demo-action-${Date.now()}-5`,
+      id: `${reportId}-action-5`,
       report_id: reportId,
       section_key: null,
       action_title: "Notify social worker of high-risk period",
@@ -862,7 +890,7 @@ Return ONLY valid JSON.`,
 
   const now = new Date().toISOString();
   return parsed.slice(0, 5).map((item, i) => ({
-    id: `demo-action-ai-${Date.now()}-${i}`,
+    id: `${report.id}-action-ai-${i + 1}`,
     report_id: report.id,
     section_key: item.sectionKey ?? null,
     action_title: item.title,
@@ -890,34 +918,13 @@ async function fetchReportData(reportId: string): Promise<{
   sections: ChildReportSection[];
   evidence: ChildReportEvidence[];
 } | null> {
-  const sb = createServerClient();
-
   // Same rule as getReport: the demo fallback answers only for ids the demo
   // generator minted, so an unknown id is reported as unknown rather than
   // answered with an invented report about a named child.
-  if (!sb) return isDemoReportId(reportId) ? getDemoReportDataForChallenge(reportId) : null;
-
-  const { data: report, error: reportError } = await sb.from("child_reports")
-    .select("*")
-    .eq("id", reportId)
-    .single();
-
-  if (reportError || !report) return null;
-
-  const { data: sections } = await sb.from("child_report_sections")
-    .select("*")
-    .eq("report_id", reportId)
-    .order("order", { ascending: true });
-
-  const { data: evidence } = await sb.from("child_report_evidence")
-    .select("*")
-    .eq("report_id", reportId);
-
-  return {
-    report: report as ChildReport,
-    sections: (sections ?? []) as ChildReportSection[],
-    evidence: (evidence ?? []) as ChildReportEvidence[],
-  };
+  if (!createServerClient()) {
+    return keptDemoReport(reportId) ?? (isDemoReportId(reportId) ? getDemoReportDataForChallenge(reportId) : null);
+  }
+  return getReport(reportId);
 }
 
 // ── Demo Data ─────────────────────────────────────────────────────────────

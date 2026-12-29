@@ -1,14 +1,19 @@
-import { readJsonBody } from "@/lib/http/read-json";
 import { NextRequest, NextResponse } from "next/server";
-import { storageFailure } from "@/lib/http/storage-error";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
+import { InputError } from "@/lib/http/input-error";
+import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
 import { writeIntelligenceAudit } from "@/lib/intelligence/audit";
-import { intelligenceScope } from "@/lib/intelligence/request-scope";
-import { reg45Reviews, nextFallbackId } from "@/lib/intelligence/fallback-store";
-
+import { nextFallbackId, reg45Reviews } from "@/lib/intelligence/fallback-store";
+import { intelligenceActor, intelligenceScope } from "@/lib/intelligence/request-scope";
+import { PERMISSIONS } from "@/lib/permissions";
+import { readChoice, requireDate, requireText, textOf } from "@/lib/recording/read-input";
 import type { SB as LooseSupabase } from "@/lib/supabase/loose-client";
+import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
 
-export async function GET(request: NextRequest) {
+const TABLE = "reg45_reviews";
+const database = () => createServerClient() as unknown as LooseSupabase;
+
+export const GET = loading("Regulation 45 reviews", async (request: NextRequest) => {
   const { searchParams } = new URL(request.url);
   // Live: the session's home, never ?homeId= (see request-scope.ts).
   const scope = await intelligenceScope(request, { homeId: searchParams.get("homeId") });
@@ -24,87 +29,51 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: true, reviews: rows, persisted: true });
   }
 
-  const supabase = createServerClient() as unknown as LooseSupabase;
-  let query = supabase.from("reg45_reviews").select("*").order("created_at", { ascending: false });
-
+  let query = database().from(TABLE).select("*").order("created_at", { ascending: false });
   if (homeId) query = query.eq("home_id", homeId);
   if (status) query = query.eq("status", status);
-
   const { data, error } = await query.limit(20);
-  if (error) return storageFailure("Regulation 45 reviews", error);
-
+  if (error) throw error;
   return NextResponse.json({ ok: true, reviews: data ?? [], persisted: true });
-}
+});
 
-export async function POST(request: NextRequest) {
-  try {
-    const __jb0 = await readJsonBody(request); if (!__jb0.ok) return __jb0.response; const body = __jb0.data;
-    const scope = await intelligenceScope(request, body);
-    if (scope instanceof NextResponse) return scope;
-    const { homeId, actorUserId, actorRole } = scope;
-    const { periodStart, periodEnd, title } = body;
+/** Starts a review. Its sections begin empty: they are for the registered person to write. */
+export const POST = saving("This review", async (request: NextRequest) => {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+  const actor = await intelligenceActor(request, body, PERMISSIONS.MANAGE_INSPECTION);
+  if (actor instanceof NextResponse) return actor;
 
-    if (!homeId || !periodStart || !periodEnd) {
-      return NextResponse.json({ error: "homeId, periodStart, and periodEnd are required" }, { status: 400 });
-    }
+  const period_start = requireDate(body.periodStart, "The first day of the period");
+  const period_end = requireDate(body.periodEnd, "The last day of the period");
+  if (period_end < period_start) throw new InputError("The period can't end before it starts. Please check the dates.");
+  const started = { home_id: actor.homeId, period_start, period_end, status: "draft", generated_by: actor.userId };
 
-    if (!isSupabaseEnabled()) {
-      const now = new Date().toISOString();
-      const row = {
-        id: nextFallbackId("r"),
-        home_id: homeId as string,
-        period_start: periodStart as string,
-        period_end: periodEnd as string,
-        status: "draft",
-        quality_of_care_summary: null,
-        children_experiences_summary: null,
-        outcomes_summary: null,
-        safeguarding_summary: null,
-        leadership_summary: null,
-        strengths: null,
-        weaknesses: null,
-        improvement_actions: null,
-        children_views: null,
-        parents_views: null,
-        placing_authority_views: null,
-        staff_views: null,
-        generated_by: (actorUserId as string) ?? null,
-        approved_by: null,
-        approved_at: null,
-        created_at: now,
-        updated_at: now,
-      };
-      reg45Reviews.unshift(row);
-      return NextResponse.json({ ok: true, review: row, persisted: true });
-    }
-
-    const supabase = createServerClient() as unknown as LooseSupabase;
-    const { data, error } = await supabase.from("reg45_reviews").insert({
-      home_id: homeId,
-      period_start: periodStart,
-      period_end: periodEnd,
-      title: title ?? `Quality of Care Review: ${periodStart} to ${periodEnd}`,
-      status: "draft",
-      created_by: actorUserId ?? null,
-    }).select().single();
-
-    if (error) return storageFailure("Regulation 45 reviews", error);
-
-    await writeIntelligenceAudit({
-      homeId: homeId ?? undefined,
-      entityType: "reg45_review",
-      entityId: data?.id,
-      action: "record_created",
-      actorUserId: actorUserId ?? undefined,
-      actorRole: actorRole ?? undefined,
-    });
-
-    return NextResponse.json({ ok: true, review: data, persisted: true });
-  } catch (err) {
-    console.error("[api/intelligence/reg45] POST error:", err);
-    return NextResponse.json({ error: "Failed to create Reg 45 review" }, { status: 500 });
+  let review;
+  if (isSupabaseEnabled()) {
+    const { data, error } = await database().from(TABLE).insert(started).select().single();
+    if (error) throw error;
+    review = data;
+  } else {
+    const now = new Date().toISOString();
+    review = {
+      ...started, id: nextFallbackId("r"),
+      quality_of_care_summary: null, children_experiences_summary: null, outcomes_summary: null,
+      safeguarding_summary: null, leadership_summary: null, strengths: null, weaknesses: null,
+      improvement_actions: null, children_views: null, parents_views: null,
+      placing_authority_views: null, staff_views: null,
+      approved_by: null, approved_at: null, created_at: now, updated_at: now,
+    };
+    reg45Reviews.unshift(review);
   }
-}
+
+  await writeIntelligenceAudit({
+    homeId: actor.homeId, entityType: "reg45_review", entityId: review.id, action: "record_created",
+    actorUserId: actor.userId, actorRole: actor.role,
+  });
+  return NextResponse.json({ ok: true, review, persisted: true });
+});
 
 /**
  * The twelve narrative sections of a Reg 45 review, camelCase → column.
@@ -141,68 +110,59 @@ export function reg45SectionColumns(updates: Record<string, unknown>): Record<st
   return out;
 }
 
-export async function PATCH(request: NextRequest) {
-  try {
-    const __jb1 = await readJsonBody(request); if (!__jb1.ok) return __jb1.response; const body = __jb1.data;
-    const scope = await intelligenceScope(request, body);
-    if (scope instanceof NextResponse) return scope;
-    const { homeId, actorUserId, actorRole } = scope;
-    // The identity keys belong to the scope — they are never fields to update.
-    const { id, homeId: _homeId, actorUserId: _actorUserId, actorRole: _actorRole, ...updates } = body;
+/** How a review moves on: from where, and who may move it. Once submitted, its words can't be changed. */
+const WRITING = { from: ["draft", "in_progress"], needs: PERMISSIONS.MANAGE_INSPECTION };
+const STEPS = {
+  submitted: WRITING,
+  approved: { from: ["submitted"], needs: PERMISSIONS.APPROVE_RI_CONTENT },
+  published: { from: ["approved"], needs: PERMISSIONS.APPROVE_RI_CONTENT },
+};
 
-    if (!id) return NextResponse.json({ error: "id is required" }, { status: 400 });
-    if (!isSupabaseEnabled()) {
-      const idx = reg45Reviews.findIndex((r) => r.id === id);
-      if (idx === -1) return NextResponse.json({ error: "not found" }, { status: 404 });
-      const row = reg45Reviews[idx];
-      const patched = { ...row, updated_at: new Date().toISOString() };
-      if (updates.status) patched.status = updates.status;
-      if (updates.title) patched.quality_of_care_summary = updates.title;
-      if (updates.content) patched.quality_of_care_summary = updates.content;
-      if (updates.findings) patched.strengths = updates.findings;
-      if (updates.recommendations) patched.improvement_actions = updates.recommendations;
-      if (updates.approvedBy) {
-        patched.approved_by = updates.approvedBy;
-        patched.approved_at = new Date().toISOString();
-      }
-      Object.assign(patched, reg45SectionColumns(updates));
-      reg45Reviews[idx] = patched;
-      return NextResponse.json({ ok: true, review: patched, persisted: true });
+export const PATCH = saving("This review", async (request: NextRequest) => {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+  const status = textOf(body.status) ? readChoice(body.status, ["submitted", "approved", "published"] as const, "status") : null;
+  const step = status ? STEPS[status] : WRITING;
+  const actor = await intelligenceActor(request, body, step.needs);
+  if (actor instanceof NextResponse) return actor;
+
+  const id = requireText(body.id, "The review");
+  const sections = reg45SectionColumns(body);
+  if (!status && Object.keys(sections).length === 0) throw new InputError("Please write something before saving this section.");
+  const now = new Date().toISOString();
+  const changes = {
+    updated_at: now,
+    ...(status ? { status } : sections),
+    ...(status === "approved" ? { approved_by: actor.userId, approved_at: now } : {}),
+  };
+
+  let review;
+  let found;
+  if (isSupabaseEnabled()) {
+    const { data, error } = await database().from(TABLE).update(changes)
+      .eq("id", id).eq("home_id", actor.homeId).in("status", step.from).select().maybeSingle();
+    if (error) throw error;
+    review = data;
+    if (!review) {
+      const { data: there, error: unread } = await database().from(TABLE).select("id").eq("id", id).maybeSingle();
+      if (unread) throw unread;
+      found = there;
     }
-
-    const supabase = createServerClient() as unknown as LooseSupabase;
-    const dbUpdates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-
-    if (updates.status) dbUpdates.status = updates.status;
-    if (updates.title) dbUpdates.title = updates.title;
-    if (updates.content) dbUpdates.content = updates.content;
-    if (updates.findings) dbUpdates.findings = updates.findings;
-    if (updates.recommendations) dbUpdates.recommendations = updates.recommendations;
-    if (updates.approvedBy) {
-      // Live: the approver is the signed-in user. The page sends a role label
-      // ("RI"), which the uuid approved_by column rejects.
-      dbUpdates.approved_by = actorUserId;
-      dbUpdates.approved_at = new Date().toISOString();
-    }
-    Object.assign(dbUpdates, reg45SectionColumns(updates));
-
-    let update = supabase.from("reg45_reviews").update(dbUpdates).eq("id", id);
-    if (homeId) update = update.eq("home_id", homeId);
-    const { data, error } = await update.select().single();
-    if (error) return storageFailure("Regulation 45 reviews", error);
-
-    await writeIntelligenceAudit({
-      homeId: homeId ?? undefined,
-      entityType: "reg45_review",
-      entityId: id,
-      action: "record_updated",
-      actorUserId: actorUserId ?? undefined,
-      actorRole: actorRole ?? undefined,
-    });
-
-    return NextResponse.json({ ok: true, review: data, persisted: true });
-  } catch (err) {
-    console.error("[api/intelligence/reg45] PATCH error:", err);
-    return NextResponse.json({ error: "Failed to update Reg 45 review" }, { status: 500 });
+  } else {
+    found = reg45Reviews.find((r) => r.id === id);
+    if (found && step.from.includes(found.status)) review = Object.assign(found, changes);
   }
-}
+  if (!review) {
+    return found
+      ? NextResponse.json({ error: "This review has moved on since you opened it, so nothing was changed. Please refresh the page." }, { status: 409 })
+      : NextResponse.json({ error: "Not found." }, { status: 404 });
+  }
+
+  await writeIntelligenceAudit({
+    homeId: actor.homeId, entityType: "reg45_review", entityId: id,
+    action: status === "approved" ? "reg45_report_approved" : "record_updated",
+    actorUserId: actor.userId, actorRole: actor.role, detail: { status, sections: Object.keys(sections) },
+  });
+  return NextResponse.json({ ok: true, review, persisted: true });
+});

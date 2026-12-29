@@ -2,370 +2,172 @@
 // API: /api/hr/cases
 //
 // POST    /api/hr/cases             — open a new HR case
-// GET     /api/hr/cases?id=...      — fetch a single case (with actions and chronology)
-// GET     /api/hr/cases?staffId=... — list cases for a staff member
-// GET     /api/hr/cases?homeId=...  — list cases for a home (RM/RI/HR admin)
-// PATCH   /api/hr/cases             — update case (status, risk, closure, oversight)
+// GET     /api/hr/cases?id=...      — one case, with its actions and chronology
+// GET     /api/hr/cases?staffId=... — a person's cases, newest first
+// GET     /api/hr/cases             — the home's cases, newest first
+// PATCH   /api/hr/cases             — update a case (status, risk, closure)
 //
-// Every read and write is audit-logged in hr_audit_log.
+// Safeguarding cases are only shown to roles that can read them. Opening, reading
+// and changing a case, and being refused one, are all kept in hr_audit_log.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from "next/server";
-import { storageFailure } from "@/lib/http/storage-error";
-import { createServerClient, isSupabaseEnabled } from "@/lib/supabase/server";
-import type { Database, Json } from "@/lib/supabase/types";
-import { checkHrAccess, type HrRole } from "@/lib/hr/permissions";
-import type {
-  HrCase,
-  HrCaseType,
-  HrRiskLevel,
-  HrSafeguardingStatus,
-  HrChildImpactStatus,
-  HrCaseStatus,
-} from "@/lib/hr/types";
+import { draftDatabase, notKept, run, type DraftRow } from "@/lib/cara/draft-review";
+import { can, checkHrAccess } from "@/lib/hr/permissions";
+import { ABOUT_YOU, hrActor, logHr, notAllowed, requireEmployee } from "@/lib/hr/request";
+import type { HrCaseStatus, HrCaseType, HrChildImpactStatus, HrRiskLevel, HrSafeguardingStatus } from "@/lib/hr/types";
+import { InputError } from "@/lib/http/input-error";
 import { readJsonBody } from "@/lib/http/read-json";
+import { loading, saving } from "@/lib/http/storage-error";
+import { readChoice, readTexts, requireText, textOf } from "@/lib/recording/read-input";
+import { logRecordingFailure } from "@/lib/supabase/recording";
+import { tenantHomeId } from "@/lib/supabase/tenant";
+import { generateId } from "@/lib/utils";
 
-// The HR tables are typed since the promotion — the client runs un-loosened.
-
-const VALID_CASE_TYPES: HrCaseType[] = [
+const CASE_TYPES: HrCaseType[] = [
   "disciplinary", "grievance", "capability", "sickness_absence", "probation",
   "conduct", "gross_misconduct", "bullying_harassment", "whistleblowing",
   "suspension", "safeguarding_allegation", "professional_boundaries",
   "medication_error", "poor_recording", "staff_conflict", "union_involvement",
   "appeal", "informal_concern", "restorative",
 ];
+const RISK_LEVELS: HrRiskLevel[] = ["green", "amber", "red", "black"];
+const SAFEGUARDING: HrSafeguardingStatus[] = [
+  "not_safeguarding", "possible_safeguarding", "safeguarding_open", "lado_consulted",
+  "lado_substantiated", "lado_unsubstantiated", "lado_unfounded", "lado_malicious",
+];
+const CHILD_IMPACT: HrChildImpactStatus[] = ["no_impact", "possible_impact", "direct_impact", "unknown"];
+const STATUSES: HrCaseStatus[] = [
+  "open", "investigation", "suspended", "meeting_scheduled", "outcome_pending", "awaiting_appeal", "closed", "withdrawn",
+];
 
-const SAFEGUARDING_TRIGGERING_TYPES = new Set<HrCaseType>([
-  "safeguarding_allegation",
-  "gross_misconduct",
-  "professional_boundaries",
-  "medication_error",
+/** Treated as possible safeguarding, and seen by the RI, unless somebody says otherwise. */
+const MAY_BE_SAFEGUARDING = new Set<HrCaseType>([
+  "safeguarding_allegation", "gross_misconduct", "professional_boundaries", "medication_error",
 ]);
+
+const LIST = "id, staff_id, case_type, status, risk_level, safeguarding_status, opened_at, closed_at";
 
 // ─── POST: open a case ───────────────────────────────────────────────────────
 
-export async function POST(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = supabaseRaw;
+export const POST = saving("This case", async (req: NextRequest) => {
+  const actor = await hrActor(req, "case.create");
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("HR cases");
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
 
-  let body: Record<string, unknown>;
-  try {
-    const __parsed2 = await readJsonBody(req);
-    if (!__parsed2.ok) return __parsed2.response;
-    body = __parsed2.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
-  const {
-    staffId,
-    homeId,
-    caseType,
-    caseOwner,
-    concernSummary,
-    riskLevel,
-    safeguardingStatus,
-    childImpactStatus,
-    actorUserId,
-    actorRole,
-  } = body as Partial<HrCase> & { actorUserId?: string; actorRole?: HrRole };
-
-  if (!actorUserId || !actorRole) {
-    return NextResponse.json({ error: "actorUserId and actorRole are required" }, { status: 400 });
-  }
-  if (!staffId || typeof staffId !== "string") {
-    return NextResponse.json({ error: "staffId is required" }, { status: 400 });
-  }
-  if (!caseType || !VALID_CASE_TYPES.includes(caseType as HrCaseType)) {
-    return NextResponse.json(
-      { error: `caseType must be one of: ${VALID_CASE_TYPES.join(", ")}` },
-      { status: 400 },
-    );
-  }
-  if (!concernSummary || typeof concernSummary !== "string" || concernSummary.trim().length < 10) {
-    return NextResponse.json(
-      { error: "concernSummary is required and must be at least 10 characters" },
-      { status: 400 },
-    );
-  }
-
-  const access = checkHrAccess(
-    { role: actorRole, userId: actorUserId, homeId },
-    { action: "case.create", homeId, staffId },
+  const staffId = await requireEmployee(body.staffId, actor);
+  const caseType = readChoice(body.caseType, CASE_TYPES, "type of case");
+  const concern = requireText(body.concernSummary, "A summary of the concern");
+  if (concern.length < 10) throw new InputError("Please say a little more about the concern (at least 10 characters).");
+  const riskLevel = readChoice(body.riskLevel, RISK_LEVELS, "risk level", "amber");
+  const safeguardingStatus = readChoice(
+    body.safeguardingStatus, SAFEGUARDING, "safeguarding status", MAY_BE_SAFEGUARDING.has(caseType) ? "possible_safeguarding" : "not_safeguarding",
   );
-  if (!access.allowed) {
-    return NextResponse.json({ error: "Access denied", reason: access.reason }, { status: 403 });
-  }
+  const childImpactStatus = readChoice(body.childImpactStatus, CHILD_IMPACT, "impact on children", "unknown");
+  const serious = riskLevel === "red" || riskLevel === "black";
+  const riOversightRequired = MAY_BE_SAFEGUARDING.has(caseType) || serious;
 
-  const id = `hrc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const id = generateId("hrc");
   const now = new Date().toISOString();
-
-  // Sensible defaults. The author can override but the engine errs toward
-  // safer settings when not specified.
-  const resolvedSafeguardingStatus: HrSafeguardingStatus =
-    (safeguardingStatus as HrSafeguardingStatus) ??
-    (SAFEGUARDING_TRIGGERING_TYPES.has(caseType as HrCaseType)
-      ? "possible_safeguarding"
-      : "not_safeguarding");
-
-  const resolvedChildImpactStatus: HrChildImpactStatus =
-    (childImpactStatus as HrChildImpactStatus) ?? "unknown";
-
-  const resolvedRiskLevel: HrRiskLevel = (riskLevel as HrRiskLevel) ?? "amber";
-
-  const resolvedRiOversightRequired =
-    SAFEGUARDING_TRIGGERING_TYPES.has(caseType as HrCaseType) ||
-    resolvedRiskLevel === "red" ||
-    resolvedRiskLevel === "black";
-
-  const { error: insertError } = await supabase.from("hr_cases").insert({
+  await run(db.from("hr_cases").insert({
     id,
     staff_id: staffId,
-    home_id: homeId ?? null,
+    home_id: tenantHomeId(),
     case_type: caseType,
-    case_owner: caseOwner ?? actorUserId,
-    concern_summary: concernSummary,
-    risk_level: resolvedRiskLevel,
-    safeguarding_status: resolvedSafeguardingStatus,
-    child_impact_status: resolvedChildImpactStatus,
-    status: "open" as HrCaseStatus,
+    case_owner: textOf(body.caseOwner) || actor.userId,
+    concern_summary: concern,
+    risk_level: riskLevel,
+    safeguarding_status: safeguardingStatus,
+    child_impact_status: childImpactStatus,
+    status: "open",
     opened_at: now,
-    learning_actions: [],
-    policy_links: [],
-    regulation_links: [],
-    ri_oversight_required: resolvedRiOversightRequired,
-  });
+    ri_oversight_required: riOversightRequired,
+  }));
 
-  if (insertError) return storageFailure("HR cases", insertError);
-
-  // Seed the chronology with the opening event.
-  await supabase.from("hr_case_chronology").insert({
-    id: `hrc_chr_${id}_open`,
-    case_id: id,
-    occurred_at: now,
-    entry_type: "concern_raised",
-    summary: concernSummary.slice(0, 500),
-    significance:
-      resolvedRiskLevel === "red" || resolvedRiskLevel === "black" ? "critical" : "significant",
-    recorded_by: actorUserId,
-  });
-
-  await supabase.from("hr_audit_log").insert({
-    id: `hr_aud_${id}_create`,
-    entity_type: "hr_case",
-    entity_id: id,
-    actor_user_id: actorUserId,
-    actor_role: actorRole,
-    event_type: "created",
-    event_detail: {
-      caseType,
-      riskLevel: resolvedRiskLevel,
-      safeguardingStatus: resolvedSafeguardingStatus,
-      childImpactStatus: resolvedChildImpactStatus,
-      riOversightRequired: resolvedRiOversightRequired,
-    },
-  });
-
-  return NextResponse.json({ data: { id, riOversightRequired: resolvedRiOversightRequired } });
-}
-
-// ─── GET: fetch ──────────────────────────────────────────────────────────────
-
-export async function GET(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
+  const not_updated: string[] = [];
+  try {
+    await run(db.from("hr_case_chronology").insert({
+      id: generateId("hrc_chr"),
+      case_id: id,
+      occurred_at: now,
+      entry_type: "concern_raised",
+      summary: concern.slice(0, 500),
+      significance: serious ? "critical" : "significant",
+      recorded_by: actor.userId,
+    }));
+  } catch (err) {
+    logRecordingFailure("HR case chronology", err);
+    not_updated.push("The case's chronology could not be started.");
   }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = supabaseRaw;
+  not_updated.push(...(await logHr(db, actor, "hr_case", id, "created", {
+    caseType, riskLevel, safeguardingStatus, childImpactStatus, riOversightRequired,
+  })));
+  return NextResponse.json({ data: { id, riOversightRequired }, not_updated });
+});
 
-  const { searchParams } = new URL(req.url);
-  const id = searchParams.get("id");
-  const staffId = searchParams.get("staffId");
-  const homeId = searchParams.get("homeId");
-  const actorUserId = searchParams.get("actorUserId") ?? "";
-  const actorRole = (searchParams.get("actorRole") ?? "none") as HrRole;
+// ─── GET ─────────────────────────────────────────────────────────────────────
 
-  if (!actorUserId) {
-    return NextResponse.json(
-      { error: "actorUserId is required for HR record reads (audit requirement)" },
-      { status: 400 },
-    );
-  }
+export const GET = loading("HR cases", async (req: NextRequest) => {
+  const actor = await hrActor(req, "case.read");
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("HR cases");
+  const id = req.nextUrl.searchParams.get("id");
 
   if (id) {
-    const { data: caseRow, error } = await supabase
-      .from("hr_cases")
-      .select("*, hr_case_actions(*), hr_case_chronology(*)")
-      .eq("id", id)
-      .single();
-    if (error) { console.error("[api] not-found:", error); return NextResponse.json({ error: "Not found." }, { status: 404 }); }
-
-    const access = checkHrAccess(
-      { role: actorRole, userId: actorUserId },
-      {
-        action: "case.read",
-        homeId: caseRow.home_id ?? undefined,
-        staffId: caseRow.staff_id ?? undefined,
-        caseSafeguardingStatus: caseRow.safeguarding_status ?? undefined,
-        caseOwner: caseRow.case_owner ?? undefined,
-      },
-    );
-    if (!access.allowed) {
-      // Log the denied access attempt — inspectors expect to see attempts.
-      await supabase.from("hr_audit_log").insert({
-        id: `hr_aud_${id}_deny_${Date.now()}`,
-        entity_type: "hr_case",
-        entity_id: id,
-        actor_user_id: actorUserId,
-        actor_role: actorRole,
-        event_type: "restricted_access",
-        event_detail: { reason: access.reason } as Json,
-      });
-      return NextResponse.json({ error: "Access denied", reason: access.reason }, { status: 403 });
-    }
-
-    await supabase.from("hr_audit_log").insert({
-      id: `hr_aud_${id}_view_${Date.now()}`,
-      entity_type: "hr_case",
-      entity_id: id,
-      actor_user_id: actorUserId,
-      actor_role: actorRole,
-      event_type: "viewed",
-      event_detail: {},
-    });
-
-    return NextResponse.json({ data: caseRow });
+    const [found] = await run(db.from("hr_cases").select("*, hr_case_actions(*), hr_case_chronology(*)").eq("id", id));
+    if (!found) return NextResponse.json({ error: "Not found." }, { status: 404 });
+    if (found.staff_id === actor.userId) return notAllowed(ABOUT_YOU);
+    const access = checkHrAccess(actor, { action: "case.read", caseSafeguardingStatus: textOf(found.safeguarding_status) || undefined });
+    await logHr(db, actor, "hr_case", id, access.allowed ? "viewed" : "restricted_access", access.allowed ? {} : { reason: access.reason });
+    return access.allowed ? NextResponse.json({ data: found }) : notAllowed("This is a safeguarding case, which your role can't open.");
   }
 
-  if (staffId) {
-    const { data, error } = await supabase
-      .from("hr_cases")
-      .select("id, case_type, status, risk_level, safeguarding_status, opened_at, closed_at")
-      .eq("staff_id", staffId)
-      .order("opened_at", { ascending: false });
-    if (error) return storageFailure("HR cases", error);
-    return NextResponse.json({ data });
-  }
-
-  if (homeId) {
-    const { data, error } = await supabase
-      .from("hr_cases")
-      .select("id, staff_id, case_type, status, risk_level, safeguarding_status, opened_at, closed_at")
-      .eq("home_id", homeId)
-      .order("opened_at", { ascending: false });
-    if (error) return storageFailure("HR cases", error);
-    return NextResponse.json({ data });
-  }
-
-  return NextResponse.json({ error: "Provide ?id, ?staffId, or ?homeId" }, { status: 400 });
-}
+  const staffId = req.nextUrl.searchParams.get("staffId");
+  let query = db.from("hr_cases").select(LIST).neq("staff_id", actor.userId).order("opened_at", { ascending: false });
+  query = staffId ? query.eq("staff_id", staffId) : query.eq("home_id", tenantHomeId());
+  if (!can(actor.role, "case.read_safeguarding")) query = query.eq("safeguarding_status", "not_safeguarding");
+  return NextResponse.json({ data: await run(query) });
+});
 
 // ─── PATCH: update a case ────────────────────────────────────────────────────
 
-export async function PATCH(req: NextRequest) {
-  if (!isSupabaseEnabled()) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabaseRaw = createServerClient();
-  if (!supabaseRaw) {
-    return NextResponse.json({ error: "Database persistence is not configured. Enable Supabase to use this feature, or use the in-memory demo mode.", configured: false, supabaseRequired: true }, { status: 503 });
-  }
-  const supabase = supabaseRaw;
+export const PATCH = saving("This change", async (req: NextRequest) => {
+  const parsed = await readJsonBody(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data as Record<string, unknown>;
+  const closing = body.status === "closed";
+  const actor = await hrActor(req, closing ? "case.close" : "case.update");
+  if (actor instanceof NextResponse) return actor;
+  const db = draftDatabase();
+  if (!db) return notKept("HR cases");
 
-  let body: Record<string, unknown>;
-  try {
-    const __parsed = await readJsonBody(req);
-    if (!__parsed.ok) return __parsed.response;
-    body = __parsed.data;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
-  const {
-    caseId,
-    actorUserId,
-    actorRole,
-    riskLevel,
-    safeguardingStatus,
-    childImpactStatus,
-    status,
-    closureSummary,
-    rationaleForClosure,
-    learningActions,
-  } = body as {
-    caseId?: string;
-    actorUserId?: string;
-    actorRole?: HrRole;
-    riskLevel?: HrRiskLevel;
-    safeguardingStatus?: HrSafeguardingStatus;
-    childImpactStatus?: HrChildImpactStatus;
-    status?: HrCaseStatus;
-    closureSummary?: string;
-    rationaleForClosure?: string;
-    learningActions?: string[];
-  };
-
-  if (!caseId || !actorUserId || !actorRole) {
-    return NextResponse.json(
-      { error: "caseId, actorUserId and actorRole are required" },
-      { status: 400 },
-    );
+  const id = textOf(body.caseId);
+  const [found] = await run(db.from("hr_cases").select("staff_id, safeguarding_status").eq("id", id));
+  if (!found) return NextResponse.json({ error: "Not found." }, { status: 404 });
+  if (found.staff_id === actor.userId) return notAllowed(ABOUT_YOU);
+  if (found.safeguarding_status !== "not_safeguarding" && !can(actor.role, "case.read_safeguarding")) {
+    return notAllowed("This is a safeguarding case, which your role can't change.");
   }
 
-  const access = checkHrAccess(
-    { role: actorRole, userId: actorUserId },
-    { action: status === "closed" ? "case.close" : "case.update" },
-  );
-  if (!access.allowed) {
-    return NextResponse.json({ error: "Access denied", reason: access.reason }, { status: 403 });
+  const changes: DraftRow = {};
+  if (body.riskLevel) changes.risk_level = readChoice(body.riskLevel, RISK_LEVELS, "risk level");
+  if (body.safeguardingStatus) changes.safeguarding_status = readChoice(body.safeguardingStatus, SAFEGUARDING, "safeguarding status");
+  if (body.childImpactStatus) changes.child_impact_status = readChoice(body.childImpactStatus, CHILD_IMPACT, "impact on children");
+  if (body.status) changes.status = readChoice(body.status, STATUSES, "status");
+  if (body.learningActions) changes.learning_actions = readTexts(body.learningActions);
+  const now = new Date().toISOString();
+  if (closing) {
+    changes.closed_at = now;
+    changes.closure_summary = requireText(body.closureSummary, "A closing summary");
+    changes.rationale_for_closure = textOf(body.rationaleForClosure) || changes.closure_summary;
   }
 
-  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  if (riskLevel) updates.risk_level = riskLevel;
-  if (safeguardingStatus) updates.safeguarding_status = safeguardingStatus;
-  if (childImpactStatus) updates.child_impact_status = childImpactStatus;
-  if (status) {
-    updates.status = status;
-    if (status === "closed") {
-      updates.closed_at = new Date().toISOString();
-      if (!closureSummary) {
-        return NextResponse.json(
-          { error: "closureSummary is required when closing a case" },
-          { status: 400 },
-        );
-      }
-      updates.closure_summary = closureSummary;
-      updates.rationale_for_closure = rationaleForClosure ?? closureSummary;
-    }
-  }
-  if (learningActions) updates.learning_actions = learningActions;
-
-  const { data: updated, error: updateError } = await supabase
-    .from("hr_cases")
-    .update(updates as Database["public"]["Tables"]["hr_cases"]["Update"]) // keys allowlisted above
-    .eq("id", caseId)
-    .select()
-    .single();
-  if (updateError) return storageFailure("HR cases", updateError);
-
-  await supabase.from("hr_audit_log").insert({
-    id: `hr_aud_${caseId}_edit_${Date.now()}`,
-    entity_type: "hr_case",
-    entity_id: caseId,
-    actor_user_id: actorUserId,
-    actor_role: actorRole,
-    event_type: status === "closed" ? "signed_off" : "edited",
-    event_detail: { fields: Object.keys(updates) },
-  });
-
-  return NextResponse.json({ data: updated });
-}
+  const [updated] = await run(db.from("hr_cases").update({ ...changes, updated_at: now }).eq("id", id).select());
+  const not_updated = await logHr(db, actor, "hr_case", id, closing ? "signed_off" : "edited", { fields: Object.keys(changes) });
+  return NextResponse.json({ data: updated, not_updated });
+});

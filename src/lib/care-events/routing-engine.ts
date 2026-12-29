@@ -15,8 +15,9 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import type {
-  CareEvent, CareEventCategory, RouteType, EvidencePrompt, JobType, RoutingSummary,
+  CareEvent, CareEventCategory, CareEventRoute, RouteType, EvidencePrompt, JobType, RoutingSummary,
 } from "@/types/care-events";
+import { ROUTE_TYPE_LABEL } from "@/types/care-events";
 import { requiresReg40FromText } from "./reg40-keywords";
 
 // ── Classification result ─────────────────────────────────────────────────────
@@ -91,6 +92,10 @@ const CONTRIBUTES_TO_ANNEX_A: Set<CareEventCategory> = new Set([
 const SAFEGUARDING_CATEGORIES: Set<CareEventCategory> = new Set([
   "safeguarding", "missing_episode",
 ]);
+
+export function isSafeguardingCategory(category: CareEventCategory): boolean {
+  return SAFEGUARDING_CATEGORIES.has(category);
+}
 
 // ── Background jobs by category ───────────────────────────────────────────────
 
@@ -175,18 +180,14 @@ function buildReg45Text(event: Pick<CareEvent, "category" | "title" | "content" 
 // ── Main classification function ──────────────────────────────────────────────
 
 export function classifyCareEvent(
-  event: Pick<CareEvent, "category" | "title" | "content" | "event_date" | "is_significant">
+  event: Pick<CareEvent, "category" | "title" | "content" | "event_date" | "is_significant"> &
+    Partial<Pick<CareEvent, "previous_version_id">>
 ): ClassificationResult {
   const { category } = event;
 
-  const routes: RouteType[] = [...(ROUTES_BY_CATEGORY[category] ?? ["daily_log", "child_daily_summary", "filing_cabinet", "saved_time"])];
-
-  // Significant events always get management oversight
-  if (event.is_significant && !routes.includes("management_oversight")) {
-    routes.push("management_oversight");
-  }
-
-  const requiresManagerReview = REQUIRES_MANAGER_REVIEW.has(category) || event.is_significant;
+  // An amendment changes something a manager may already have relied on.
+  const isAmendment = Boolean(event.previous_version_id);
+  const requiresManagerReview = REQUIRES_MANAGER_REVIEW.has(category) || event.is_significant || isAmendment;
   // Flag for Reg 40 triage by category OR by high-precision text indicators
   // (death, serious illness/accident, allegation against staff, police), so
   // notifiable events logged under other categories (e.g. health, behaviour)
@@ -195,7 +196,17 @@ export function classifyCareEvent(
     REQUIRES_REG40.has(category) || requiresReg40FromText(event.title, event.content);
   const contributesToReg45 = CONTRIBUTES_TO_REG45.has(category) || event.is_significant;
   const contributesToAnnexA = CONTRIBUTES_TO_ANNEX_A.has(category);
-  const isSafeguarding = SAFEGUARDING_CATEGORIES.has(category);
+  const isSafeguarding = isSafeguardingCategory(category);
+
+  // Every flag staff are shown needs a step that acts on it: a significant
+  // health entry used to say "Reg 45 evidence suggested" and suggest nothing.
+  const routes: RouteType[] = [...(ROUTES_BY_CATEGORY[category] ?? ["daily_log", "child_daily_summary", "filing_cabinet", "saved_time"])];
+  const needed: [boolean, RouteType][] = [
+    [requiresManagerReview, "management_oversight"],
+    [requiresReg40, "reg40_triage"],
+    [contributesToReg45, "reg45_evidence"],
+  ];
+  for (const [flagged, route] of needed) if (flagged && !routes.includes(route)) routes.push(route);
 
   // Build evidence prompts with stable IDs
   const rawPrompts = EVIDENCE_PROMPTS_BY_CATEGORY[category] ?? [];
@@ -235,34 +246,21 @@ export function classifyCareEvent(
   };
 }
 
+/** The flags stored on the event itself. */
+export function classificationFlags(c: ClassificationResult) {
+  return {
+    requires_manager_review: c.requires_manager_review,
+    requires_reg40_triage: c.requires_reg40_triage,
+    contributes_to_reg45: c.contributes_to_reg45,
+    contributes_to_annex_a: c.contributes_to_annex_a,
+    is_safeguarding: c.is_safeguarding,
+  };
+}
+
 // ── Route description for UI routing preview ──────────────────────────────────
 
 export function buildRoutingPreview(routes: RouteType[]): string[] {
-  const labels: Record<RouteType, string> = {
-    daily_log:                  "Daily running log",
-    child_daily_summary:        "Child daily summary",
-    incident:                   "Incident record",
-    missing_episode:            "Missing episode record",
-    physical_intervention:      "Physical intervention record",
-    health_record:              "Health record",
-    medication_record:          "Medication record",
-    education_record:           "Education record",
-    family_contact_record:      "Family contact record",
-    professional_contact_record:"Professional contact record",
-    complaint_record:           "Complaint record",
-    safeguarding_record:        "Safeguarding record",
-    risk_assessment_task:       "Risk assessment review task",
-    behaviour_plan_task:        "Behaviour plan review task",
-    followup_task:              "Follow-up task",
-    management_oversight:       "Management oversight queue",
-    reg40_triage:               "Regulation 40 triage queue",
-    reg44_evidence:             "Regulation 44 evidence",
-    reg45_evidence:             "Regulation 45 evidence bank",
-    annex_a_evidence:           "Annex A evidence bank",
-    filing_cabinet:             "Filing cabinet",
-    saved_time:                 "Saved-time tracker",
-  };
-  return routes.map((r) => labels[r] ?? r);
+  return routes.map((r) => ROUTE_TYPE_LABEL[r] ?? r);
 }
 
 // ── Routing summary builder ───────────────────────────────────────────────────
@@ -300,4 +298,20 @@ export function buildRoutingSummary(routes: RouteType[]): RoutingSummary {
     .map((r) => areaLabels[r]!);
 
   return { records_updated, tasks_created, reg45_count, annex_a_count, areas_updated };
+}
+
+/** How long an event may sit at "routing" before it counts as interrupted. */
+const ROUTING_STALLED_MS = 2 * 60_000;
+
+/** Is there routing left to finish? True when a route failed, when nothing could
+ *  be stored, or when the server stopped part-way and left the event "routing". */
+export function canRetryRouting(
+  event: Pick<CareEvent, "status" | "updated_at">,
+  routes: Pick<CareEventRoute, "status">[],
+  now: number = Date.now(),
+): boolean {
+  if (event.status === "draft" || event.status === "returned") return false;
+  if (event.status === "routing_failed") return true;
+  if (event.status === "routing") return now - Date.parse(event.updated_at) > ROUTING_STALLED_MS;
+  return routes.some((r) => r.status === "failed" || r.status === "retry_required");
 }

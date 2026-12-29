@@ -20,7 +20,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { cn, formatDate, londonDayDiff } from "@/lib/utils";
+import { cn, formatDate, londonDayDiff, todayStr } from "@/lib/utils";
 import { PrintButton } from "@/components/common/print-button";
 import { ExportButton, type ExportColumn } from "@/components/common/export-button";
 import { getYPName } from "@/lib/seed-data";
@@ -37,6 +37,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 // ── Config ────────────────────────────────────────────────────────────────────
 
 const CATEGORY_CONFIG: Record<ContactCategory, { label: string; colour: string }> = {
@@ -65,7 +66,7 @@ export default function ContactDirectoryPage() {
   });
   const qc = useQueryClient();
   const createMutation = useMutation({
-    mutationFn: (data: Partial<ContactDirectoryEntry>) =>
+    mutationFn: (data: NewRecord<ContactDirectoryEntry>) =>
       api.post("/api/v1/contact-directory-entries", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["contact-directory-entries"] }),
   });
@@ -172,6 +173,7 @@ export default function ContactDirectoryPage() {
         linked_children: [],
         is_emergency: nEmergency,
         notes: nNotes,
+        last_updated: todayStr(),
       },
       {
         onSuccess: () => {
@@ -491,7 +493,7 @@ export default function ContactDirectoryPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
-            <Button onClick={handleCreate} disabled={!nName || !nRole || !nCategory}>Save Contact</Button>
+            <Button onClick={handleCreate} disabled={!nName || !nRole || !nCategory || createMutation.isPending}>{createMutation.isPending ? "Saving…" : "Save Contact"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

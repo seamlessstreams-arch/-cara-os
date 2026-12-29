@@ -200,7 +200,7 @@ export default function CriticalIncidentDebriefPage() {
                         Incident: {r.incident_date} · Debrief: {r.debrief_date}
                         {" "}· YP: {r.young_person_ids.map(getYPName).join(", ")}
                         {" "}· Staff: {r.staff_involved_ids.map(getStaffName).join(", ")}
-                        {" "}· Facilitator: {getStaffName(r.facilitator_id)}
+                        {" "}· Facilitator: {r.facilitator_id ? getStaffName(r.facilitator_id) : "Not recorded"}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">

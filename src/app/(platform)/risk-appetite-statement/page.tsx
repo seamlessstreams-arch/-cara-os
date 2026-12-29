@@ -37,6 +37,7 @@ function useHomeName(fallback = "This home"): string {
 }
 import React, { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { PrintButton } from "@/components/ui/print-button";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -133,7 +134,7 @@ export default function RiskAppetiteStatementPage() {
     const avg = levels.length > 0 ? levels.reduce((sum, l) => sum + toleranceMap[l], 0) / levels.length : 0;
     return {
       domainsCovered: records.length,
-      averageTolerance: avg.toFixed(1),
+      averageTolerance: levels.length > 0 ? `${avg.toFixed(1)} / 5` : "—",
       lastReview: STATEMENT_META.reviewDate,
     };
   }, [records]);
@@ -171,8 +172,8 @@ export default function RiskAppetiteStatementPage() {
     >
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <Card><CardContent className="pt-4 pb-4 flex items-center gap-3"><Activity className="h-5 w-5 text-muted-foreground" /><div><p className="text-sm text-muted-foreground">Domains Covered</p><p className="text-xl font-semibold">{stats.domainsCovered}</p></div></CardContent></Card>
-        <Card><CardContent className="pt-4 pb-4 flex items-center gap-3"><Scale className="h-5 w-5 text-muted-foreground" /><div><p className="text-sm text-muted-foreground">Avg Risk Tolerance</p><p className="text-xl font-semibold">{stats.averageTolerance} / 5</p></div></CardContent></Card>
-        <Card><CardContent className="pt-4 pb-4 flex items-center gap-3"><FileText className="h-5 w-5 text-muted-foreground" /><div><p className="text-sm text-muted-foreground">Last Review</p><p className="text-xl font-semibold">{STATEMENT_META.reviewDate}</p></div></CardContent></Card>
+        <Card><CardContent className="pt-4 pb-4 flex items-center gap-3"><Scale className="h-5 w-5 text-muted-foreground" /><div><p className="text-sm text-muted-foreground">Avg Risk Tolerance</p><p className="text-xl font-semibold">{stats.averageTolerance}</p></div></CardContent></Card>
+        {!isLiveTenant() && <Card><CardContent className="pt-4 pb-4 flex items-center gap-3"><FileText className="h-5 w-5 text-muted-foreground" /><div><p className="text-sm text-muted-foreground">Last Review</p><p className="text-xl font-semibold">{STATEMENT_META.reviewDate}</p></div></CardContent></Card>}
       </div>
 
       <Card className="mb-6">
@@ -267,11 +268,11 @@ export default function RiskAppetiteStatementPage() {
         </CardContent>
       </Card>
 
-      <div className="mt-6 flex flex-wrap items-center gap-4 text-sm text-muted-foreground border-t pt-4">
+      {!isLiveTenant() && <div className="mt-6 flex flex-wrap items-center gap-4 text-sm text-muted-foreground border-t pt-4">
         <span>Approved by: <span className="font-medium text-foreground">{getStaffName(STATEMENT_META.approvedBy)}</span></span>
         <span>Review date: <span className="font-medium text-foreground">{STATEMENT_META.reviewDate}</span></span>
         <span>Next review: <span className="font-medium text-foreground">{STATEMENT_META.nextReview}</span></span>
-      </div>
+      </div>}
       <CareEventsPanel
         title="Care Events — Safeguarding & Behaviour"
         category={["safeguarding", "behaviour"]}

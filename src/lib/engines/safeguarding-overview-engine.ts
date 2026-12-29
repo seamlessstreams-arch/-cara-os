@@ -12,6 +12,8 @@
 // Deterministic — `today` injected; unit-testable without a store or clock.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { missingRiskForScoring, missingRiskLabel } from "@/lib/missing/risk-level";
+
 export type SafeguardingSeverity = "critical" | "high" | "warning" | "ok" | "none";
 
 export interface SafeguardingItem {
@@ -144,9 +146,9 @@ export function computeSafeguardingOverview(input: SafeguardingOverviewInput): S
   const missingItems: SafeguardingItem[] = [
     ...activeMissing.map((m) => ({
       title: `Currently missing${childLabel(input.resolveChild(m.child_id))}`,
-      detail: `${m.risk_level} risk. Missing since ${m.date_missing}. Follow the missing protocol.`,
+      detail: `${missingRiskLabel(m.risk_level)}. Missing since ${m.date_missing}. Follow the missing protocol.`,
       href: "/missing-from-care",
-      severity: (m.risk_level === "high" || m.risk_level === "critical" ? "critical" : "high") as SafeguardingItem["severity"],
+      severity: (["high", "critical"].includes(missingRiskForScoring(m.risk_level)) ? "critical" : "high") as SafeguardingItem["severity"],
       date: m.date_missing,
     })),
     ...rhiOutstanding.map((m) => ({

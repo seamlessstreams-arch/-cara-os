@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -192,7 +193,7 @@ export default function PepTrackerPage() {
           </Card>
           <Card>
             <CardContent className="pt-4 pb-3">
-              <p className="text-2xl font-bold">{avgAttendance}%</p>
+              <p className="text-2xl font-bold">{formatRate(avgAttendance)}</p>
               <p className="text-xs text-muted-foreground">Avg Attendance</p>
             </CardContent>
           </Card>
@@ -257,7 +258,7 @@ export default function PepTrackerPage() {
                         )}
                       </p>
                       <p className="text-sm text-muted-foreground">
-                        {p.school} · Year {p.year_group} ({p.key_stage}) · Attendance: {p.attendance}% · PP: £{p.pupil_premium.spent_to_date}/£{p.pupil_premium.annual_allocation} ({ppPercent}%)
+                        {p.school} · Year {p.year_group} ({p.key_stage}) · Attendance: {p.attendance}% · PP: £{p.pupil_premium.spent_to_date}/£{p.pupil_premium.annual_allocation} ({formatRate(ppPercent)})
                       </p>
                     </div>
                     {isOpen ? <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" /> : <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />}
@@ -346,7 +347,7 @@ export default function PepTrackerPage() {
                       <div className="mb-2">
                         <div className="flex items-center justify-between text-xs mb-1">
                           <span>£{p.pupil_premium.spent_to_date} of £{p.pupil_premium.annual_allocation} spent</span>
-                          <span className="font-medium">{ppPercent}%</span>
+                          <span className="font-medium">{formatRate(ppPercent)}</span>
                         </div>
                         <div className="w-full bg-muted rounded-full h-2">
                           <div

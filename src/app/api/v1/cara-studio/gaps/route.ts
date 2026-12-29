@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor, tenantHomeId } from "@/lib/supabase/tenant";
 import { db } from "@/lib/db/store";
 import { detectAllGaps } from "@/lib/cara/cara-studio-gaps";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
@@ -11,7 +11,7 @@ const HOME_ID = tenantHomeId();
 // Returns detected evidence gaps. Persists new gaps found.
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   const childId = searchParams.get("child_id");
   const status = searchParams.get("status");
   const severity = searchParams.get("severity");

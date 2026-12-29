@@ -11,8 +11,11 @@
 // Ofsted itself is NEVER auto-sent — the manager records the reference.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { dal } from "@/lib/db";
+import { saveFailure } from "@/lib/http/storage-error";
+import { withSavedLists } from "@/lib/db/saved-lists";
 import { NextRequest, NextResponse } from "next/server";
-import { tenantHomeId } from "@/lib/supabase/tenant";
+import { homeFor } from "@/lib/supabase/tenant";
 import { requireCaraStudioPermission } from "@/lib/cara/cara-studio-guard";
 import { appendCaraAudit } from "@/lib/cara/cara-audit-trail";
 import {
@@ -21,16 +24,14 @@ import {
   scanReg40Candidates,
   type Reg40DecisionAction,
 } from "@/lib/cara/cara-reg40-triage";
-import { db } from "@/lib/db/store";
 import type { Reg40TriageStatus } from "@/types/cara-studio";
 import { readJsonBody } from "@/lib/http/read-json";
 
-const DEFAULT_HOME_ID = tenantHomeId();
 const DECISION_ACTIONS: Reg40DecisionAction[] = ["notify", "dismiss", "escalate"];
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const homeId = searchParams.get("home_id") ?? DEFAULT_HOME_ID;
+  const homeId = homeFor(searchParams.get("home_id"));
   const status = searchParams.get("status") as Reg40TriageStatus | null;
 
   const guard = await requireCaraStudioPermission(req, {}, {
@@ -40,10 +41,18 @@ export async function GET(req: NextRequest) {
   });
   if (!guard.ok) return guard.response;
 
-  return NextResponse.json({ data: loadReg40Queue(homeId, status ?? undefined) });
+  return NextResponse.json({ data: await withSavedLists(["caraReg40Triages"], () => loadReg40Queue(homeId, status ?? undefined)) });
 }
 
 export async function POST(req: NextRequest) {
+  try {
+    return await record(req);
+  } catch (err) {
+    return saveFailure("This Regulation 40 decision", err);
+  }
+}
+
+async function record(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
     const __parsed = await readJsonBody(req);
@@ -57,7 +66,7 @@ export async function POST(req: NextRequest) {
 
   // ── Action: scan ─────────────────────────────────────────────────────────
   if (action === "scan") {
-    const homeId = typeof body.home_id === "string" ? body.home_id : DEFAULT_HOME_ID;
+    const homeId = homeFor(body.home_id);
     const guard = await requireCaraStudioPermission(req, body, {
       permission: "cara.generate_drafts",
       homeId,
@@ -65,7 +74,7 @@ export async function POST(req: NextRequest) {
     });
     if (!guard.ok) return guard.response;
 
-    const created = scanReg40Candidates(homeId);
+    const created = await withSavedLists(["caraReg40Triages"], () => scanReg40Candidates(homeId));
     for (const t of created) {
       await appendCaraAudit({
         homeId,
@@ -91,7 +100,7 @@ export async function POST(req: NextRequest) {
   if (!triageId) {
     return NextResponse.json({ error: "triage_id is required" }, { status: 400 });
   }
-  const existing = db.caraReg40Triages.findById(triageId);
+  const existing = await dal.caraReg40Triages.findById(triageId);
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   const guard = await requireCaraStudioPermission(req, body, {
@@ -107,13 +116,13 @@ export async function POST(req: NextRequest) {
   const notificationRef =
     typeof body.notification_ref === "string" ? body.notification_ref : null;
 
-  const result = decideReg40Triage({
+  const result = await withSavedLists(["caraReg40Triages"], () => decideReg40Triage({
     triageId,
     action: action as Reg40DecisionAction,
     actorId: guard.actor.userId,
     note,
     notificationRef,
-  });
+  }));
 
   if ("code" in result) {
     if (result.code === "not_found") {

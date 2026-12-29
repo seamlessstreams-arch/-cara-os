@@ -1,8 +1,8 @@
+import { saveFailure } from "@/lib/http/storage-error";
 import { readJsonBody } from "@/lib/http/read-json";
 import { tenantHomeId } from "@/lib/supabase/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIdentity, assertChildHomeAccess } from "@/lib/auth-guard";
-import { db } from "@/lib/db/store";
 import { dal } from "@/lib/db";
 import type { YoungPerson } from "@/types";
 import { generateId } from "@/lib/utils";
@@ -13,6 +13,7 @@ import {
 } from "@/lib/protective-relationships/protective-relationships-engine";
 import type { ContactFrequency, ConvoyCircle, EmotionalCloseness, RelationshipEntry } from "@/lib/protective-relationships/types";
 import { computeSocialConvoy } from "@/lib/protective-relationships/social-convoy-engine";
+import { knowPeople } from "@/lib/people/know-people";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ const oneOf = <T extends string>(v: unknown, allowed: T[]): T | null =>
  */
 export async function GET(req: NextRequest) {
   try {
+    await knowPeople();
     const now = new Date().toISOString();
     const childId = new URL(req.url).searchParams.get("child_id");
 
@@ -56,7 +58,7 @@ export async function GET(req: NextRequest) {
     ]);
 
     if (childId) {
-      const entries = db.relationshipEntries.findByChild(childId);
+      const entries = await dal.relationshipEntries.findByChild(childId);
       const analysis = analyseChildRelationships(
         entries,
         (incidentsList ?? []).filter((i) => i.child_id === childId),
@@ -70,7 +72,7 @@ export async function GET(req: NextRequest) {
 
     const overview = buildRelationshipsOverview({
       now,
-      entries: db.relationshipEntries.findAll(),
+      entries: await dal.relationshipEntries.findAll(),
       children: toChildrenList(youngPeopleList),
       reflections: postIncidentReflectionsList ?? [],
       incidents: incidentsList ?? [],
@@ -92,12 +94,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "child_id and name are required" }, { status: 400 });
     }
     const now = new Date().toISOString();
-    const actor = String(req.headers.get("x-user-id") ?? body.created_by ?? "staff_unknown");
+    const identity = await getRequestIdentity(req);
+    if (identity instanceof NextResponse) return identity;
+    const actor = identity.userId;
 
     const e: RelationshipEntry = {
       id: generateId("rel"),
       child_id: String(body.child_id),
-      home_id: String(body.home_id ?? tenantHomeId()),
+      home_id: tenantHomeId(),
       name: str(body.name),
       relationship_to_child: str(body.relationship_to_child),
       category: body.category ?? "other",
@@ -123,12 +127,10 @@ export async function POST(req: NextRequest) {
       created_by: actor,
       updated_by: actor,
     };
-    db.relationshipEntries.append(e);
+    await dal.relationshipEntries.append(e);
     return NextResponse.json({ data: e }, { status: 201 });
-  } catch (error: unknown) {
-    console.error("[api] unhandled route error:", error);
-    const message = "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (err) {
+    return saveFailure("This relationship", err);
   }
 }
 
@@ -137,18 +139,18 @@ export async function PATCH(req: NextRequest) {
   try {
     const __jb1 = await readJsonBody(req); if (!__jb1.ok) return __jb1.response; const body = __jb1.data;
     if (!body?.id) return NextResponse.json({ error: "id is required" }, { status: 400 });
-    const actor = String(req.headers.get("x-user-id") ?? body.updated_by ?? "staff_unknown");
-    const patch: Partial<RelationshipEntry> = { ...body, updated_by: actor };
-    delete (patch as { id?: string }).id;
+    const identity = await getRequestIdentity(req);
+    if (identity instanceof NextResponse) return identity;
+    const actor = identity.userId;
+    const { id, child_id: _child, home_id: _home, created_at: _at, created_by: _by, ...fields } = body;
+    const patch: Partial<RelationshipEntry> = { ...fields, updated_by: actor };
     if ("circle" in body) patch.circle = oneOf(body.circle, CIRCLES);
     if ("emotional_closeness" in body) patch.emotional_closeness = oneOf(body.emotional_closeness, CLOSENESS);
     if ("contact_frequency" in body) patch.contact_frequency = oneOf(body.contact_frequency, FREQUENCY);
-    const updated = db.relationshipEntries.update(String(body.id), patch);
+    const updated = await dal.relationshipEntries.update(String(id), patch);
     if (!updated) return NextResponse.json({ error: "Relationship not found" }, { status: 404 });
     return NextResponse.json({ data: updated });
-  } catch (error: unknown) {
-    console.error("[api] unhandled route error:", error);
-    const message = "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch (err) {
+    return saveFailure("This relationship", err);
   }
 }

@@ -468,7 +468,7 @@ export default function TasksPage() {
                         )}
                         {task.linked_incident_id && (
                           <Badge variant="destructive" className="text-[9px] rounded-full gap-0.5">
-                            <AlertTriangle className="h-3 w-3" />{task.linked_incident_id.replace("inc_", "INC-")}
+                            <AlertTriangle className="h-3 w-3" />Linked incident
                           </Badge>
                         )}
                         {(task as never as { care_event_id?: string }).care_event_id && (

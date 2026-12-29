@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/hooks/use-api";
+import { formatRate } from "@/lib/metrics/rate";
 
 // ── useHomeName (inlined from use-home-profile) ─────────────────────────────
 
@@ -56,6 +57,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { PageShell }    from "@/components/layout/page-shell";
+import { isLiveTenant } from "@/lib/db/live-mode";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton }  from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -94,6 +96,9 @@ const SEVERITY_META: Record<string, { colour: string }> = {
 };
 
 /* ── reference data (kept local — not dynamic records) ─────────────── */
+
+/* What follows is a sample written for the demo. A live home's own cover, gaps and
+   changes aren't worked out here yet, so there it is left out. */
 
 const MINIMUM_STAFFING = [
   { id: "ms1", shift: "Day (07:00–14:00)", minimum: 2, current: "2–3", adequate: true, note: null as string | null },
@@ -260,7 +265,7 @@ export default function Reg40StaffingPlanPage() {
               "font-bold tabular-nums",
               (stats.level3Pct ?? 0) >= 80 ? "text-[--cs-success]" : (stats.level3Pct ?? 0) >= 60 ? "text-[--cs-warning]" : "text-[--cs-risk]",
             )}>
-              {stats.level3Pct}%
+              {formatRate(stats.level3Pct)}
             </span>
           </div>
           <div className="h-2.5 w-full rounded-full bg-gray-100 overflow-hidden">
@@ -269,11 +274,12 @@ export default function Reg40StaffingPlanPage() {
                 "h-full rounded-full transition-all",
                 (stats.level3Pct ?? 0) >= 80 ? "bg-green-500" : (stats.level3Pct ?? 0) >= 60 ? "bg-amber-500" : "bg-red-500",
               )}
-              style={{ width: `${stats.level3Pct}%` }}
+              style={{ width: `${stats.level3Pct ?? 0}%` }}
             />
           </div>
         </div>
 
+        {!isLiveTenant() && <>
         {/* ── establishment overview ─────────────────────────────────────── */}
 
         <Card>
@@ -411,6 +417,7 @@ export default function Reg40StaffingPlanPage() {
             ))}
           </CardContent>
         </Card>
+        </>}
 
         {/* ── filters ────────────────────────────────────────────────────── */}
 

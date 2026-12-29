@@ -7,18 +7,17 @@ import { Card, CardContent } from "@/components/ui/card";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { Loader2, Save, Check, Sparkles, ArrowRight, Heart } from "lucide-react";
+import { api } from "@/hooks/use-api";
+import { usePermissions } from "@/hooks/use-permissions";
 import type { EmployerValuesProfile } from "@/lib/engines/values-match-engine";
+import { PERMISSIONS } from "@/lib/permissions";
 
 /* ── inlined from @/hooks/use-employer-values ──────────────────────────── */
 
 function useEmployerValues() {
   return useQuery<EmployerValuesProfile | null>({
     queryKey: ["employer-values"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/employer-values");
-      if (!res.ok) throw new Error("Failed to fetch employer values");
-      return (await res.json()).data;
-    },
+    queryFn: async () => (await api.get<{ data: EmployerValuesProfile | null }>("/employer-values")).data,
     refetchInterval: 120_000,
   });
 }
@@ -26,15 +25,8 @@ function useEmployerValues() {
 function useSaveEmployerValues() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (patch: Partial<EmployerValuesProfile>) => {
-      const res = await fetch("/api/v1/employer-values", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) throw new Error("Failed to save employer values");
-      return (await res.json()).data as EmployerValuesProfile;
-    },
+    mutationFn: (patch: Partial<EmployerValuesProfile>) =>
+      api.put<{ data: EmployerValuesProfile }>("/employer-values", patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["employer-values"] });
       qc.invalidateQueries({ queryKey: ["values-match"] });
@@ -76,14 +68,18 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 const inputCls = "w-full rounded-lg border border-[var(--cs-border)] bg-white px-3 py-2 text-sm text-[var(--cs-text)] focus:border-[var(--cs-teal)] focus:outline-none focus:ring-1 focus:ring-[var(--cs-teal)]";
 
 export default function EmployerValuesPage() {
-  const { data, isLoading } = useEmployerValues();
+  const { data, isError } = useEmployerValues();
+  const canEdit = usePermissions().can(PERMISSIONS.MANAGE_RECRUITMENT);
   const save = useSaveEmployerValues();
   const [form, setForm] = useState<FormState | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
   // Seed once when the record arrives; render-adjustment, not an effect.
   if (data !== undefined && form === null) setForm(toForm(data));
-  const set = (k: keyof FormState, v: string) => setForm((f) => (f ? ({ ...f, [k]: v } as FormState) : f));
+  const set = (k: keyof FormState, v: string) => {
+    setSavedAt(null);
+    setForm((f) => (f ? ({ ...f, [k]: v } as FormState) : f));
+  };
 
   const onSave = () => {
     if (!form) return;
@@ -109,15 +105,19 @@ export default function EmployerValuesPage() {
           <Link href="/values-match" className="inline-flex items-center gap-1.5 rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
             View matches <ArrowRight className="h-3.5 w-3.5" />
           </Link>
-          <button onClick={onSave} disabled={!form || save.isPending} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cs-navy)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--cs-navy-soft)] disabled:opacity-50">
-            {save.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : savedAt ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
-            {save.isPending ? "Saving…" : savedAt ? "Saved" : "Save profile"}
-          </button>
+          {canEdit && (
+            <button onClick={onSave} disabled={!form || save.isPending} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cs-navy)] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--cs-navy-soft)] disabled:opacity-50">
+              {save.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : savedAt ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+              {save.isPending ? "Saving…" : savedAt ? "Saved" : "Save profile"}
+            </button>
+          )}
         </div>
       }
     >
       <div className="mx-auto max-w-3xl space-y-5">
-        {(isLoading || !form) && <div className="flex items-center justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>}
+        {!form && (isError
+          ? <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Your home&apos;s values couldn&apos;t be loaded. Please refresh the page to try again.</p>
+          : <div className="flex items-center justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>)}
 
         {form && (
           <>
@@ -172,9 +172,11 @@ export default function EmployerValuesPage() {
 
             <div className="flex items-center justify-end gap-3 pb-4">
               {savedAt && !save.isPending && <span className="text-xs text-[var(--cs-teal-strong)]">Saved — matching updated.</span>}
-              <button onClick={onSave} disabled={save.isPending} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cs-navy)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--cs-navy-soft)] disabled:opacity-50">
-                {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save profile
-              </button>
+              {canEdit ? (
+                <button onClick={onSave} disabled={save.isPending} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cs-navy)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--cs-navy-soft)] disabled:opacity-50">
+                  {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save profile
+                </button>
+              ) : <span className="text-xs text-muted-foreground">Only managers and HR can change this.</span>}
             </div>
           </>
         )}

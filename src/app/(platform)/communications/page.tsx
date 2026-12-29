@@ -95,6 +95,8 @@ function useDrafts(homeId: string) {
     queryKey: ["communications", homeId],
     queryFn: () =>
       api.get<{ ok: boolean; data: DraftRow[] }>(`/api/operations/communications?homeId=${homeId}`),
+    // Blank until Cara knows who is signed in.
+    enabled: !!homeId,
   });
 }
 
@@ -419,7 +421,6 @@ export default function CommunicationsPage() {
           type={composing}
           onClose={() => setComposing(null)}
           author={author}
-          homeId={homeId}
           pending={act.isPending}
           error={act.isError ? (act.error as Error).message : ""}
           onSave={(title, content) =>
@@ -459,12 +460,11 @@ export default function CommunicationsPage() {
  * The scaffold is honest about being a scaffold: headings to write under, and
  * no sentences nobody wrote. */
 function ComposeDraftDialog({
-  type, onClose, author, homeId, pending, error, onSave,
+  type, onClose, author, pending, error, onSave,
 }: {
   type: CommunicationType;
   onClose: () => void;
   author: string;
-  homeId: string;
   pending: boolean;
   error: string;
   onSave: (title: string, content: string) => void;
@@ -506,7 +506,7 @@ function ComposeDraftDialog({
             />
           </div>
           <p className="text-xs text-[var(--cs-text-muted)]">
-            Saved as a draft against {homeId}, created by {author || "not signed in"}. Someone else
+            Saved as a draft for this home, created by {author || "not signed in"}. Someone else
             reviews and approves it before it is marked sent.
           </p>
         </div>

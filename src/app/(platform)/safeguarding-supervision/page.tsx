@@ -52,7 +52,7 @@ export default function SafeguardingSupervisionPage() {
   }, [records, superviseeFilter, sortBy]);
 
   const sessionsThisMonth = records.filter(r => r.date >= d(-30)).length;
-  const avgDuration = records.length ? Math.round(records.reduce((sum, r) => sum + r.duration_minutes, 0) / records.length) : 0;
+  const avgDuration = records.length ? Math.round(records.reduce((sum, r) => sum + r.duration_minutes, 0) / records.length) : "—";
   const highRiskCases = new Set(records.flatMap(r => r.cases_discussed)).size;
   const staffCovered = supervisees.length;
 

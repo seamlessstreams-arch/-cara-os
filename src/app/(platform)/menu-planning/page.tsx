@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { currentUserId } from "@/lib/auth/current-user";
+import { formatRate } from "@/lib/metrics/rate";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/layout/page-shell";
 import { Card, CardContent } from "@/components/ui/card";
@@ -165,7 +166,7 @@ export default function MenuPlanningPage() {
           {[
             { label: "Total Meals",      value: stats.total,                        icon: <UtensilsCrossed className="h-4 w-4" />, color: "text-blue-600" },
             { label: "Week Budget",       value: `£${stats.weekBudget.toFixed(2)}`, icon: <Star className="h-4 w-4" />,            color: "text-green-600" },
-            { label: "Satisfaction",      value: `${stats.satisfaction}%`,           icon: <Heart className="h-4 w-4" />,           color: "text-pink-600" },
+            { label: "Satisfaction",      value: `${formatRate(stats.satisfaction)}`,           icon: <Heart className="h-4 w-4" />,           color: "text-pink-600" },
             { label: "Upcoming Planned",  value: stats.upcoming,                    icon: <Calendar className="h-4 w-4" />,        color: "text-purple-600" },
           ].map((s) => (
             <Card key={s.label}>

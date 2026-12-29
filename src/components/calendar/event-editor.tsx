@@ -6,6 +6,7 @@ import React, { useId, useState } from "react";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { X, Plus, Trash2 } from "lucide-react";
 import { api } from "@/hooks/use-api";
+import { careToast } from "@/lib/toast";
 import type { YoungPerson, StaffMember } from "@/types";
 
 interface YPEnriched extends YoungPerson {
@@ -133,8 +134,11 @@ function EventEditorForm({
 
   const create = useMutation({
     mutationFn: (body: CreateEventBody) =>
-      jfetch<{ event: CalendarEvent }>(`/api/v1/calendar`, { method: "POST", body: JSON.stringify(body) }),
-    onSuccess: () => invalidate(),
+      jfetch<{ event: CalendarEvent; not_updated: string[] }>(`/api/v1/calendar`, { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: ({ not_updated }) => {
+      if (not_updated.length > 0) careToast.followUpIncomplete("The meeting", not_updated);
+      return invalidate();
+    },
   });
   const update = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>

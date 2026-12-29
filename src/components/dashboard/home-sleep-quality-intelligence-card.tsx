@@ -106,7 +106,7 @@ export function HomeSleepQualityIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.sleep_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.sleep_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.sleep_score)}</span>
             )}
           </CardTitle>
         </div>

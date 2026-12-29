@@ -9,7 +9,7 @@
 //
 //   const auth = requirePermission(req, PERMISSIONS.VIEW_INCIDENTS);
 //   if (auth instanceof NextResponse) return auth;
-//   const shift = requireOnShift(req);
+//   const shift = await requireOnShift(req, auth);
 //   if (shift) return shift;
 //
 // Returns a 403 only when: enforcement is on, the role is shift-gated (general care
@@ -20,17 +20,30 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db/store";
 import { isStaffOnShift } from "@/lib/attendance/sign-in-service";
-import { toPermissionRole, keepsOffShiftAccess, isShiftEnforcementEnabled } from "./shift-enforcement";
+import { storageFailure } from "@/lib/http/storage-error";
+import { toPermissionRole, keepsOffShiftAccess, isShiftEnforcementEnabled, refreshShiftsFor } from "./shift-enforcement";
 
 const DEFAULT_USER_ID = "staff_darren";
 
-/** 403 NextResponse if the acting user is off-shift general staff; otherwise null. */
-export function requireOnShift(request: Request): NextResponse | null {
+/**
+ * 403 NextResponse if the acting user is off-shift general staff; otherwise null.
+ *
+ * Pass `who` (the result of the permission check) so the role comes from the
+ * signed-in session. A live home's in-memory staff list is empty, so looking the
+ * role up there made everybody an off-shift care worker: the manager included,
+ * who then could not open or edit a single incident.
+ */
+export async function requireOnShift(request: Request, who?: { userId: string; role: string }): Promise<NextResponse | null> {
   if (!isShiftEnforcementEnabled()) return null;
-  const userId = request.headers.get("x-user-id") ?? DEFAULT_USER_ID;
+  const userId = who?.userId ?? request.headers.get("x-user-id") ?? DEFAULT_USER_ID;
   const staff = (db.staff?.findById?.(userId) as { role?: string } | undefined) ?? undefined;
-  const role = toPermissionRole(staff?.role);
+  const role = toPermissionRole(who?.role ?? staff?.role);
   if (keepsOffShiftAccess(role)) return null; // managers / senior leaders / admin
+  try {
+    await refreshShiftsFor(role);
+  } catch (err) {
+    return storageFailure("Who is on shift", err as Error);
+  }
   if (isStaffOnShift(userId)) return null;     // on shift
   return NextResponse.json(
     {

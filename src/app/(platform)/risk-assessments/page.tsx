@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { useHomeId } from "@/lib/auth/use-home-id";
 import { currentUserId } from "@/lib/auth/current-user";
 import { PageShell } from "@/components/layout/page-shell";
 import { CaraPracticePanel } from "@/components/cara-practice/cara-practice-panel";
@@ -18,7 +17,7 @@ import { PrintButton } from "@/components/ui/print-button";
 import { SmartLinkPanel } from "@/components/intelligence/smart-link-panel";
 import { FlatList, FlatListRow, FlatListRowDetail, type RowSeverity } from "@/components/ui/list-row";
 import Link from "next/link";
-import { cn } from "@/lib/utils";
+import { cn, todayStr } from "@/lib/utils";
 import { getStaffName, getYPName } from "@/lib/seed-data";
 import { InlinePracticeReasoning } from "@/components/cara-reasoning/inline-practice-reasoning";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -48,6 +47,8 @@ import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-acti
 import { WritingAssistantInline } from "@/components/writing-assistant/writing-assistant-inline";
 
 import { EmptyState } from "@/components/ui/empty-state";
+import { ChildSelect } from "@/components/young-people/child-select";
+import type { NewRecord } from "@/types/new-record";
 interface RAResponse {
   data: RiskAssessment[];
   meta: { total: number; current: number; high_very_high: number; overdue_reviews: number };
@@ -66,7 +67,7 @@ function useRiskAssessments(params?: { childId?: string }) {
 function useCreateRiskAssessment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: Partial<RiskAssessment>) => api.post<{ data: RiskAssessment }>("/risk-assessments", data),
+    mutationFn: (data: NewRecord<RiskAssessment>) => api.post<{ data: RiskAssessment }>("/risk-assessments", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["risk-assessments"] }),
   });
 }
@@ -95,6 +96,9 @@ const LEVEL_ROW: Record<RiskLevel, RowSeverity> = {
   low: "success", medium: "warning", high: "risk", very_high: "risk",
 };
 
+/** Lowest first. */
+const LEVELS: RiskLevel[] = ["low", "medium", "high", "very_high"];
+
 const TREND_ICON: Record<RiskTrend, React.ReactNode> = {
   increasing: <ArrowUp className="h-3.5 w-3.5 text-[--cs-risk]" />,
   stable:     <Minus className="h-3.5 w-3.5 text-amber-600" />,
@@ -122,7 +126,6 @@ const EXPORT_COLS: ExportColumn<RiskAssessment>[] = [
 
 // ══════════════════════════════════════════════════════════════════════════════
 export default function RiskAssessmentsPage() {
-  const homeId = useHomeId();
   const { data: raData, isLoading, isError, refetch } = useRiskAssessments();
   const createRA = useCreateRiskAssessment();
   const assessments = useMemo(() => raData?.data ?? [], [raData]);
@@ -312,32 +315,40 @@ export default function RiskAssessmentsPage() {
 
                   {open && (
                     <FlatListRowDetail className="text-sm">
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Known Triggers</p>
-                        <div className="flex flex-wrap gap-1">{(a.triggers ?? []).map((t, i) => <Badge key={i} variant="outline" className="text-xs text-[--cs-risk] border-[--cs-risk-soft]">{t}</Badge>)}</div>
-                      </div>
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Warning Indicators</p>
-                        <div className="flex flex-wrap gap-1">{a.indicators.map((ind, i) => <Badge key={i} variant="outline" className="text-xs text-amber-600 border-amber-200">{ind}</Badge>)}</div>
-                      </div>
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Mitigation Strategies</p>
-                        <div className="space-y-1">
-                          {a.mitigations.map((m, i) => (
-                            <div key={i} className="flex items-start gap-2 text-xs bg-muted/40 p-2 rounded">
-                              {m.effectiveness === "effective" ? <CheckCircle2 className="h-3.5 w-3.5 text-[--cs-success] mt-0.5" /> : m.effectiveness === "partially_effective" ? <Clock className="h-3.5 w-3.5 text-amber-600 mt-0.5" /> : <AlertTriangle className="h-3.5 w-3.5 text-gray-400 mt-0.5" />}
-                              <div>
-                                <p>{m.strategy}</p>
-                                <p className="text-muted-foreground">Owner: {m.responsible}</p>
-                              </div>
-                            </div>
-                          ))}
+                      {(a.triggers ?? []).length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Known Triggers</p>
+                          <div className="flex flex-wrap gap-1">{(a.triggers ?? []).map((t, i) => <Badge key={i} variant="outline" className="text-xs text-[--cs-risk] border-[--cs-risk-soft]">{t}</Badge>)}</div>
                         </div>
-                      </div>
-                      <div>
-                        <p className="font-medium text-muted-foreground mb-1">Contingency Plan</p>
-                        <p className="bg-[--cs-risk-bg] p-2 rounded text-xs text-[--cs-risk] border border-[--cs-risk-soft]">{a.contingency_plan}</p>
-                      </div>
+                      )}
+                      {a.indicators.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Warning Indicators</p>
+                          <div className="flex flex-wrap gap-1">{a.indicators.map((ind, i) => <Badge key={i} variant="outline" className="text-xs text-amber-600 border-amber-200">{ind}</Badge>)}</div>
+                        </div>
+                      )}
+                      {a.mitigations.length > 0 && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Mitigation Strategies</p>
+                          <div className="space-y-1">
+                            {a.mitigations.map((m, i) => (
+                              <div key={i} className="flex items-start gap-2 text-xs bg-muted/40 p-2 rounded">
+                                {m.effectiveness === "effective" ? <CheckCircle2 className="h-3.5 w-3.5 text-[--cs-success] mt-0.5" /> : m.effectiveness === "partially_effective" ? <Clock className="h-3.5 w-3.5 text-amber-600 mt-0.5" /> : <AlertTriangle className="h-3.5 w-3.5 text-gray-400 mt-0.5" />}
+                                <div>
+                                  <p>{m.strategy}</p>
+                                  {m.responsible && <p className="text-muted-foreground">Owner: {m.responsible}</p>}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {a.contingency_plan && (
+                        <div>
+                          <p className="font-medium text-muted-foreground mb-1">Contingency Plan</p>
+                          <p className="bg-[--cs-risk-bg] p-2 rounded text-xs text-[--cs-risk] border border-[--cs-risk-soft]">{a.contingency_plan}</p>
+                        </div>
+                      )}
                       {a.child_views && (
                         <div>
                           <p className="font-medium text-muted-foreground mb-1">Child&apos;s Views</p>
@@ -379,18 +390,36 @@ export default function RiskAssessmentsPage() {
           <form onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
-            const childId = fd.get("child_id") as string;
-            const domain = fd.get("domain") as string;
-            if (!childId || !domain) return;
+            const childId = selectedYp;
+            const domain = fd.get("domain") as RiskDomain | null;
+            const level = fd.get("level") as RiskLevel | null;
+            if (!childId || !domain || !level) {
+              toast.error("Please choose the young person, the risk domain and the risk level.");
+              return;
+            }
+            const previous = assessments
+              .filter((a) => a.child_id === childId && a.domain === domain)
+              .sort((a, b) => b.assessed_date.localeCompare(a.assessed_date) || b.created_at.localeCompare(a.created_at))[0]?.current_level ?? level;
+            const change = LEVELS.indexOf(level) - LEVELS.indexOf(previous);
+            const lines = (name: string) => (fd.get(name) as string || "").split("\n").map((line) => line.trim()).filter(Boolean);
             createRA.mutate({
-              child_id: childId, domain: domain as RiskDomain,
-              current_level: (fd.get("level") as RiskLevel) || "medium",
-              previous_level: "medium", trend: "stable", status: "current",
-              assessed_by: currentUserId(), assessed_date: d(0), review_date: fd.get("review_date") as string || d(30),
-              triggers: (fd.get("triggers") as string || "").split("\n").filter(Boolean),
-              indicators: [], mitigations: [], contingency_plan: fd.get("contingency_plan") as string || "",
-              child_views: fd.get("child_views") as string || "", history_notes: "",
-              linked_incidents: [], home_id: homeId, created_at: new Date().toISOString(),
+              child_id: childId,
+              domain,
+              current_level: level,
+              previous_level: previous,
+              trend: change > 0 ? "increasing" : change < 0 ? "decreasing" : "stable",
+              status: "current",
+              assessed_by: currentUserId(),
+              assessed_date: todayStr(),
+              review_date: fd.get("review_date") as string || d(30),
+              triggers: lines("triggers"),
+              mitigations: lines("mitigations").map((strategy) => ({ strategy, responsible: "", effectiveness: "not_yet_assessed" })),
+              contingency_plan: fd.get("contingency_plan") as string || "",
+              child_views: fd.get("child_views") as string || "",
+              // This form doesn't ask for these.
+              indicators: [],
+              history_notes: "",
+              linked_incidents: [],
             }, {
               onSuccess: () => {
                 toast.success("Risk assessment created");
@@ -400,25 +429,22 @@ export default function RiskAssessmentsPage() {
                 setRaContingencyPlan("");
                 setRaChildViews("");
               },
-              onError: () => toast.error("Failed to create assessment"),
             });
           }} className="space-y-3">
             <div>
-              <label htmlFor="a5bc-young-person" className="text-sm font-medium">Young Person</label>
-              <Select name="child_id" value={selectedYp} onValueChange={setSelectedYp}><SelectTrigger id="a5bc-young-person"><SelectValue placeholder="Select child" /></SelectTrigger>
-                <SelectContent>{children.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-              </Select>
+              <label htmlFor="a5bc-young-person" className="text-sm font-medium">Young Person *</label>
+              <ChildSelect id="a5bc-young-person" value={selectedYp} onChange={setSelectedYp} />
             </div>
             {selectedYp && <InlinePracticeReasoning childId={selectedYp} childName={getYPName(selectedYp)} />}
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label htmlFor="a5bc-risk-domain" className="text-sm font-medium">Risk Domain</label>
+                <label htmlFor="a5bc-risk-domain" className="text-sm font-medium">Risk Domain *</label>
                 <Select name="domain"><SelectTrigger id="a5bc-risk-domain"><SelectValue placeholder="Domain" /></SelectTrigger>
                   <SelectContent>{Object.entries(DOMAIN_META).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div>
-                <label htmlFor="a5bc-risk-level" className="text-sm font-medium">Risk Level</label>
+                <label htmlFor="a5bc-risk-level" className="text-sm font-medium">Risk Level *</label>
                 <Select name="level"><SelectTrigger id="a5bc-risk-level"><SelectValue placeholder="Level" /></SelectTrigger>
                   <SelectContent>{Object.entries(LEVEL_META).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent>
                 </Select>
@@ -431,7 +457,7 @@ export default function RiskAssessmentsPage() {
               <WritingAssistantInline value={raTriggers} onApplyText={setRaTriggers}
                 recordType="risk_assessment" fieldName="triggers" childId={selectedYp || undefined} mode="standard" />
             </div>
-            <div><label htmlFor="a5bc-mitigation-strategies" className="text-sm font-medium">Mitigation Strategies</label><Textarea id="a5bc-mitigation-strategies" placeholder="Key strategies (one per line)" rows={3} /></div>
+            <div><label htmlFor="a5bc-mitigation-strategies" className="text-sm font-medium">Mitigation Strategies</label><Textarea id="a5bc-mitigation-strategies" name="mitigations" placeholder="Key strategies (one per line)" rows={3} /></div>
             <div>
               <label htmlFor="a5bc-contingency-plan" className="text-sm font-medium">Contingency Plan</label>
               <Textarea id="a5bc-contingency-plan" name="contingency_plan" placeholder="What to do if risk escalates…" rows={3}
@@ -446,7 +472,7 @@ export default function RiskAssessmentsPage() {
               <WritingAssistantInline value={raChildViews} onApplyText={setRaChildViews}
                 recordType="risk_assessment" fieldName="child_views" childId={selectedYp || undefined} mode="writing-to-child" />
             </div>
-            <div><label htmlFor="a5bc-review-date" className="text-sm font-medium">Review Date</label><Input id="a5bc-review-date" name="review_date" type="date" /></div>
+            <div><label htmlFor="a5bc-review-date" className="text-sm font-medium">Review Date (30 days from now if left blank)</label><Input id="a5bc-review-date" name="review_date" type="date" /></div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowNew(false)}>Cancel</Button>
               <Button type="submit" disabled={createRA.isPending}>{createRA.isPending ? <><Loader2 className="h-4 w-4 animate-spin mr-1" />Saving...</> : "Save Assessment"}</Button>

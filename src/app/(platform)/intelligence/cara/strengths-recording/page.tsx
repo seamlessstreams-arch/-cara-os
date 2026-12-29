@@ -110,7 +110,7 @@ function CategoryBar({ cat, maxCount }: { cat: CategoryResult; maxCount: number 
       </div>
       <div className="flex-1">
         <div className="h-2 w-full rounded-full bg-slate-100">
-          <div className={`h-2 rounded-full ${cfg.colour}`} style={{ width: `${w}%` }} />
+          <div className={`h-2 rounded-full ${cfg.colour}`} style={{ width: `${w ?? 0}%` }} />
         </div>
       </div>
       <span className="w-8 text-right text-xs font-semibold tabular-nums text-slate-700">{cat.totalCount}</span>

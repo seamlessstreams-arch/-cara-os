@@ -11,6 +11,7 @@ import type { Audit } from "@/types/extended";
 import type { RiChallengeLog } from "@/types/extended";
 import { weightedMeanOf } from "@/lib/metrics/rate";
 import { todayStr } from "@/lib/utils";
+import { auditPercent } from "@/lib/audits/audit-score";
 
 function clamp(v: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.round(v)));
@@ -111,19 +112,20 @@ export function computeRiScores(inputs: RiScoreInputs): RiScores {
   const totalU = alerts.filter((a) => !a.is_resolved).length;
   const oversight_quality_score = clamp(88 - overdueA * 8 - totalU * 4, 45, 92);
 
+  // Only audits somebody has finished and scored say anything about the home: one
+  // that is just planned holds 0, and used to drag these two down.
+  const averageAudit = (list: Audit[]) => {
+    const scores = list.map(auditPercent).filter((percent) => percent !== null);
+    return scores.length > 0 ? clamp(Math.round(scores.reduce((sum, percent) => sum + percent, 0) / scores.length), 40, 98) : null;
+  };
+
   // Medication governance
-  const medication_governance_score = medicationAudits.length > 0
-    ? clamp(
-        Math.round(medicationAudits.reduce((s, a) => s + (a.score / Math.max(a.max_score, 1)) * 100, 0) / medicationAudits.length),
-        40, 98
-      )
-    : null;
+  const medication_governance_score = averageAudit(medicationAudits);
 
   // Building safety
-  const bAudits = audits.filter((a) => ["building_safety", "fire_safety", "health_and_safety", "health_safety"].includes(a.category));
-  const building_safety_score = bAudits.length > 0
-    ? clamp(Math.round(bAudits.reduce((s, a) => s + (a.score / Math.max(a.max_score, 1)) * 100, 0) / bAudits.length), 40, 98)
-    : null;
+  const building_safety_score = averageAudit(
+    audits.filter((a) => ["building_safety", "fire_safety", "health_and_safety", "health_safety"].includes(a.category)),
+  );
 
   // Missing episodes (derived from open high/critical incidents)
   const missing_episodes_score = clamp(75 - openHC * 3, 40, 90);

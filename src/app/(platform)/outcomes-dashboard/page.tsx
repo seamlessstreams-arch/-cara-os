@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatRate } from "@/lib/metrics/rate";
 import { ExportButton, type ExportColumn } from "@/components/ui/export-button";
 import { PrintButton } from "@/components/ui/print-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -178,7 +179,7 @@ export default function OutcomesDashboardPage() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           {[
             { label: "Total Metrics Tracked", value: String(totalMetrics), icon: BarChart3, clr: "text-blue-600" },
-            { label: "Strong / Improving", value: `${strongPct}%`, icon: TrendingUp, clr: "text-emerald-600" },
+            { label: "Strong / Improving", value: `${formatRate(strongPct)}`, icon: TrendingUp, clr: "text-emerald-600" },
             { label: "Declining / Concerning", value: String(decliningOrConcerning), icon: AlertTriangle, clr: "text-orange-600" },
             { label: "Green RAG", value: `${greenRag} / ${totalMetrics}`, icon: CheckCircle2, clr: "text-green-600" },
           ].map((s) => (

@@ -79,7 +79,7 @@ import { ApprovalBanner } from "@/components/ui/approval-banner";
 import { EvidenceLink } from "@/components/ui/evidence-link";
 import { getStaffName, getYPName, getYPById } from "@/lib/seed-data";
 import { INCIDENT_TYPE_LABELS, INCIDENT_TYPES, INCIDENT_SEVERITIES } from "@/lib/constants";
-import { cn, formatDate, todayStr } from "@/lib/utils";
+import { cn, formatDate, formatDateAndTime, londonTimeStr, todayStr } from "@/lib/utils";
 import type { Incident, YoungPerson, StaffMember } from "@/types";
 import type { TrainingNeed } from "@/types/extended";
 import { CareEventsPanel } from "@/components/care-events/care-events-panel";
@@ -264,7 +264,7 @@ function IncidentCard({
             </div>
             <span className="text-[11px] text-[var(--cs-text-muted)] flex items-center gap-1">
               <Calendar className="h-3 w-3" />
-              {formatDate(inc.date)} at {inc.time}
+              {formatDateAndTime(inc.date, inc.time)}
             </span>
             {inc.location && (
               <span className="text-[11px] text-[var(--cs-text-muted)] flex items-center gap-1">
@@ -425,7 +425,7 @@ function AllIncidentsTab({ onLogNew }: { onLogNew: () => void }) {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Add oversight"),
+    onError: (err) => careToast.actionFailed("Add oversight", err),
   });
 
   const ypQuery = useYoungPeople();
@@ -751,7 +751,7 @@ function OversightQueueTab() {
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Add oversight"),
+    onError: (err) => careToast.actionFailed("Add oversight", err),
   });
 
   const [notesById, setNotesById] = useState<Record<string, string>>({});
@@ -854,7 +854,7 @@ function OversightQueueTab() {
                       <YPAvatar childId={inc.child_id} />
                       <span className="text-xs font-semibold text-[var(--cs-cara-gold)]">{getYPName(inc.child_id)}</span>
                     </div>
-                    <span className="text-[11px] text-[var(--cs-text-muted)]">{formatDate(inc.date)} at {inc.time}</span>
+                    <span className="text-[11px] text-[var(--cs-text-muted)]">{formatDateAndTime(inc.date, inc.time)}</span>
                     {inc.location && <span className="text-[11px] text-[var(--cs-text-muted)]">{inc.location}</span>}
                   </div>
                 </div>
@@ -916,12 +916,12 @@ function OversightQueueTab() {
                         author={getStaffName(inc.reported_by)}
                       />
                     )}
-                    {inc.linked_task_ids.map((taskId) => (
+                    {inc.linked_task_ids.map((taskId, i) => (
                       <EvidenceLink
                         key={taskId}
                         type="log_entry"
-                        title={`Follow-up task ${taskId}`}
-                        href="/tasks"
+                        title={`Follow-up task ${i + 1} of ${inc.linked_task_ids.length}`}
+                        href={`/tasks/${taskId}`}
                         date={inc.date}
                       />
                     ))}
@@ -998,40 +998,44 @@ const INCIDENT_TYPE_TO_RECORD_TYPE: Record<string, CaraPracticeRecordType> = {
 const SEV_NUM: Record<string, RecordSeverity> = { low: 1, medium: 3, high: 4, critical: 5 };
 const RISK_FROM_SEV: Record<string, ImmediateRisk> = { low: "low", medium: "medium", high: "high", critical: "critical" };
 
-const EMPTY_FORM = {
+/** Made fresh for each incident: worked out once, the date and time would be
+ *  whenever the page was first opened. */
+const emptyForm = () => ({
   child_id: "",
   type: "",
   severity: "medium" as string,
   date: todayStr(),
-  time: new Date().toTimeString().slice(0, 5),
+  time: londonTimeStr(),
   location: "",
   description: "",
   immediate_action: "",
   child_account: "",
   notifications: [] as Array<{ role: string; name: string; method: string }>,
   body_map_required: false,
-};
+});
+
+interface IncidentSaved { data: Incident; linked_updates: string[]; not_updated: string[] }
 
 function LogIncidentTab() {
   const { currentUser, currentRole } = useAuthContext();
-  const [form, setForm] = useState({ ...EMPTY_FORM });
+  const [form, setForm] = useState(emptyForm);
   const [notifRole, setNotifRole] = useState("");
   const [notifName, setNotifName] = useState("");
   const [notifMethod, setNotifMethod] = useState("Phone");
-  const [successResult, setSuccessResult] = useState<{ ref: string; links: string[] } | null>(null);
+  const [saved, setSaved] = useState<IncidentSaved | null>(null);
   const [caraOpen, setCaraOpen] = useState(false);
 
   // Inlined useCreateIncident
   const qcLog = useQueryClient();
   const createIncident = useMutation({
-    mutationFn: (data: Partial<Incident>) => api.post<{ data: Incident; linked_updates: string[] }>("/incidents", data),
-    onSuccess: (_res, data) => {
-      careToast.incidentLogged(data.reference ?? "New incident");
+    mutationFn: (data: Partial<Incident>) => api.post<IncidentSaved>("/incidents", data),
+    onSuccess: (res) => {
+      careToast.incidentLogged(res.data.reference);
       qcLog.invalidateQueries({ queryKey: ["incidents"] });
       qcLog.invalidateQueries({ queryKey: ["dashboard"] });
       qcLog.invalidateQueries({ queryKey: ["health-check"] });
     },
-    onError: () => careToast.actionFailed("Log incident"),
+    onError: (err) => careToast.actionFailed("Log incident", err),
   });
 
   const logYpQuery = useYoungPeople();
@@ -1089,12 +1093,9 @@ function LogIncidentTab() {
         linked_document_ids: [],
       } as Partial<Incident>,
       {
-        onSuccess: (res: { data: Incident; linked_updates?: string[] }) => {
-          setSuccessResult({
-            ref: res.data?.reference ?? "New incident",
-            links: res.linked_updates ?? [],
-          });
-          setForm({ ...EMPTY_FORM });
+        onSuccess: (res) => {
+          setSaved(res);
+          setForm(emptyForm());
         },
       }
     );
@@ -1123,23 +1124,40 @@ function LogIncidentTab() {
     };
   }, [form.child_id, form.type, form.description, form.immediate_action, form.severity, form.date, form.time, form.notifications]);
 
-  if (successResult) {
+  if (saved) {
     return (
       <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-8 text-center space-y-4">
         <div className="h-14 w-14 rounded-full bg-emerald-100 flex items-center justify-center mx-auto">
           <CheckCircle2 className="h-7 w-7 text-emerald-600" />
         </div>
         <div>
-          <div className="text-base font-bold text-emerald-800">{successResult.ref} — Incident logged</div>
+          <div className="text-base font-bold text-emerald-800">{saved.data.reference} — Incident logged</div>
           <div className="text-sm text-emerald-700 mt-1">
-            The incident has been created and is now in the oversight queue.
+            {saved.data.requires_oversight
+              ? "The incident is saved and is now in the oversight queue."
+              : "The incident is saved."}
           </div>
         </div>
-        {successResult.links.length > 0 && (
-          <div className="rounded-xl bg-white border border-emerald-200 p-4 text-left">
-            <div className="text-xs font-semibold text-[var(--cs-text-secondary)] mb-2">Auto-created linked records:</div>
+        {saved.not_updated.length > 0 && (
+          <div role="alert" className="rounded-xl bg-amber-50 border border-amber-300 p-4 text-left">
+            <div className="text-xs font-semibold text-amber-900 mb-2">
+              Cara couldn&apos;t do these, so they still need doing by hand:
+            </div>
             <ul className="space-y-1">
-              {successResult.links.map((l, i) => (
+              {saved.not_updated.map((item) => (
+                <li key={item} className="text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0 mt-0.5" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {saved.linked_updates.length > 0 && (
+          <div className="rounded-xl bg-white border border-emerald-200 p-4 text-left">
+            <div className="text-xs font-semibold text-[var(--cs-text-secondary)] mb-2">Cara also did this:</div>
+            <ul className="space-y-1">
+              {saved.linked_updates.map((l, i) => (
                 <li key={i} className="text-xs text-[var(--cs-text-secondary)] flex items-center gap-2">
                   <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />
                   {l}
@@ -1149,7 +1167,7 @@ function LogIncidentTab() {
           </div>
         )}
         <Button
-          onClick={() => setSuccessResult(null)}
+          onClick={() => setSaved(null)}
           className="bg-emerald-600 hover:bg-emerald-700"
         >
           Log Another Incident

@@ -1,11 +1,14 @@
 import { readJsonBody } from "@/lib/http/read-json";
-import { getRequestIdentity } from "@/lib/auth-guard";
-import { tenantHomeId } from "@/lib/supabase/tenant";
-import { requireFields } from "@/lib/http/require-fields";
+import { homeFor } from "@/lib/supabase/tenant";
+import { loading, saving } from "@/lib/http/storage-error";
+import { requirePermissionAsync } from "@/lib/auth-guard";
+import { PERMISSIONS } from "@/lib/permissions";
+import { auditFromRequest } from "@/lib/audit/audit-recorder";
+import { readInduction } from "@/lib/recording/workforce";
 import { NextRequest, NextResponse } from "next/server";
 import { dal } from "@/lib/db";
 
-export async function GET(req: NextRequest) {
+export const GET = loading("Inductions", async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const staffId = searchParams.get("staff_id");
   const status = searchParams.get("status");
@@ -22,24 +25,18 @@ export async function GET(req: NextRequest) {
     data: results,
     meta: { total: results.length, in_progress: results.filter((r) => r.overall_status === "in_progress").length },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const __parsed = await readJsonBody(req);
-  if (!__parsed.ok) return __parsed.response;
-  const body = __parsed.data;
-  // Statutory/formal record: the author must be the authenticated caller.
-  // Reject rather than file it under a seed default or an anonymous author.
-  const __identity = await getRequestIdentity(req);
-  if (__identity instanceof NextResponse) return __identity;
-  const __missing = requireFields(body, ["staff_id"]);
-  if (__missing) return __missing;
-  const record = await dal.inductionRecords.create({
-    ...body,
-    created_by: __identity.userId,
-    home_id: body.home_id ?? tenantHomeId(),
-    items: body.items ?? [],
-    overall_status: body.overall_status ?? "not_started",
+export const POST = saving("This induction", async (req: NextRequest) => {
+  const auth = await requirePermissionAsync(req, PERMISSIONS.MANAGE_SUPERVISION);
+  if (auth instanceof NextResponse) return auth;
+  const sent = await readJsonBody(req);
+  if (!sent.ok) return sent.response;
+  const induction = await dal.inductionRecords.create({
+    ...(await readInduction(sent.data)),
+    home_id: homeFor(sent.data.home_id),
+    created_by: auth.userId,
   });
-  return NextResponse.json({ data: record }, { status: 201 });
-}
+  auditFromRequest(req, { entityType: "induction", entityId: induction.id, action: "create", performedBy: auth.userId });
+  return NextResponse.json({ data: induction }, { status: 201 });
+});

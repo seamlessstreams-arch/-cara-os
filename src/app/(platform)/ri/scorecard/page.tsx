@@ -371,9 +371,11 @@ interface RecruitmentOverview {
 }
 
 function useRecruitment() {
+  const { can } = usePermissions();
   return useQuery({
     queryKey: ["recruitment"],
     queryFn: () => api.get<RecruitmentOverview>("/recruitment"),
+    enabled: can(PERMISSIONS.VIEW_RECRUITMENT),
   });
 }
 
@@ -406,6 +408,8 @@ import { useAuthContext } from "@/contexts/auth-context";
 import { SmartUploadButton } from "@/components/documents/smart-upload-button";
 import { PrintButton } from "@/components/common/print-button";
 import type { Incident, Supervision, TrainingRecord, YoungPerson, StaffMember } from "@/types";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
 
 // ── Incidents query (inlined from use-incidents) ──────────────────────────────
 

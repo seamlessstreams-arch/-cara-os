@@ -3,7 +3,11 @@ import { careEventsDb } from "@/lib/db";
 import { dal } from "@/lib/db/dal";
 import { requirePermissionAsync } from "@/lib/auth-guard";
 import { PERMISSIONS } from "@/lib/permissions";
-import type { CareEvent, CareEventRoute, CareEventAuditLog, Reg45EvidenceItem, AnnexAEvidenceItem } from "@/types/care-events";
+import { staffName } from "@/lib/staffing/staff-name";
+import {
+  REG40_DECISION_LABELS,
+  type CareEvent, type CareEventRoute, type CareEventAuditLog, type Reg45EvidenceItem, type AnnexAEvidenceItem,
+} from "@/types/care-events";
 
 /**
  * GET /api/v1/care-events/[id]/export
@@ -57,6 +61,12 @@ export async function GET(
   const staff = event.staff_id ? await dal.staff.findById(event.staff_id) : null;
   const child = event.child_id ? await dal.youngPeople.findById(event.child_id) : null;
   const verifier = event.verified_by ? await dal.staff.findById(event.verified_by) : null;
+  const names: Names = {
+    staffName: staff ? `${staff.first_name} ${staff.last_name}` : event.staff_id,
+    childName: child ? `${child.first_name} ${child.last_name}` : event.child_id ?? "N/A",
+    verifierName: verifier ? `${verifier.first_name} ${verifier.last_name}` : event.verified_by ?? null,
+    reg40DeciderName: event.reg40_decided_by ? await staffName(event.reg40_decided_by) : null,
+  };
 
   // Audit this export
   await careEventsDb.careEventAuditLog.append({
@@ -72,11 +82,7 @@ export async function GET(
   // ── JSON evidence bundle ────────────────────────────────────────────────────
 
   if (format === "json") {
-    const bundle = buildEvidenceBundle(event, routes, auditLog, reg45Items, annexAItems, {
-      staffName: staff ? `${staff.first_name} ${staff.last_name}` : event.staff_id,
-      childName: child ? `${child.first_name} ${child.last_name}` : event.child_id ?? "N/A",
-      verifierName: verifier ? `${verifier.first_name} ${verifier.last_name}` : event.verified_by ?? null,
-    });
+    const bundle = buildEvidenceBundle(event, routes, auditLog, reg45Items, annexAItems, names);
 
     return NextResponse.json(bundle, {
       headers: {
@@ -89,11 +95,7 @@ export async function GET(
   // ── HTML print-ready export ─────────────────────────────────────────────────
 
   if (format === "html") {
-    const html = buildHtmlExport(event, routes, auditLog, reg45Items, annexAItems, {
-      staffName: staff ? `${staff.first_name} ${staff.last_name}` : event.staff_id,
-      childName: child ? `${child.first_name} ${child.last_name}` : event.child_id ?? "N/A",
-      verifierName: verifier ? `${verifier.first_name} ${verifier.last_name}` : event.verified_by ?? null,
-    });
+    const html = buildHtmlExport(event, routes, auditLog, reg45Items, annexAItems, names);
 
     return new NextResponse(html, {
       headers: {
@@ -116,6 +118,7 @@ interface Names {
   staffName: string;
   childName: string;
   verifierName: string | null;
+  reg40DeciderName: string | null;
 }
 
 function buildEvidenceBundle(
@@ -139,6 +142,7 @@ function buildEvidenceBundle(
         staff_name: names.staffName,
         child_name: names.childName,
         verifier_name: names.verifierName,
+        reg40_decider_name: names.reg40DeciderName,
       },
     },
     routing: {
@@ -281,7 +285,11 @@ function buildHtmlExport(
       ${flag("Reg 40 triage", event.requires_reg40_triage)}
       ${flag("Safeguarding", event.is_safeguarding)}
       ${flag("Manager review", event.requires_manager_review)}
-    </div>`
+    </div>
+    ${event.reg40_decision ? `<table style="width:100%;border-collapse:collapse">
+      ${row("Regulation 40 decision", `${REG40_DECISION_LABELS[event.reg40_decision]}: ${esc(names.reg40DeciderName)}, ${fmtDate(event.reg40_decided_at ?? null)}`)}
+      ${event.reg40_decision_note ? row("Reason", esc(event.reg40_decision_note)) : ""}
+    </table>` : ""}`
   );
 
   // ── Staff signature ───────────────────────────────────────────────────────

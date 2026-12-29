@@ -32,6 +32,7 @@ import {
   Users,
   Clock,
   Eye,
+  EyeOff,
   Shield,
   MessageSquare,
   Radar,
@@ -41,7 +42,6 @@ import {
   Zap,
   Quote,
   Calendar,
-  CheckCircle2,
   Loader2,
   RefreshCw,
 } from "lucide-react";
@@ -77,6 +77,7 @@ import {
 import type { IncidentRecord } from "@/lib/cara/cara-pattern-engine";
 import type { ChildRecord, IncidentSummary } from "@/lib/cara/cara-voice-gap-analysis";
 import type { Incident, YoungPerson, StaffMember } from "@/types";
+import { getStaffName, getYPName } from "@/lib/seed-data";
 
 // ── Incidents query (inlined from use-incidents) ──────────────────────────────
 
@@ -105,9 +106,7 @@ interface PatternItem {
   recommendation: string;
   evidenceCount: number;
   detectedAt: string;
-  status: "active" | "acknowledged" | "resolved";
 }
-
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
@@ -141,12 +140,6 @@ const SEVERITY_CONFIG: Record<PatternItem["severity"], { label: string; dot: str
   low: { label: "Low", dot: "bg-slate-400", border: "border-l-slate-300", bg: "bg-slate-50" },
 };
 
-const STATUS_CONFIG: Record<PatternItem["status"], { label: string; colour: string }> = {
-  active: { label: "Active", colour: "bg-red-100 text-red-800" },
-  acknowledged: { label: "Acknowledged", colour: "bg-amber-100 text-amber-800" },
-  resolved: { label: "Resolved", colour: "bg-emerald-100 text-emerald-800" },
-};
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 const HOME_ID = "oak-house";
@@ -160,17 +153,17 @@ function alertToItem(a: ProactiveAlert): PatternItem {
     regulatory:     "regulatory",
   };
   return {
-    id:             a.id,
+    // Not a.id, which is different every time the scan runs
+    id:             [a.source, a.category, a.childId, a.title].join("|"),
     source:         sourceMap[a.source] ?? "pattern",
     category:       a.category,
     title:          a.title,
     description:    a.description,
     severity:       a.severity,
-    childName:      undefined,
+    childName:      a.childId ? getYPName(a.childId) : undefined,
     recommendation: a.recommendation,
     evidenceCount:  0,
     detectedAt:     a.detectedAt,
-    status:         "active",
   };
 }
 
@@ -179,9 +172,9 @@ function alertToItem(a: ProactiveAlert): PatternItem {
 export default function PatternIntelligencePage() {
   const [filterSource, setFilterSource]     = useState<string>("all");
   const [filterSeverity, setFilterSeverity] = useState<string>("all");
-  const [filterStatus, setFilterStatus]     = useState<string>("active");
+  const [showHidden, setShowHidden]         = useState(false);
   const [expandedId, setExpandedId]         = useState<string | null>(null);
-  const [localStatuses, setLocalStatuses]   = useState<Record<string, PatternItem["status"]>>({});
+  const [hidden, setHidden]                 = useState<ReadonlySet<string>>(new Set());
 
   // ── Live data ──────────────────────────────────────────────────────────────
   const { data: incidentsData, isLoading: incLoading, refetch } = useIncidents();
@@ -255,6 +248,7 @@ export default function PatternIntelligencePage() {
         children,
         complianceChecks: [],
         homeId:           HOME_ID,
+        patternConfig:    { nameOf: (id) => children.find((child) => child.id === id)?.name ?? getStaffName(id) },
       });
       return result.alerts.map(alertToItem);
     } catch {
@@ -262,25 +256,17 @@ export default function PatternIntelligencePage() {
     }
   }, [incidentsData, ypData, kwData]);
 
-  const isLive = true;
-  const sourceAlerts = liveAlerts;
-
-  const allAlerts = sourceAlerts.map((a) => ({
-    ...a,
-    status: localStatuses[a.id] ?? a.status,
-  }));
-
   const filtered = useMemo(() => {
-    return allAlerts.filter((a) => {
+    return liveAlerts.filter((a) => {
       if (filterSource !== "all" && a.source !== filterSource) return false;
       if (filterSeverity !== "all" && a.severity !== filterSeverity) return false;
-      if (filterStatus !== "all" && a.status !== filterStatus) return false;
-      return true;
+      return showHidden || !hidden.has(a.id);
     });
-  }, [allAlerts, filterSource, filterSeverity, filterStatus]);
+  }, [liveAlerts, filterSource, filterSeverity, showHidden, hidden]);
 
+  // Hiding an alert tidies the list below. It is still there, so it still counts.
   const counts = useMemo(() => {
-    const active = allAlerts.filter((a) => a.status === "active");
+    const active = liveAlerts;
     return {
       total:            active.length,
       urgent:           active.filter((a) => a.severity === "urgent").length,
@@ -289,8 +275,9 @@ export default function PatternIntelligencePage() {
       voiceGaps:        active.filter((a) => a.source === "voice_gap").length,
       compliance:       active.filter((a) => a.source === "compliance" || a.source === "regulatory").length,
       childrenAffected: new Set(active.filter((a) => a.childName).map((a) => a.childName)).size,
+      withVoiceGap:     new Set(active.filter((a) => a.source === "voice_gap" && a.childName).map((a) => a.childName)).size,
     };
-  }, [allAlerts]);
+  }, [liveAlerts]);
 
   return (
     <PageShell
@@ -299,16 +286,6 @@ export default function PatternIntelligencePage() {
       caraContext={{ pageTitle: "Pattern Intelligence", sourceType: "general" }}
       actions={
         <div className="flex items-center gap-2">
-          {isLive && (
-            <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px]">
-              Live data
-            </Badge>
-          )}
-          {!isLive && !isLoading && (
-            <Badge className="bg-amber-100 text-amber-800 border-amber-200 text-[10px]">
-              Demo data
-            </Badge>
-          )}
           <Button size="sm" variant="outline" className="gap-1.5" onClick={() => refetch()}>
             <RefreshCw className="h-3.5 w-3.5" />Refresh
           </Button>
@@ -360,7 +337,7 @@ export default function PatternIntelligencePage() {
             </div>
             <div>
               <p className="text-sm font-semibold text-blue-900">Child Voice Position</p>
-              <p className="text-xs text-blue-700">{counts.voiceGaps} voice gap(s) detected across {counts.childrenAffected} children — 1 child has no voice presence in 30 days</p>
+              <p className="text-xs text-blue-700">{counts.voiceGaps} voice gap{counts.voiceGaps !== 1 && "s"} found, about {counts.withVoiceGap} {counts.withVoiceGap === 1 ? "child" : "children"}</p>
             </div>
           </div>
           <Link href="/intelligence/cara/voice-of-child">
@@ -396,17 +373,11 @@ export default function PatternIntelligencePage() {
               <SelectItem value="low">Low</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={filterStatus} onValueChange={setFilterStatus}>
-            <SelectTrigger className="w-[140px] h-9 text-xs">
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All statuses</SelectItem>
-              <SelectItem value="active">Active</SelectItem>
-              <SelectItem value="acknowledged">Acknowledged</SelectItem>
-              <SelectItem value="resolved">Resolved</SelectItem>
-            </SelectContent>
-          </Select>
+          {hidden.size > 0 && (
+            <Button size="sm" variant="outline" className="h-9 text-xs" onClick={() => setShowHidden((s) => !s)}>
+              {showHidden ? "Leave out hidden alerts" : `Show ${hidden.size} hidden`}
+            </Button>
+          )}
           <span className="text-xs text-[var(--cs-text-muted)] ml-auto">{filtered.length} alert{filtered.length !== 1 ? "s" : ""}</span>
         </div>
 
@@ -444,9 +415,7 @@ export default function PatternIntelligencePage() {
                           <Users className="h-3 w-3 mr-1" />{alert.childName}
                         </Badge>
                       )}
-                      <Badge className={cn("text-[10px] ml-auto", STATUS_CONFIG[alert.status].colour)}>
-                        {STATUS_CONFIG[alert.status].label}
-                      </Badge>
+                      {hidden.has(alert.id) && <Badge variant="outline" className="text-[10px] ml-auto">Hidden</Badge>}
                     </div>
                     <p className="text-sm font-medium text-[var(--cs-navy)] truncate">{alert.title}</p>
                   </div>
@@ -479,14 +448,14 @@ export default function PatternIntelligencePage() {
                     </div>
 
                     <div className="flex items-center gap-2 pt-2">
-                      {alert.status === "active" && (
+                      {!hidden.has(alert.id) && (
                         <Button
                           size="sm"
                           variant="outline"
                           className="gap-1.5 text-xs"
-                          onClick={() => setLocalStatuses((prev) => ({ ...prev, [alert.id]: "acknowledged" }))}
+                          onClick={() => setHidden((prev) => new Set([...prev, alert.id]))}
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" />Acknowledge
+                          <EyeOff className="h-3.5 w-3.5" />Hide for now
                         </Button>
                       )}
                       <Link href="/patterns">
@@ -502,6 +471,9 @@ export default function PatternIntelligencePage() {
                         </Link>
                       )}
                     </div>
+                    <p className="text-xs text-[var(--cs-text-muted)]">
+                      Hiding only tidies your screen until you leave this page. It isn&apos;t a record that anybody looked at this. Record what you decide as a task or on the child&apos;s record.
+                    </p>
                   </div>
                 )}
               </div>

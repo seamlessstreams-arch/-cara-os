@@ -46,6 +46,7 @@ import { CaraPanel } from "@/components/cara/cara-panel";
 import { CaraStudioQuickActionButton } from "@/components/cara/studio-quick-action-button";
 
 import { api } from "@/hooks/use-api";
+import type { NewRecord } from "@/types/new-record";
 /* ── colour maps (snake_case keys — match DB schema) ─────────────────────── */
 
 const STATUS_CLR: Record<CMEStatus, string> = {
@@ -76,7 +77,7 @@ export default function ChildrenMissingEducationPage() {
   });
   const items = res?.data ?? [];
   const createMut = useMutation({
-    mutationFn: (data: Partial<CMERecord>) =>
+    mutationFn: (data: NewRecord<CMERecord>) =>
       api.post("/api/v1/cme-records", data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["cme-records"] }),
   });
@@ -163,14 +164,43 @@ export default function ChildrenMissingEducationPage() {
 
   /* ── create handler ────────────────────────────────────────────────────── */
 
-  const onSubmit = async (formData: Partial<CMERecord>) => {
-    try {
-      await createMut.mutateAsync(formData);
-      toast.success("CME record created");
-      setShowNew(false);
-    } catch {
-      toast.error("Failed to create CME record");
+  const onSubmit = (fd: FormData) => {
+    const text = (name: string) => String(fd.get(name) ?? "").trim();
+    const count = (name: string) => Number(text(name) || 0);
+    if (!text("child_id") || !text("current_status") || !text("attendance_percentage") || !text("attendance_level")) {
+      toast.error("Please fill in the young person, current status, attendance and attendance level.");
+      return;
     }
+    const status = text("current_status") as CMEStatus;
+    createMut.mutate({
+      child_id: text("child_id"),
+      school: text("school"),
+      year_group: text("year_group"),
+      current_status: status,
+      attendance_percentage: Number(text("attendance_percentage")),
+      attendance_level: text("attendance_level") as AttendanceLevel,
+      authorised_absences: count("authorised_absences"),
+      unauthorised_absences: count("unauthorised_absences"),
+      exclusions: { fixed_term: count("fixed_term_exclusions"), permanent: count("permanent_exclusions") },
+      current_exclusion: status === "exclusion",
+      exclusion_details: "",
+      part_time_timetable: status === "part_time_timetable",
+      ptt_details: "",
+      ptt_review_date: null,
+      sen_status: text("sen_status"),
+      ehcp_in_place: fd.get("ehcp_in_place") === "on",
+      virtual_school_contact: text("virtual_school_contact"),
+      last_pep_date: text("last_pep_date"),
+      next_pep_date: text("next_pep_date"),
+      actions_taken: [],
+      concerns: text("concerns"),
+      notes: text("notes"),
+    }, {
+      onSuccess: () => {
+        toast.success("CME record created");
+        setShowNew(false);
+      },
+    });
   };
 
   /* ── render ─────────────────────────────────────────────────────────────── */
@@ -240,12 +270,12 @@ export default function ChildrenMissingEducationPage() {
                   <div className="flex items-start justify-between">
                     <div className="space-y-1">
                       <CardTitle className="text-base flex items-center gap-2">
-                        {getYPName(r.child_id)} — {r.school}
+                        {getYPName(r.child_id)}{r.school && ` — ${r.school}`}
                         <Badge variant="outline" className={STATUS_CLR[r.current_status]}>{CME_STATUS_LABEL[r.current_status]}</Badge>
                         <Badge variant="outline" className={ATTEND_CLR[r.attendance_level]}>{formatRate(r.attendance_percentage)} — {ATTENDANCE_LEVEL_LABEL[r.attendance_level]}</Badge>
                       </CardTitle>
                       <p className="text-sm text-muted-foreground">
-                        {r.year_group} · Authorised: {r.authorised_absences} · Unauthorised: {r.unauthorised_absences} · Exclusions: {r.exclusions.fixed_term} FTE, {r.exclusions.permanent} Perm
+                        {r.year_group && `${r.year_group} · `}Authorised: {r.authorised_absences} · Unauthorised: {r.unauthorised_absences} · Exclusions: {r.exclusions.fixed_term} FTE, {r.exclusions.permanent} Perm
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -289,7 +319,7 @@ export default function ChildrenMissingEducationPage() {
                     {r.part_time_timetable && (
                       <div className="bg-amber-50 rounded-lg p-3">
                         <p className="font-medium text-amber-800 mb-1">Part-Time Timetable</p>
-                        <p className="text-amber-700 text-xs">{r.ptt_details}</p>
+                        <p className="text-amber-700 text-xs">{r.ptt_details || "No details recorded yet."}</p>
                         {r.ptt_review_date && (
                           <p className="text-amber-600 text-xs mt-1 font-medium">Next PTT Review: {r.ptt_review_date}</p>
                         )}
@@ -300,20 +330,20 @@ export default function ChildrenMissingEducationPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="bg-indigo-50 rounded-lg p-3">
                         <p className="font-medium text-indigo-800 mb-1">SEN Status</p>
-                        <p className="text-indigo-700 text-xs">{r.sen_status}</p>
+                        <p className="text-indigo-700 text-xs">{r.sen_status || "Not recorded"}</p>
                         <p className="text-indigo-700 text-xs mt-1">EHCP: {r.ehcp_in_place ? "Yes — in place" : "No"}</p>
                       </div>
                       <div className="bg-blue-50 rounded-lg p-3">
                         <p className="font-medium text-blue-800 mb-1">PEP Dates</p>
-                        <p className="text-blue-700 text-xs">Last PEP: {r.last_pep_date}</p>
-                        <p className="text-blue-700 text-xs">Next PEP: {r.next_pep_date}</p>
+                        <p className="text-blue-700 text-xs">Last PEP: {r.last_pep_date || "Not recorded"}</p>
+                        <p className="text-blue-700 text-xs">Next PEP: {r.next_pep_date || "Not booked"}</p>
                       </div>
                     </div>
 
                     {/* virtual school contact */}
                     <div className="bg-muted/40 rounded p-3">
                       <p className="font-medium text-xs mb-1">Virtual School Contact</p>
-                      <p className="text-xs text-muted-foreground">{r.virtual_school_contact}</p>
+                      <p className="text-xs text-muted-foreground">{r.virtual_school_contact || "Not recorded"}</p>
                     </div>
 
                     {/* actions taken */}
@@ -349,9 +379,9 @@ export default function ChildrenMissingEducationPage() {
 
                     {/* footer */}
                     <div className="flex justify-between items-center pt-2 border-t text-xs text-muted-foreground">
-                      <span>{r.school} — {r.year_group}</span>
-                      <span>Last PEP: {r.last_pep_date}</span>
-                      <span>Next PEP: {r.next_pep_date}</span>
+                      <span>{[r.school, r.year_group].filter(Boolean).join(" — ") || "No school recorded"}</span>
+                      <span>Last PEP: {r.last_pep_date || "Not recorded"}</span>
+                      <span>Next PEP: {r.next_pep_date || "Not booked"}</span>
                     </div>
                   </CardContent>
                 )}
@@ -374,34 +404,21 @@ export default function ChildrenMissingEducationPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const fd = new FormData(e.currentTarget);
-              onSubmit({
-                child_id: fd.get("child_id") as string,
-                school: fd.get("school") as string,
-                year_group: fd.get("year_group") as string,
-                current_status: fd.get("current_status") as CMEStatus,
-                attendance_percentage: Number(fd.get("attendance_percentage")),
-                attendance_level: fd.get("attendance_level") as AttendanceLevel,
-                authorised_absences: Number(fd.get("authorised_absences")),
-                unauthorised_absences: Number(fd.get("unauthorised_absences")),
-                sen_status: fd.get("sen_status") as string,
-                virtual_school_contact: fd.get("virtual_school_contact") as string,
-                last_pep_date: fd.get("last_pep_date") as string,
-                next_pep_date: fd.get("next_pep_date") as string,
-                concerns: fd.get("concerns") as string,
-                notes: fd.get("notes") as string,
-              });
+              onSubmit(new FormData(e.currentTarget));
             }}
           >
             <div className="grid grid-cols-2 gap-4">
-              <div><Label htmlFor="63d3-young-person">Young Person</Label><Select name="child_id"><SelectTrigger id="63d3-young-person"><SelectValue placeholder="Select young person..." /></SelectTrigger><SelectContent>{liveChildren.map((c) => (<SelectItem key={c.id} value={c.id}>{c.preferred_name ?? c.first_name ?? c.id}</SelectItem>))}</SelectContent></Select></div>
+              <div><Label htmlFor="63d3-young-person">Young Person *</Label><Select name="child_id"><SelectTrigger id="63d3-young-person"><SelectValue placeholder="Select young person..." /></SelectTrigger><SelectContent>{liveChildren.map((c) => (<SelectItem key={c.id} value={c.id}>{c.preferred_name ?? c.first_name ?? c.id}</SelectItem>))}</SelectContent></Select></div>
               <div><Label htmlFor="63d3-school-setting">School / Setting</Label><Input id="63d3-school-setting" name="school" placeholder="School name" /></div>
               <div><Label htmlFor="63d3-year-group">Year Group</Label><Input id="63d3-year-group" name="year_group" placeholder="e.g. Year 9" /></div>
-              <div><Label htmlFor="63d3-current-status">Current Status</Label><Select name="current_status"><SelectTrigger id="63d3-current-status"><SelectValue placeholder="Select status..." /></SelectTrigger><SelectContent>{(Object.keys(CME_STATUS_LABEL) as CMEStatus[]).map((k) => (<SelectItem key={k} value={k}>{CME_STATUS_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
-              <div><Label htmlFor="63d3-attendance">Attendance %</Label><Input id="63d3-attendance" name="attendance_percentage" type="number" placeholder="e.g. 85" min={0} max={100} /></div>
-              <div><Label htmlFor="63d3-attendance-level">Attendance Level</Label><Select name="attendance_level"><SelectTrigger id="63d3-attendance-level"><SelectValue placeholder="Select level..." /></SelectTrigger><SelectContent>{(Object.keys(ATTENDANCE_LEVEL_LABEL) as AttendanceLevel[]).map((k) => (<SelectItem key={k} value={k}>{ATTENDANCE_LEVEL_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+              <div><Label htmlFor="63d3-current-status">Current Status *</Label><Select name="current_status"><SelectTrigger id="63d3-current-status"><SelectValue placeholder="Select status..." /></SelectTrigger><SelectContent>{(Object.keys(CME_STATUS_LABEL) as CMEStatus[]).map((k) => (<SelectItem key={k} value={k}>{CME_STATUS_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
+              <div><Label htmlFor="63d3-attendance">Attendance % *</Label><Input id="63d3-attendance" name="attendance_percentage" type="number" placeholder="e.g. 85" min={0} max={100} /></div>
+              <div><Label htmlFor="63d3-attendance-level">Attendance Level *</Label><Select name="attendance_level"><SelectTrigger id="63d3-attendance-level"><SelectValue placeholder="Select level..." /></SelectTrigger><SelectContent>{(Object.keys(ATTENDANCE_LEVEL_LABEL) as AttendanceLevel[]).map((k) => (<SelectItem key={k} value={k}>{ATTENDANCE_LEVEL_LABEL[k]}</SelectItem>))}</SelectContent></Select></div>
               <div><Label htmlFor="63d3-authorised-absences">Authorised Absences</Label><Input id="63d3-authorised-absences" name="authorised_absences" type="number" placeholder="0" min={0} /></div>
               <div><Label htmlFor="63d3-unauthorised-absences">Unauthorised Absences</Label><Input id="63d3-unauthorised-absences" name="unauthorised_absences" type="number" placeholder="0" min={0} /></div>
+              <div><Label htmlFor="63d3-fixed-term">Fixed-Term Exclusions</Label><Input id="63d3-fixed-term" name="fixed_term_exclusions" type="number" placeholder="0" min={0} /></div>
+              <div><Label htmlFor="63d3-permanent">Permanent Exclusions</Label><Input id="63d3-permanent" name="permanent_exclusions" type="number" placeholder="0" min={0} /></div>
+              <label className="col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" name="ehcp_in_place" className="rounded border" /> An Education, Health and Care Plan (EHCP) is in place</label>
               <div><Label htmlFor="63d3-sen-status">SEN Status</Label><Input id="63d3-sen-status" name="sen_status" placeholder="e.g. No SEN, SEN Support, EHCP" /></div>
               <div><Label htmlFor="63d3-virtual-school-contact">Virtual School Contact</Label><Input id="63d3-virtual-school-contact" name="virtual_school_contact" placeholder="Name and role" /></div>
               <div><Label htmlFor="63d3-last-pep-date">Last PEP Date</Label><Input id="63d3-last-pep-date" name="last_pep_date" type="date" /></div>

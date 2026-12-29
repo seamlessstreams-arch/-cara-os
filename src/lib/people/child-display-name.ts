@@ -6,9 +6,9 @@
 // The live Command Centre showed a staff member this, on the safeguarding
 // panel:
 //
-//   "No daily log on record for 44aeb910-4a20-4e90-bc66-2233080fc56e."
+//   "No daily log on record for 7d3f1c52-8a4b-4c6e-9f10-2b5e6a7c8d90."
 //
-// That child's record holds "WESLEY" and "LOWE". The caller was
+// That child's record holds a first and a last name. The caller was
 // `preferred_name ?? c.id` — so a missing preferred name fell through to the
 // database id, and the first and last name were never consulted at all. Two
 // other routes had the same `|| yp.id` ending.

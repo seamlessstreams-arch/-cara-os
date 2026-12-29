@@ -213,7 +213,7 @@ function ProfileCard({ profile }: { profile: StaffRecordingProfile }) {
                       <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
                         <div
                           className={cn("h-full rounded-full", (pct ?? 0) >= 70 ? "bg-emerald-400" : (pct ?? 0) >= 40 ? "bg-amber-400" : "bg-red-400")}
-                          style={{ width: `${pct}%` }}
+                          style={{ width: `${pct ?? 0}%` }}
                         />
                       </div>
                       <span className="text-xs text-slate-500 shrink-0 w-20 text-right">

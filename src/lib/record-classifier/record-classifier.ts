@@ -289,23 +289,27 @@ function generateFlags(text: string, primaryType: string, _severity: string | nu
 
 // ─── Title suggestion ────────────────────────────────────────────────────────
 
-function suggestTitle(text: string, primaryType: string, childName: string): string {
-  const first60 = text.trim().slice(0, 60).replace(/\s+\S*$/, "");
+/** Titles are repeated in tasks and alerts, so they say what kind of record it
+ *  is and never what happened. */
+export function suggestTitle(primaryType: string, childName: string): string {
   const typeLabel = TYPE_PATTERNS.find((p) => p.type === primaryType)?.label ?? "Record";
 
   if (primaryType === "daily_log") return `${childName} — daily log`;
   if (primaryType === "safeguarding_concern") return `${childName} — safeguarding concern`;
   if (primaryType === "missing_from_care") return `${childName} — missing from care`;
   if (primaryType === "restraint") return `${childName} — physical intervention`;
-  if (primaryType === "incident") return `${childName} — incident: ${first60}`;
+  if (primaryType === "incident") return `${childName} — incident`;
   if (primaryType === "welfare_check") return `${childName} — welfare check`;
+  if (primaryType === "medication_note") return `${childName} — medication note`;
 
   return `${childName} — ${typeLabel.toLowerCase()}`;
 }
 
 // ─── Main classifier ─────────────────────────────────────────────────────────
 
-export function classifyRecord(text: string, childName: string = "Child"): ClassificationResult {
+/** `chosenType` is the type staff picked themselves. The severity, warnings and
+ *  title are then worked out for that type rather than the one detected. */
+export function classifyRecord(text: string, childName: string = "Child", chosenType?: string | null): ClassificationResult {
   // Score each type
   const scores: { type: string; score: number; pattern: TypePattern }[] = [];
 
@@ -327,8 +331,11 @@ export function classifyRecord(text: string, childName: string = "Child"): Class
   scores.sort((a, b) => b.score - a.score);
 
   // Primary type — highest scoring, or daily_log as default
-  const primary = scores[0] ?? { type: "daily_log", score: 10, pattern: TYPE_PATTERNS[TYPE_PATTERNS.length - 1] };
-  const secondary = scores.slice(1, 4).map((s) => s.type);
+  const chosen = TYPE_PATTERNS.find((p) => p.type === chosenType);
+  const primary = chosen
+    ? { type: chosen.type, score: chosen.weight, pattern: chosen }
+    : scores[0] ?? { type: "daily_log", score: 10, pattern: TYPE_PATTERNS[TYPE_PATTERNS.length - 1] };
+  const secondary = scores.filter((s) => s.type !== primary.type).slice(0, 3).map((s) => s.type);
 
   // Confidence based on score gap
   let confidence: "high" | "medium" | "low" = "low";
@@ -352,7 +359,7 @@ export function classifyRecord(text: string, childName: string = "Child"): Class
     secondary_types: secondary,
     tags,
     flags,
-    suggested_title: suggestTitle(text, primary.type, childName),
+    suggested_title: suggestTitle(primary.type, childName),
     flows_to: primary.pattern.flows,
     requires_immediate_action: flags.some((f) => f.urgency === "immediate"),
   };

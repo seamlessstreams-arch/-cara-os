@@ -11,6 +11,12 @@ function userHeader(): Record<string, string> {
   return { "x-user-id": currentUserId() };
 }
 
+/** The two refusals the server words for developers, in words for whoever is reading. */
+const PLAIN_REFUSALS: Record<string, string> = {
+  Unauthorized: "Cara couldn't confirm who you are. Try again, or sign in again.",
+  Forbidden: "Your role doesn't include this. Ask your manager if you need it.",
+};
+
 export async function apiFetch<T = unknown>(
   path: string,
   options?: RequestInit
@@ -26,7 +32,8 @@ export async function apiFetch<T = unknown>(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: "Request failed" }));
-    throw new Error(err.error || `API error ${res.status}`);
+    const said = err.userExplanation || err.error || `API error ${res.status}`;
+    throw new Error(PLAIN_REFUSALS[said] ?? said);
   }
   return res.json();
 }

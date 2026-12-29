@@ -35,6 +35,8 @@ export type SuspensionAlternative =
 export interface SuspensionDecisionInput {
   caseId?: string;
   staffId: string;
+  /** Who the written reasons name. */
+  staffName?: string;
   homeId?: string;
 
   // Subject and concern
@@ -464,11 +466,12 @@ function buildWrittenReasonsDraft(
   overallRisk: SuspensionRiskRating,
   proportionality: SuspensionDecisionAnalysis["proportionalityRating"],
 ): string {
+  const person = input.staffName || "[name]";
   if (input.proposedDecision === "do_not_suspend") {
     return [
       `Cara suggested draft. Written reasons for decision not to suspend.`,
       ``,
-      `Following the concerns raised on [date] regarding ${input.concernSummary}, a decision has been taken not to suspend ${input.staffId}.`,
+      `Following the concerns raised on [date] regarding ${input.concernSummary}, a decision has been taken not to suspend ${person}.`,
       ``,
       `The aggregate risk has been graded as ${overallRisk}. The alternatives considered were: ${input.alternativesConsidered.join(", ") || "[set out alternatives]"}. The arrangement now in place is set out separately and will be reviewed.`,
       ``,
@@ -482,7 +485,7 @@ function buildWrittenReasonsDraft(
     return [
       `Cara suggested draft. Written reasons for alternative arrangement in place of suspension.`,
       ``,
-      `Following the concerns raised on [date] regarding ${input.concernSummary}, a decision has been taken to put an alternative arrangement in place rather than suspending ${input.staffId}.`,
+      `Following the concerns raised on [date] regarding ${input.concernSummary}, a decision has been taken to put an alternative arrangement in place rather than suspending ${person}.`,
       ``,
       `The arrangement is: ${input.alternativeArrangementDescription || "[describe arrangement]"}. The aggregate risk has been graded as ${overallRisk}. The arrangement will be reviewed on or before ${input.firstReviewDate || "[review date]"} and the welfare contact will be ${input.welfareSinglePointOfContact || "[name]"}.`,
       ``,
@@ -494,7 +497,7 @@ function buildWrittenReasonsDraft(
   return [
     `Cara suggested draft. Written reasons for suspension.`,
     ``,
-    `Following the concerns raised on [date] regarding ${input.concernSummary}, a decision has been taken to suspend ${input.staffId} with effect from ${input.effectiveFromDate || "[effective date]"}. This suspension is a neutral act and is not a disciplinary sanction. It is in place to allow a fair and proportionate investigation to take place.`,
+    `Following the concerns raised on [date] regarding ${input.concernSummary}, a decision has been taken to suspend ${person} with effect from ${input.effectiveFromDate || "[effective date]"}. This suspension is a neutral act and is not a disciplinary sanction. It is in place to allow a fair and proportionate investigation to take place.`,
     ``,
     `The aggregate risk has been graded as ${overallRisk}. The alternatives considered were: ${input.alternativesConsidered.join(", ") || "[set out alternatives]"}. ${input.alternativeRejectionRationale ? `The rationale for not proceeding with an alternative is: ${input.alternativeRejectionRationale}` : "[Set out the rationale for not proceeding with an alternative.]"}`,
     ``,

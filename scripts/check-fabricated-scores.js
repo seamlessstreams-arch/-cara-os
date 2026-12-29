@@ -185,8 +185,8 @@ const ALLOWED = new Map([
     "supervision-cycle elapsed % — 0 total days is a degenerate cycle; showing 100 is arithmetically correct (nothing/nothing) and only fires as a UI edge case",
   ],
   [
-    "src/app/api/cara/regulatory-pulse/route.ts:totalIncidents:100",
-    "oversight rate on this week's incidents — no incidents ⇒ nothing to oversight (inverse-frequency)",
+    "src/lib/recruitment/candidate-view.ts:required:0",
+    "share of a candidate's vetting checks that are done — no checks on file ⇒ none are done, and a dash would hide that they were never vetted",
   ],
   [
     "src/app/api/v1/medication-safety/route.ts:totalDoses:100",

@@ -20,7 +20,8 @@
 
 export interface SummaryGoal {
   title: string;
-  status: "on_track" | "at_risk" | "achieved" | "not_started";
+  /** The last three are how a live home's database keeps a goal. */
+  status: "on_track" | "at_risk" | "achieved" | "not_started" | "active" | "paused" | "closed";
   progress: number;
   area: string;
 }
@@ -35,8 +36,9 @@ export interface SummaryEntry {
 export interface SummaryOutcome {
   domain: string;
   score: number;
-  previousScore: number;
-  trend: "up" | "down" | "stable";
+  /** Null when there is no earlier score to compare with. */
+  previousScore: number | null;
+  trend: "up" | "down" | "stable" | null;
 }
 
 export interface ProgressSummaryInput {
@@ -90,14 +92,18 @@ export function buildProgressSummary(input: ProgressSummaryInput): {
     const atRisk = goals.filter((g) => g.status === "at_risk");
     const notStarted = goals.filter((g) => g.status === "not_started");
     const onTrack = goals.filter((g) => g.status === "on_track");
+    const active = goals.filter((g) => g.status === "active");
+    const stopped = goals.filter((g) => g.status === "paused" || g.status === "closed");
 
     const parts: string[] = [
       `${childName} has ${plural(goals.length, "goal", "goals")} recorded.`,
     ];
     if (achieved.length) parts.push(`${plural(achieved.length, "is", "are")} achieved (${list(achieved.map((g) => g.title))}).`);
     if (onTrack.length) parts.push(`${plural(onTrack.length, "is", "are")} on track.`);
+    if (active.length) parts.push(`${plural(active.length, "is", "are")} being worked on.`);
     if (atRisk.length) parts.push(`${plural(atRisk.length, "is", "are")} flagged at risk — ${list(atRisk.map((g) => g.title))}.`);
     if (notStarted.length) parts.push(`${plural(notStarted.length, "has", "have")} not been started.`);
+    if (stopped.length) parts.push(`${plural(stopped.length, "is", "are")} paused or closed.`);
     paragraphs.push(parts.join(" "));
   } else {
     paragraphs.push(`No goals are recorded for ${childName}, so progress against goals cannot be described.`);
@@ -108,6 +114,7 @@ export function buildProgressSummary(input: ProgressSummaryInput): {
     const up = outcomes.filter((o) => o.trend === "up");
     const down = outcomes.filter((o) => o.trend === "down");
     const stable = outcomes.filter((o) => o.trend === "stable");
+    const first = outcomes.filter((o) => o.trend === null);
 
     const parts: string[] = [
       `Outcome scores are recorded across ${plural(outcomes.length, "domain", "domains")}.`,
@@ -115,6 +122,7 @@ export function buildProgressSummary(input: ProgressSummaryInput): {
     if (up.length) parts.push(`${up.length} improved (${list(up.map((o) => `${o.domain} ${o.previousScore}→${o.score}`))}).`);
     if (down.length) parts.push(`${down.length} fell (${list(down.map((o) => `${o.domain} ${o.previousScore}→${o.score}`))}).`);
     if (stable.length) parts.push(`${plural(stable.length, "is", "are")} unchanged.`);
+    if (first.length) parts.push(`${plural(first.length, "has", "have")} no earlier score to compare with.`);
     // No overall verdict. A count of improving domains is a fact; "trajectory
     // is positive" is a judgement, and it is the manager's to make.
     paragraphs.push(parts.join(" "));

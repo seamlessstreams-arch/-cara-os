@@ -105,7 +105,7 @@ export function HomeLACReviewIntelligenceCard() {
               {ratingStyle.label}
             </span>
             {d.lac_review_rating !== "insufficient_data" && (
-              <span className="text-xs font-bold tabular-nums text-slate-600">{d.lac_review_score}%</span>
+              <span className="text-xs font-bold tabular-nums text-slate-600">{formatRate(d.lac_review_score)}</span>
             )}
           </CardTitle>
         </div>
