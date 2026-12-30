@@ -3,10 +3,10 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // CARA — SET A NEW PASSWORD (client)
 //
-// The recovery link carries a short-lived session in the URL fragment, which
-// supabase-js picks up automatically (detectSessionInUrl). We wait for that to
-// resolve before showing the form, so a stale or already-used link says so
-// plainly instead of failing at submit time with a confusing error.
+// People arrive here three ways: from the emailed link (a one-time code, spent
+// only when they press Save), back from Supabase's own link (supabase-js picks
+// the session up from the URL, and we wait for it), or from Settings, already
+// signed in. The rules for telling them apart are in lib/auth/password-link.
 //
 // A children's-home system holds children's records, so the bar here is a
 // deliberate 12 characters — longer than Supabase's default 6. It is checked in
@@ -16,43 +16,55 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { ArrowRight, Loader2, CheckCircle2 } from "lucide-react";
+import { cameFromLink, emailedCode, saveNewPassword } from "@/lib/auth/password-link";
 import { createClient } from "@/lib/supabase/client";
 
 const MIN_LENGTH = 12;
 
 export function ResetPasswordForm() {
-  const [ready, setReady] = useState(false);
-  const [linkValid, setLinkValid] = useState(false);
+  const params = useSearchParams();
+  const [code] = useState(() => emailedCode(params));
+  const [codeSpent, setCodeSpent] = useState(false);
+  // An emailed code is checked when they press Save, so there's nothing to wait for.
+  const [ready, setReady] = useState(code !== null);
+  const [linkValid, setLinkValid] = useState(code !== null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Wait for supabase-js to consume the recovery token from the URL fragment.
+  // No emailed code: wait for supabase-js to pick a session up from the URL, or
+  // find the one this person is already signed in with.
   useEffect(() => {
+    if (code) return;
     let cancelled = false;
+    let valid = false;
+    // Read before the client starts: it tidies the URL once it has used it.
+    const ownSessionCounts = !cameFromLink(window.location);
     const supabase = createClient();
 
-    const settle = (valid: boolean) => {
+    const settle = (nowValid: boolean) => {
       if (cancelled) return;
+      valid = valid || nowValid;
       setLinkValid(valid);
       setReady(true);
     };
 
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY" || event === "SIGNED_IN") settle(true);
+      if (event === "PASSWORD_RECOVERY" || (event === "SIGNED_IN" && ownSessionCounts)) settle(true);
     });
 
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session) settle(true);
-      // Give the fragment a beat to be parsed before declaring the link dead.
+      if (data.session && ownSessionCounts) settle(true);
+      // Give the link's own session a beat to arrive before declaring it dead.
       else setTimeout(() => settle(false), 1200);
     });
 
     return () => { cancelled = true; sub.subscription.unsubscribe(); };
-  }, []);
+  }, [code]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,14 +79,19 @@ export function ResetPasswordForm() {
     }
     setBusy(true);
     try {
-      const supabase = createClient();
-      const { error: updateError } = await supabase.auth.updateUser({ password });
-      if (updateError) {
-        setError(updateError.message);
-        setBusy(false);
+      const result = await saveNewPassword(createClient().auth, password, codeSpent ? null : code);
+      if (result.status === "saved") {
+        setDone(true);
         return;
       }
-      setDone(true);
+      if (result.status === "expired") {
+        setLinkValid(false);
+      } else {
+        // The code only works once, so a second try must not send it again.
+        if (result.codeSpent) setCodeSpent(true);
+        setError(result.message);
+      }
+      setBusy(false);
     } catch {
       setError("Couldn't reach the sign-in service — check your connection and try again.");
       setBusy(false);

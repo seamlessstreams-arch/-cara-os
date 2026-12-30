@@ -1,10 +1,10 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // CARA — SET A NEW PASSWORD  (route: /auth/reset-password)
 //
-// Where the emailed recovery link lands. Supabase puts a short-lived recovery
-// session in the URL fragment; the form below exchanges it for a password
-// change. Public by design (the whole point is that you cannot sign in), and
-// covered by the existing "/auth/" prefix in the public-path registry.
+// Where the emailed link lands, and where Settings sends people who want to
+// change their own password. Public by design (the whole point is that you
+// cannot sign in), and covered by the existing "/auth/" prefix in the
+// public-path registry. The email's side of this is in lib/auth/password-link.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { Suspense } from "react";
@@ -18,7 +18,7 @@ export const metadata = {
 
 export default function ResetPasswordPage() {
   return (
-    <main className="mk-dark relative flex min-h-screen items-center justify-center px-5 py-16">
+    <main className="mk-midnight relative flex min-h-screen items-center justify-center px-5 py-16">
       <div className="w-full max-w-md">
         <div className="mb-8 text-center">
           <Link href="/" className="text-2xl font-black tracking-tight text-white">Cara</Link>
